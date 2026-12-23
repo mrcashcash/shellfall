@@ -1,0 +1,182 @@
+import { FUEL_PER_UNIT, MAX_SLOPE_DRIVE, DECOY_RANGE, ELEV_MAX, ELEV_MIN, GRAVITY, HALF, MAX_SPEED, POWER_MAX, POWER_MIN, TANK_RADIUS, WATER_LEVEL } from './constants'
+import type { Action, Match } from './match'
+import type { Rng } from './rng'
+import { predictLanding } from './sim'
+import { heightAt } from './terrain'
+import type { Aim, ItemId, SimEvent, WeaponId } from './types'
+import { ITEMS, WEAPONS, WEAPON_IDS } from './weapons'
+
+const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v)
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
+/** relative aiming error by skill: where a bot starts, and how tight it gets as it ranges in shot by shot */
+const START = [0, 0.16, 0.09, 0.05]
+const FLOOR = [0, 0.04, 0.015, 0.006]
+
+/** Picks a target and solves for an aim by dry-running the ballistics, then blurs it by skill. */
+export function botAim(m: Match, botId: string, rng: Rng): Aim {
+  const w = m.world!
+  const p = m.players.find(k => k.id === botId)!
+  const me = w.tanks.find(t => t.id === botId)!
+  const skill = p.bot || 3
+  const side = (id: string) => (m.config.teams ? m.players.find(k => k.id === id)?.team : id)
+  // never its own side, nor a dummy that its own side set up
+  const foes = w.tanks.filter(t => t.alive && (t.decoy ?? t.id) !== botId && side(t.decoy ?? t.id) !== side(botId))
+  const fallback: Aim = { heading: me.heading, elevation: 45, power: 50, weapon: 'slug' }
+  if (foes.length === 0) return fallback
+
+  const dist = (t: { pos: { x: number; z: number } }) => Math.hypot(t.pos.x - me.pos.x, t.pos.z - me.pos.z)
+  // near and weakened tanks are preferred, with enough chance in it that bots do not all gang up on one
+  const scored = foes.map(t => ({ t, s: dist(t) * (0.6 + (0.4 * (t.hp + t.shield)) / 100) * rng.range(0.8, 1.2) }))
+  let target: { pos: { x: number; y: number; z: number }; hp: number; shield: number } = scored.reduce((a, b) => (b.s < a.s ? b : a)).t
+  // a crate is worth a shot now and then, when nobody is close to finished
+  if (skill >= 2 && m.crates?.length && rng.next() < 0.25 && target.hp + target.shield > 40) {
+    const c = m.crates.reduce((a, b) => (dist({ pos: b }) < dist({ pos: a }) ? b : a))
+    target = { pos: { x: c.x, y: heightAt(w.terrain, c.x, c.z), z: c.z }, hp: 0, shield: 0 }
+  }
+  const range = dist(target)
+
+  const owned = WEAPON_IDS.filter(id => id !== 'slug' && id !== 'mud' && p.ammo[id] > 0 && !(range < 45 && WEAPONS[id].blast > 25))
+  let weapon: WeaponId = 'slug'
+  const toughness = target.hp + target.shield
+  if (owned.length > 0 && toughness > 30 && rng.next() < (skill === 1 ? 0.3 : 0.6)) {
+    // the big shells are kept for targets that can take them
+    const pricey = owned.reduce((a, b) => (WEAPONS[b].price > WEAPONS[a].price ? b : a))
+    const modest = owned.filter(id => WEAPONS[id].price < 1000)
+    weapon = skill >= 2 && toughness > 60 ? pricey : modest.length ? modest[rng.int(0, modest.length - 1)] : 'slug'
+  }
+
+  const lance = weapon === 'lance'
+  const topSpeed = MAX_SPEED * (lance ? 2.2 : 1), g = GRAVITY * (lance ? 0.25 : 1)
+  const wanted = Math.atan2(target.pos.z - me.pos.z, target.pos.x - me.pos.x)
+  const elevations = skill === 1 ? [45] : skill === 2 ? [55, 35] : [70, 60, 50, 40, 30]
+  let best = fallback, bestMiss = Infinity
+  for (const elevation of elevations) {
+    let heading = wanted
+    let power = clamp((Math.sqrt((range * g) / Math.sin((2 * elevation * Math.PI) / 180)) / topSpeed) * 100, POWER_MIN, POWER_MAX)
+    for (let i = 0; i < 12; i++) {
+      const aim: Aim = { heading, elevation, power, weapon }
+      const land = predictLanding(w, me, aim)
+      if (!land) { power = clamp(power * 0.8, POWER_MIN, POWER_MAX); continue }
+      const miss = Math.hypot(land.x - target.pos.x, land.z - target.pos.z)
+      if (miss < bestMiss) { bestMiss = miss; best = aim }
+      if (miss < 1) break
+      const reached = Math.hypot(land.x - me.pos.x, land.z - me.pos.z)
+      power = clamp(power * Math.sqrt(range / Math.max(reached, 1)), POWER_MIN, POWER_MAX)
+      heading += wrap(wanted - Math.atan2(land.z - me.pos.z, land.x - me.pos.x))
+    }
+  }
+  const e = Math.max(FLOOR[skill], START[skill] * 0.65 ** (me.shots ?? 0))
+  return {
+    weapon,
+    elevation: clamp(best.elevation, ELEV_MIN, ELEV_MAX),
+    power: clamp(best.power * (1 + rng.range(-e, e)), POWER_MIN, POWER_MAX),
+    heading: wrap(best.heading + rng.range(-e, e) * 0.5),
+  }
+}
+
+/**
+ * A piece of gear worth using before this shot, if the bot holds one: still a strong wind, jump clear when
+ * nearly dead or about to drown, set up a decoy once hurt, and mine the ground when an enemy is close.
+ */
+export function botGear(m: Match, botId: string, rng: Rng): Extract<Action, { a: 'use' }> | null {
+  const w = m.world, p = m.players.find(k => k.id === botId), me = w?.tanks.find(t => t.id === botId)
+  if (!w || !p || !me || !me.alive) return null
+  const has = (id: 'teleport' | 'calm' | 'decoy' | 'mine') => (p.items[id] ?? 0) > 0
+  const side = (id: string) => (m.config.teams ? m.players.find(k => k.id === id)?.team : id)
+  const foes = w.tanks.filter(t => t.alive && !t.decoy && side(t.id) !== side(botId))
+  const water = w.water ?? WATER_LEVEL
+  const open = (x: number, z: number) =>
+    Math.abs(x) < HALF - 8 && Math.abs(z) < HALF - 8 && heightAt(w.terrain, x, z) > water + 2 &&
+    !w.tanks.some(t => t.alive && t.id !== botId && Math.hypot(t.pos.x - x, t.pos.z - z) < TANK_RADIUS * 3)
+  const nearest = (x: number, z: number) => foes.reduce((d, t) => Math.min(d, Math.hypot(t.pos.x - x, t.pos.z - z)), Infinity)
+
+  if (has('teleport') && (me.hp < 35 || me.pos.y < water + 1.2)) {
+    // the best of a handful of tries: dry, high and far from everyone who is shooting
+    let best: { x: number; z: number; s: number } | null = null
+    for (let i = 0; i < 24; i++) {
+      const x = rng.range(-HALF + 14, HALF - 14), z = rng.range(-HALF + 14, HALF - 14)
+      if (!open(x, z)) continue
+      const s = Math.min(nearest(x, z), 140) + heightAt(w.terrain, x, z) * 0.5
+      if (!best || s > best.s) best = { x, z, s }
+    }
+    if (best && nearest(best.x, best.z) > 60) return { a: 'use', item: 'teleport', x: Math.round(best.x), z: Math.round(best.z) }
+  }
+  if (has('calm') && Math.hypot(w.wind.x, w.wind.z) > 5) return { a: 'use', item: 'calm' }
+  if (has('decoy') && me.hp < 60 && !w.tanks.some(t => t.alive && t.decoy === botId)) {
+    for (let i = 0; i < 12; i++) {
+      const a = rng.range(0, Math.PI * 2), r = rng.range(10, DECOY_RANGE - 10)
+      const x = me.pos.x + Math.cos(a) * r, z = me.pos.z + Math.sin(a) * r
+      if (open(x, z)) return { a: 'use', item: 'decoy', x: Math.round(x), z: Math.round(z) }
+    }
+  }
+  if (has('mine') && nearest(me.pos.x, me.pos.z) < 40 && !(m.mines ?? []).some(k => Math.hypot(k.x - me.pos.x, k.z - me.pos.z) < 3)) return { a: 'use', item: 'mine' }
+  return null
+}
+
+/** One step of driving for a bot with fuel whose feet are nearly wet: toward the highest ground it can reach. */
+export function botDrive(m: Match, botId: string): Extract<Action, { a: 'drive' }> | null {
+  const w = m.world, me = w?.tanks.find(t => t.id === botId)
+  if (!w || !me || !me.alive || me.fuel < FUEL_PER_UNIT * 2) return null
+  if (me.pos.y > (w.water ?? WATER_LEVEL) + 2.5) return null
+  let best: { dx: number; dz: number; y: number } | null = null
+  for (let i = 0; i < 8; i++) {
+    const dx = Math.cos((i * Math.PI) / 4) * 2, dz = Math.sin((i * Math.PI) / 4) * 2
+    const x = me.pos.x + dx, z = me.pos.z + dz
+    if (Math.abs(x) > HALF - 4 || Math.abs(z) > HALF - 4) continue
+    const y = heightAt(w.terrain, x, z)
+    if (Math.abs(y - me.pos.y) / 2 > MAX_SLOPE_DRIVE) continue
+    if (w.tanks.some(t => t !== me && t.alive && Math.hypot(t.pos.x - x, t.pos.z - z) < TANK_RADIUS * 2)) continue
+    if (y > me.pos.y + 0.05 && (!best || y > best.y)) best = { dx, dz, y }
+  }
+  return best && { a: 'drive', dx: best.dx, dz: best.dz }
+}
+
+/** What a bot buys between rounds: protection first, then firepower while the money lasts. */
+export function botShop(m: Match, botId: string): (WeaponId | ItemId)[] {
+  const p = m.players.find(k => k.id === botId)
+  if (!p) return []
+  let money = p.money
+  const list: (WeaponId | ItemId)[] = []
+  const buy = (id: WeaponId | ItemId) => {
+    const price = id in WEAPONS ? WEAPONS[id as WeaponId].price : ITEMS[id as ItemId].price
+    if (price > money) return false
+    money -= price
+    list.push(id)
+    return true
+  }
+  if (p.bot >= 2 && p.items.shield === 0) buy('shield')
+  if (p.items.chute === 0) buy('chute')
+  if (p.bot >= 2 && p.items.repair === 0 && money > 1400) buy('repair')
+  // a little gear, chosen by which bot it is, so they do not all carry the same things
+  const quirk = (m.round * 3 + botId.charCodeAt(botId.length - 1)) % 4
+  // a little fuel now and then, for getting clear of the rising sea
+  if (p.bot >= 2 && money > 1200 && (p.items.fuel ?? 0) === 0 && quirk % 2 === 0) buy('fuel')
+  if (p.bot >= 2 && money > 1500) buy((['mine', 'decoy', 'calm', 'teleport'] as const)[quirk])
+  if (p.bot === 3 && money > 2600 && (p.items.teleport ?? 0) === 0) buy('teleport')
+  const wish: WeaponId[] = ['sunfall', 'heavy', 'scatter', 'skipper', 'airburst', 'roller', 'seeker', 'burrower', 'lance', 'trident', 'ember', 'heavy']
+  const offset = (m.round + botId.length + botId.charCodeAt(botId.length - 1)) % wish.length
+  for (let i = 0; i < wish.length; i++) {
+    const id = wish[(i + offset) % wish.length]
+    if (id === 'sunfall' && money < 3200) continue
+    buy(id)
+  }
+  return list
+}
+
+const BRAGS = ['Got you.', 'Right on the nose.', 'That is how it is done.', 'Next.', 'Read the wind, friend.']
+const CONCEDES = ['Good shot.', 'Ouch. Well aimed.', 'I will remember that.', 'Fair enough.', 'Lucky wind.']
+
+/** A line of chat from a bot after a shot: a boast when it knocks a tank out, a nod when a player knocks it out. */
+export function botBanter(m: Match, events: SimEvent[], rng: Rng): { from: string; name: string; text: string } | null {
+  const bot = (id?: string) => m.players.find(p => p.id === id && p.bot)
+  for (const e of events) {
+    if (e.k !== 'death' || e.tank === e.by) continue
+    const winner = bot(e.by), loser = bot(e.tank)
+    // a kill on a dummy or on the bot's own side is nothing to boast about
+    if (winner && m.players.some(p => p.id === e.tank) && !(m.config.teams && m.players.find(p => p.id === e.tank)?.team === winner.team)) {
+      return { from: winner.id, name: winner.name, text: BRAGS[rng.int(0, BRAGS.length - 1)] }
+    }
+    if (loser && m.players.some(p => p.id === e.by && !p.bot)) return { from: loser.id, name: loser.name, text: CONCEDES[rng.int(0, CONCEDES.length - 1)] }
+  }
+  return null
+}

@@ -1,0 +1,366 @@
+import {
+  CHUTE_MIN_DMG, FALL_DMG_PER_UNIT, FALL_FREE, FUEL_PER_UNIT, GRAVITY, HALF, MAX_SIM_TIME, MAX_SLOPE_DRIVE, MAX_SPEED, SIM_DT, TANK_RADIUS,
+} from './constants'
+import type { Rng } from './rng'
+import { crater, heightAt, inBounds, mound, normalAt } from './terrain'
+import type { Aim, ShellKind, SimEvent, Tank, Terrain, Vec3 } from './types'
+import { FIRE_CELLS, FIRE_DAMAGE, WEAPONS, type WeaponDef } from './weapons'
+
+export interface World { terrain: Terrain; tanks: Tank[]; wind: Vec3; /** height of the sea, once it has started to rise */ water?: number }
+
+const DEG = Math.PI / 180
+const PATH_EVERY = 3
+const SHOOTER_SAFE_TIME = 0.25
+const BARREL_LEN = 3.2
+const TURRET_HEIGHT = 1.8
+const r2 = (v: number) => Math.round(v * 100) / 100
+
+export function aimDir(heading: number, elevation: number): Vec3 {
+  const e = elevation * DEG
+  return { x: Math.cos(heading) * Math.cos(e), y: Math.sin(e), z: Math.sin(heading) * Math.cos(e) }
+}
+
+/** The barrel tip for the tank's current heading and elevation. */
+export function muzzle(tank: Tank): Vec3 {
+  const d = aimDir(tank.heading, tank.elevation)
+  return { x: tank.pos.x + d.x * BARREL_LEN, y: tank.pos.y + TURRET_HEIGHT + d.y * BARREL_LEN, z: tank.pos.z + d.z * BARREL_LEN }
+}
+
+/** Grid cell index under a world position (clamped to the map). */
+export function cellOf(t: Terrain, x: number, z: number): number {
+  const max = t.n - 1
+  const ix = Math.min(max, Math.max(0, Math.round((x + HALF) / t.cell)))
+  const iz = Math.min(max, Math.max(0, Math.round((z + HALF) / t.cell)))
+  return iz * t.n + ix
+}
+
+function damage(tank: Tank, amount: number, by: string, t: number, out: SimEvent[]): void {
+  if (!tank.alive || amount <= 0) return
+  const soaked = Math.min(tank.shield, amount)
+  tank.shield -= soaked
+  tank.hp = Math.max(0, tank.hp - (amount - soaked))
+  out.push({ k: 'hit', t, tank: tank.id, dmg: amount, hp: tank.hp, shield: tank.shield, by })
+  if (tank.hp <= 0) {
+    tank.alive = false
+    out.push({ k: 'death', t, tank: tank.id, by })
+  }
+}
+
+/** Damages one tank outside a shot (fire at the start of a turn) and returns the events. */
+export function hurt(tank: Tank, amount: number, by: string, t: number): SimEvent[] {
+  const out: SimEvent[] = []
+  damage(tank, amount, by, t, out)
+  return out
+}
+
+/** An explosion that no shell brought: a mine going off. Digs, hurts and lets tanks settle, like any other blast. */
+export function blastAt(w: World, at: Vec3, r: number, dmg: number, dig: number, by: string): SimEvent[] {
+  const out: SimEvent[] = [{ k: 'blast', t: 0, pos: { ...at }, r, kind: 'heavy' }]
+  if (dig > 0) out.push({ k: 'terrain', t: 0, ...crater(w.terrain, at.x, at.z, r, dig) })
+  for (const tank of w.tanks) {
+    if (!tank.alive) continue
+    const dist = Math.hypot(tank.pos.x - at.x, tank.pos.y + 1 - at.y, tank.pos.z - at.z)
+    if (dist < r) damage(tank, Math.round(dmg * (1 - dist / r)), by, 0, out)
+  }
+  out.push(...settleTanks(w, 0, by))
+  return out
+}
+
+/** Puts every living tank back on the ground: falls cost health unless a parachute is spent. */
+export function settleTanks(w: World, t: number, by: string): SimEvent[] {
+  const out: SimEvent[] = []
+  for (const tank of w.tanks) {
+    if (!tank.alive) continue
+    const ground = heightAt(w.terrain, tank.pos.x, tank.pos.z)
+    const drop = tank.pos.y - ground
+    if (Math.abs(drop) < 0.02) continue
+    tank.pos.y = ground
+    const dmg = drop > FALL_FREE ? Math.round((drop - FALL_FREE) * FALL_DMG_PER_UNIT) : 0
+    // a parachute is only spent on a fall worth saving it for
+    const chute = dmg >= CHUTE_MIN_DMG && tank.chutes > 0
+    if (chute) tank.chutes--
+    out.push({ k: 'fall', t, tank: tank.id, to: { ...tank.pos }, chute })
+    if (dmg > 0 && !chute) damage(tank, dmg, by, t, out)
+  }
+  return out
+}
+
+/** Drives a tank by (dx,dz) if it has the fuel and the way is clear. */
+export function driveTank(w: World, tankId: string, dx: number, dz: number): boolean {
+  if (typeof dx !== 'number' || typeof dz !== 'number') return false
+  const tank = w.tanks.find(k => k.id === tankId)
+  const dist = Math.hypot(dx, dz)
+  if (!tank || !tank.alive || !Number.isFinite(dist) || dist <= 0 || dist > 3) return false
+  const cost = dist * FUEL_PER_UNIT
+  if (tank.fuel < cost) return false
+  const x = tank.pos.x + dx, z = tank.pos.z + dz
+  if (Math.abs(x) > HALF - 4 || Math.abs(z) > HALF - 4) return false
+  const y = heightAt(w.terrain, x, z)
+  if (Math.abs(y - tank.pos.y) / dist > MAX_SLOPE_DRIVE) return false
+  for (const o of w.tanks) {
+    if (o === tank || !o.alive) continue
+    const now = Math.hypot(o.pos.x - x, o.pos.z - z)
+    if (now < TANK_RADIUS * 2 && now < Math.hypot(o.pos.x - tank.pos.x, o.pos.z - tank.pos.z)) return false
+  }
+  tank.pos = { x, y, z }
+  tank.fuel -= cost
+  return true
+}
+
+interface Shell {
+  id: number
+  kind: ShellKind
+  def: WeaponDef
+  pos: Vec3
+  vel: Vec3
+  t0: number
+  age: number
+  steps: number
+  pts: number[]
+  bounces: number
+  rolling: boolean
+  rollTime: number
+}
+
+/**
+ * Plays out one shot to the end and returns what happened, in time order.
+ * Mutates the world (terrain, tank positions, health). All shells in the air
+ * are stepped together so that events come out in true time order.
+ */
+export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): SimEvent[] {
+  const out: SimEvent[] = []
+  const shooter = w.tanks.find(k => k.id === shooterId)
+  if (!shooter || !shooter.alive) return [{ k: 'miss', t: 0 }]
+  shooter.heading = aim.heading
+  shooter.elevation = aim.elevation
+  shooter.power = aim.power
+  shooter.weapon = aim.weapon
+
+  const def = WEAPONS[aim.weapon]
+  const lance = aim.weapon === 'lance'
+  const dir = aimDir(aim.heading, aim.elevation)
+  const speed = (aim.power / 100) * MAX_SPEED * (lance ? 2.2 : 1)
+  let nextId = 0
+  let t = 0
+  let landed = false
+  let shells: Shell[] = []
+  const spawned: Shell[] = []
+
+  const spawn = (kind: ShellKind, d: WeaponDef, pos: Vec3, vel: Vec3) => {
+    spawned.push({ id: nextId++, kind, def: d, pos: { ...pos }, vel: { ...vel }, t0: t, age: 0, steps: 0, pts: [r2(pos.x), r2(pos.y), r2(pos.z)], bounces: 0, rolling: false, rollTime: 0 })
+  }
+  const finish = (s: Shell) => {
+    s.pts.push(r2(s.pos.x), r2(s.pos.y), r2(s.pos.z))
+    out.push({ k: 'path', t: s.t0, id: s.id, kind: s.kind, dt: SIM_DT * PATH_EVERY, pts: s.pts })
+  }
+
+  const explode = (s: Shell, at: Vec3) => {
+    landed = true
+    const d = s.def
+    out.push({ k: 'blast', t, pos: { x: r2(at.x), y: r2(at.y), z: r2(at.z) }, r: d.blast, kind: s.kind })
+    if (d.dig > 0) out.push({ k: 'terrain', t, ...crater(w.terrain, at.x, at.z, d.blast, d.dig) })
+    else if (d.dig < 0) out.push({ k: 'terrain', t, ...mound(w.terrain, at.x, at.z, d.blast, -d.dig) })
+    if (d.dmg > 0) {
+      for (const tank of w.tanks) {
+        if (!tank.alive) continue
+        const dist = Math.hypot(tank.pos.x - at.x, tank.pos.y + 1 - at.y, tank.pos.z - at.z)
+        if (dist < d.blast) damage(tank, Math.round(d.dmg * (1 - dist / d.blast)), shooterId, t, out)
+      }
+    }
+    if (s.kind === 'ember') ignite(at)
+    out.push(...settleTanks(w, t, shooterId))
+  }
+
+  /** Fire floods from the impact cell into neighbours that are not uphill. */
+  const ignite = (at: Vec3) => {
+    const tr = w.terrain, n = tr.n
+    const start = cellOf(tr, at.x, at.z)
+    const cells = [start], seen = new Set([start])
+    for (let i = 0; i < cells.length && cells.length < FIRE_CELLS; i++) {
+      const c = cells[i], cx = c % n, cz = (c - cx) / n
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        const x = cx + dx, z = cz + dz
+        if (x < 0 || z < 0 || x >= n || z >= n) continue
+        const j = z * n + x
+        if (seen.has(j) || tr.h[j] > tr.h[c] + 0.2 || cells.length >= FIRE_CELLS) continue
+        seen.add(j)
+        cells.push(j)
+      }
+    }
+    out.push({ k: 'fire', t, cells, dur: 2 })
+    for (const tank of w.tanks) if (tank.alive && seen.has(cellOf(tr, tank.pos.x, tank.pos.z))) damage(tank, FIRE_DAMAGE, shooterId, t, out)
+  }
+
+  const tankHit = (s: Shell, radius: number): Tank | null => {
+    for (const tank of w.tanks) {
+      if (!tank.alive) continue
+      if (tank.id === shooterId && s.kind !== 'frag' && s.age < SHOOTER_SAFE_TIME) continue
+      if (Math.hypot(tank.pos.x - s.pos.x, tank.pos.y + 1 - s.pos.y, tank.pos.z - s.pos.z) < radius) return tank
+    }
+    return null
+  }
+
+  /** Advances one shell by one step. Returns false when the shell is finished. */
+  const step = (s: Shell): boolean => {
+    s.age += SIM_DT
+    s.steps++
+    if (s.age > MAX_SIM_TIME) return false
+
+    if (s.rolling) {
+      s.rollTime += SIM_DT
+      const n = normalAt(w.terrain, s.pos.x, s.pos.z)
+      s.vel.x = (s.vel.x + n.x * GRAVITY * SIM_DT) * 0.985
+      s.vel.z = (s.vel.z + n.z * GRAVITY * SIM_DT) * 0.985
+      s.pos.x += s.vel.x * SIM_DT
+      s.pos.z += s.vel.z * SIM_DT
+      if (!inBounds(s.pos.x, s.pos.z)) return false
+      s.pos.y = heightAt(w.terrain, s.pos.x, s.pos.z) + 0.5
+      const hit = tankHit(s, TANK_RADIUS + 0.5)
+      const resting = s.rollTime > 0.4 && Math.hypot(s.vel.x, s.vel.z) < 1.5 && Math.hypot(n.x, n.z) < 0.08
+      if (hit || resting || s.rollTime > 6) {
+        explode(s, hit ? { x: hit.pos.x, y: hit.pos.y + 1, z: hit.pos.z } : { x: s.pos.x, y: s.pos.y - 0.5, z: s.pos.z })
+        return false
+      }
+      return true
+    }
+
+    const wasRising = s.vel.y > 0
+    const isLance = s.kind === 'lance'
+    if (s.kind === 'seeker' && s.vel.y < 0) {
+      // on the way down it leans toward the nearest tank that is not its own
+      let near: Tank | null = null, best = 45
+      for (const k of w.tanks) {
+        const d = Math.hypot(k.pos.x - s.pos.x, k.pos.z - s.pos.z)
+        if (k.alive && k.id !== shooterId && d < best) { near = k; best = d }
+      }
+      if (near) {
+        // the sideways speed that would bring it down on the tank, reached as fast as its fins allow
+        const drop = Math.max(0, s.pos.y - near.pos.y - 1)
+        const left = Math.max(0.15, (s.vel.y + Math.sqrt(s.vel.y * s.vel.y + 2 * GRAVITY * drop)) / GRAVITY)
+        const ax = (near.pos.x - s.pos.x) / left - s.vel.x, az = (near.pos.z - s.pos.z) / left - s.vel.z
+        const a = Math.hypot(ax, az), cap = 60 * SIM_DT
+        const k = a > cap ? cap / a : 1
+        s.vel.x += ax * k
+        s.vel.z += az * k
+      }
+    }
+    s.vel.y -= GRAVITY * (isLance ? 0.25 : 1) * SIM_DT
+    if (!isLance) {
+      s.vel.x += w.wind.x * SIM_DT
+      s.vel.z += w.wind.z * SIM_DT
+    }
+    s.pos.x += s.vel.x * SIM_DT
+    s.pos.y += s.vel.y * SIM_DT
+    s.pos.z += s.vel.z * SIM_DT
+
+    if (!inBounds(s.pos.x, s.pos.z)) {
+      // Off the map there is no ground: keep flying in case wind brings it back.
+      return s.pos.y > -5 && Math.abs(s.pos.x) < HALF + 40 && Math.abs(s.pos.z) < HALF + 40
+    }
+
+    const ground = heightAt(w.terrain, s.pos.x, s.pos.z)
+
+    if (s.kind === 'scatter' && wasRising && s.vel.y <= 0) {
+      const sp = Math.hypot(s.vel.x, s.vel.z)
+      const px = sp > 0.01 ? -s.vel.z / sp : 1, pz = sp > 0.01 ? s.vel.x / sp : 0
+      for (let i = 0; i < 5; i++) {
+        // the first fragment carries straight on; the rest fan out
+        const along = i === 0 ? 1 : 1 + rng.range(-0.12, 0.12)
+        const side = i === 0 ? 0 : rng.range(-0.12, 0.12) * Math.max(sp, 8)
+        spawn('frag', s.def, s.pos, { x: s.vel.x * along + px * side, y: s.vel.y, z: s.vel.z * along + pz * side })
+      }
+      return false
+    }
+    if (s.kind === 'airburst' && s.vel.y < 0 && s.pos.y - ground <= 25 && s.pos.y > ground) {
+      // the fragments carry on the way the shell was going, so they come down around the spot it was aimed at
+      const drop = Math.max(1, s.pos.y - ground)
+      const fallTime = (s.vel.y + Math.sqrt(s.vel.y * s.vel.y + 2 * GRAVITY * drop)) / GRAVITY
+      const ring = 7 / Math.max(0.3, fallTime)
+      const turn = rng.range(0, Math.PI * 2)
+      spawn('frag', s.def, s.pos, { ...s.vel })
+      for (let i = 0; i < 6; i++) {
+        const a = turn + (i * Math.PI) / 3
+        spawn('frag', s.def, s.pos, { x: s.vel.x + Math.cos(a) * ring, y: s.vel.y, z: s.vel.z + Math.sin(a) * ring })
+      }
+      return false
+    }
+
+    const direct = tankHit(s, TANK_RADIUS)
+    if (direct) {
+      explode(s, { x: direct.pos.x, y: direct.pos.y + 1, z: direct.pos.z })
+      return false
+    }
+    if (s.pos.y > ground) return true
+
+    // touched the ground
+    s.pos.y = ground
+    if (s.kind === 'skipper' && s.bounces < 2) {
+      const n = normalAt(w.terrain, s.pos.x, s.pos.z)
+      const dot = s.vel.x * n.x + s.vel.y * n.y + s.vel.z * n.z
+      const bounced = { x: (s.vel.x - 2 * dot * n.x) * 0.6, y: (s.vel.y - 2 * dot * n.y) * 0.6, z: (s.vel.z - 2 * dot * n.z) * 0.6 }
+      if (dot < 0 && Math.hypot(bounced.x, bounced.y, bounced.z) > 3) {
+        s.vel = bounced
+        s.pos.y = ground + 0.05
+        s.bounces++
+        return true
+      }
+    }
+    if (s.kind === 'roller') {
+      s.rolling = true
+      s.vel = { x: s.vel.x * 0.4, y: 0, z: s.vel.z * 0.4 }
+      s.pos.y = ground + 0.5
+      return true
+    }
+    explode(s, s.pos)
+    return false
+  }
+
+  spawn(aim.weapon, def, muzzle(shooter), { x: dir.x * speed, y: dir.y * speed, z: dir.z * speed })
+  if (aim.weapon === 'trident') {
+    for (const off of [-0.085, 0.085]) {
+      const d = aimDir(aim.heading + off, aim.elevation)
+      spawn('trident', def, muzzle(shooter), { x: d.x * speed, y: d.y * speed, z: d.z * speed })
+    }
+  }
+  shells = spawned.splice(0)
+  while (shells.length > 0) {
+    t = r2Time(t + SIM_DT)
+    const alive: Shell[] = []
+    for (const s of shells) {
+      if (step(s)) {
+        if (s.steps % PATH_EVERY === 0) s.pts.push(r2(s.pos.x), r2(s.pos.y), r2(s.pos.z))
+        alive.push(s)
+      } else finish(s)
+    }
+    shells = alive.concat(spawned.splice(0))
+  }
+  if (!landed) out.push({ k: 'miss', t })
+  // stable sort: paths carry their start time, everything else was pushed in time order
+  return out.map((e, i) => [e, i] as const).sort((a, b) => a[0].t - b[0].t || a[1] - b[1]).map(p => p[0])
+}
+
+const r2Time = (t: number) => Math.round(t * 1e6) / 1e6
+
+/** Where a plain shell would land for this aim, ignoring tanks. Used by bots and the aim guide. */
+export function predictLanding(w: World, from: Tank, aim: Aim): Vec3 | null {
+  const lance = aim.weapon === 'lance'
+  const saved = { heading: from.heading, elevation: from.elevation }
+  from.heading = aim.heading; from.elevation = aim.elevation
+  const p = muzzle(from)
+  from.heading = saved.heading; from.elevation = saved.elevation
+  const d = aimDir(aim.heading, aim.elevation)
+  const sp = (aim.power / 100) * MAX_SPEED * (lance ? 2.2 : 1)
+  const v = { x: d.x * sp, y: d.y * sp, z: d.z * sp }
+  for (let i = 0; i < MAX_SIM_TIME / SIM_DT; i++) {
+    v.y -= GRAVITY * (lance ? 0.25 : 1) * SIM_DT
+    if (!lance) { v.x += w.wind.x * SIM_DT; v.z += w.wind.z * SIM_DT }
+    p.x += v.x * SIM_DT; p.y += v.y * SIM_DT; p.z += v.z * SIM_DT
+    if (!inBounds(p.x, p.z)) {
+      if (p.y < -5 || Math.abs(p.x) > HALF + 40 || Math.abs(p.z) > HALF + 40) return null
+      continue
+    }
+    if (p.y <= heightAt(w.terrain, p.x, p.z)) return p
+  }
+  return null
+}
+

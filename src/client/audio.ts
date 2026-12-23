@@ -1,0 +1,820 @@
+/**
+ * Sound for the whole game. Every sound is synthesised on the spot with the Web Audio API;
+ * there are no audio files.
+ *
+ * Signal flow:
+ *   one-shot voices ─┬─────────────────────────► master ─► compressor ─► speakers
+ *   loops (wind,     └─► reverbIn ─► convolver ─► wet ─┘
+ *   fire, music) ────────────────────────────────┘
+ */
+
+// ───────────────────────────────────────── settings ─────────────────────────────────────────
+
+const KEY_MUTED = 'shellfall.muted'
+const KEY_MUSIC = 'shellfall.music'
+const KEY_VOLUME = 'shellfall.volume'
+
+/** localStorage can throw (private mode, blocked storage); sound must never break the game. */
+function load(key: string): string | null {
+  try { return localStorage.getItem(key) } catch { return null }
+}
+function save(key: string, value: string): void {
+  try { localStorage.setItem(key, value) } catch { /* not persisted, nothing else to do */ }
+}
+function clamp(v: number, lo: number, hi: number): number {
+  return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo
+}
+
+let muted = load(KEY_MUTED) === '1'
+let musicOn = load(KEY_MUSIC) !== '0'
+let volume = ((): number => {
+  const raw = load(KEY_VOLUME)
+  return raw === null || raw === '' ? 0.6 : clamp(Number(raw), 0, 1)
+})()
+
+// ─────────────────────────────────────────── bus ────────────────────────────────────────────
+
+let ctx: AudioContext | null = null
+let master: GainNode | null = null
+let reverbIn: GainNode | null = null
+let noise: AudioBuffer | null = null
+let broken = false // AudioContext could not be created; stop trying
+
+const REVERB_SECONDS = 2.8
+const REVERB_WET = 0.22
+const MAX_VOICES = 16 // above this, new low and normal priority sounds are dropped
+const HARD_MAX_VOICES = 24 // above this, everything is dropped
+let voices = 0
+
+/** Stereo decaying noise: a cheap valley echo. */
+function impulse(c: AudioContext): AudioBuffer {
+  const len = Math.floor(c.sampleRate * REVERB_SECONDS)
+  const buf = c.createBuffer(2, len, c.sampleRate)
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch)
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.5)
+  }
+  return buf
+}
+
+function build(): void {
+  const Ctor = window.AudioContext
+    ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+  if (!Ctor) throw new Error('no AudioContext')
+  const c = new Ctor()
+
+  const comp = c.createDynamicsCompressor()
+  comp.threshold.value = -14
+  comp.ratio.value = 6
+  comp.attack.value = 0.003
+  comp.release.value = 0.25
+  comp.knee.value = 10
+  comp.connect(c.destination)
+
+  const m = c.createGain()
+  m.gain.value = muted ? 0 : volume
+  m.connect(comp)
+
+  const conv = c.createConvolver()
+  conv.buffer = impulse(c)
+  const wet = c.createGain()
+  wet.gain.value = REVERB_WET
+  const send = c.createGain()
+  send.connect(conv).connect(wet).connect(m)
+
+  const n = c.createBuffer(1, c.sampleRate * 2, c.sampleRate)
+  const d = n.getChannelData(0)
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
+
+  // the loops (wind, fire, music) can only start once the context runs
+  c.onstatechange = () => { if (c.state === 'running') sync() }
+
+  ctx = c
+  master = m
+  reverbIn = send
+  noise = n
+}
+
+/** The running context, or null when nothing should play right now. */
+function live(): AudioContext | null {
+  if (muted || broken) return null
+  try {
+    if (!ctx) build()
+    if (!ctx) return null
+    // a context that has not been unlocked by a tap has a frozen clock: anything scheduled now
+    // would all play at once later, so stay silent until it runs
+    if (ctx.state !== 'running') { void ctx.resume().catch(() => { /* still locked */ }); return null }
+    return ctx
+  } catch {
+    if (!ctx) broken = true
+    return null
+  }
+}
+
+/** Run a sound recipe; a failing node must never take the game down with it. */
+function safe(fn: () => void): void {
+  try { fn() } catch { /* silence is an acceptable failure */ }
+}
+
+// ────────────────────────────────────── one-shot voices ─────────────────────────────────────
+
+/** One sound event: its own little bus with distance filtering, freed when it has finished. */
+interface Voice {
+  c: AudioContext
+  /** start time, already including the speed-of-sound delay */
+  t: number
+  /** connect sources here */
+  bus: AudioNode
+  /** connect here for extra reverb (rumbling tails) */
+  wet: AudioNode
+}
+
+const LOW = 0, NORMAL = 1, HIGH = 2
+
+function distance(dist: number): number {
+  return Number.isFinite(dist) && dist > 0 ? dist : 0
+}
+
+/**
+ * Open a voice lasting `dur` seconds, heard from `dist` world units away: sound arrives late,
+ * quieter, duller and with more echo the further off it is. Returns null when it should not play.
+ */
+function voice(priority: number, dur: number, dist = 0, send = 0.12): Voice | null {
+  const c = live()
+  if (!c || !master || !reverbIn) return null
+  if (voices >= HARD_MAX_VOICES || (voices >= MAX_VOICES && priority < HIGH)) return null
+
+  const d = distance(dist)
+  const delay = Math.min(1.2, d / 340)
+  const gain = Math.max(0.15, 1 / (1 + (d / 70) ** 2))
+  const cutoff = Math.max(700, 12000 * Math.exp(-d / 120))
+
+  const out = c.createGain()
+  out.gain.value = gain
+  out.connect(master)
+  const nodes: AudioNode[] = [out]
+
+  let bus: AudioNode = out
+  if (d > 0) {
+    const lp = c.createBiquadFilter()
+    lp.type = 'lowpass'
+    lp.frequency.value = cutoff
+    lp.Q.value = 0.5
+    lp.connect(out)
+    nodes.push(lp)
+    bus = lp
+  }
+
+  const echo = Math.min(0.6, send + d / 500)
+  if (echo > 0) {
+    const s = c.createGain()
+    s.gain.value = echo
+    out.connect(s).connect(reverbIn)
+    nodes.push(s)
+  }
+
+  const wet = c.createGain()
+  wet.gain.value = gain
+  wet.connect(reverbIn)
+  nodes.push(wet)
+
+  voices++
+  window.setTimeout(() => {
+    voices--
+    for (const n of nodes) safe(() => n.disconnect())
+  }, (delay + dur + 0.3) * 1000)
+
+  return { c, t: c.currentTime + delay + 0.005, bus, wet }
+}
+
+/** A gain with a click-free envelope: quick ramp up, exponential fall, ending at t + dur. */
+function envelope(c: AudioContext, t: number, dur: number, vol: number, attack: number): GainNode {
+  const g = c.createGain()
+  const a = Math.min(attack, dur * 0.5)
+  g.gain.setValueAtTime(0, t)
+  g.gain.linearRampToValueAtTime(Math.max(0.0001, vol), t + a)
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur)
+  return g
+}
+
+/** Stop a source at `end` and unhook its private chain once it has. */
+function finish(src: AudioScheduledSourceNode, end: number, chain: AudioNode[]): void {
+  src.onended = () => { for (const n of chain) safe(() => n.disconnect()) }
+  src.stop(end)
+}
+
+/** Oscillator sweeping f0 -> f1, `at` seconds into the voice. */
+function osc(
+  v: Voice, type: OscillatorType, f0: number, f1: number, at: number, dur: number, vol: number,
+  attack = 0.004, dest: AudioNode = v.bus,
+): GainNode {
+  const t = v.t + at
+  const o = v.c.createOscillator()
+  o.type = type
+  o.frequency.setValueAtTime(Math.max(1, f0), t)
+  if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t + dur)
+  const g = envelope(v.c, t, dur, vol, attack)
+  o.connect(g).connect(dest)
+  o.start(t)
+  finish(o, t + dur + 0.03, [o, g])
+  return g
+}
+
+/** Filtered noise burst, filter sweeping f0 -> f1, `at` seconds into the voice. */
+function hiss(
+  v: Voice, type: BiquadFilterType, f0: number, f1: number, at: number, dur: number, vol: number,
+  q = 0.7, attack = 0.003, dest: AudioNode = v.bus,
+): GainNode {
+  const t = v.t + at
+  const src = v.c.createBufferSource()
+  src.buffer = noise
+  src.loop = true
+  const f = v.c.createBiquadFilter()
+  f.type = type
+  f.Q.value = q
+  f.frequency.setValueAtTime(Math.max(20, f0), t)
+  if (f1 !== f0) f.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur)
+  const g = envelope(v.c, t, dur, vol, attack)
+  src.connect(f).connect(g).connect(dest)
+  src.start(t, Math.random() * 1.5)
+  finish(src, t + dur + 0.03, [src, f, g])
+  return g
+}
+
+type Note = [type: OscillatorType, f0: number, f1: number, at: number, dur: number, vol: number]
+
+/** Interface sounds and jingles: a few plain notes, right at the listener. */
+function notes(list: Note[], priority = NORMAL, send = 0.04, attack = 0.004): void {
+  safe(() => {
+    let total = 0
+    for (const n of list) total = Math.max(total, n[3] + n[4])
+    const v = voice(priority, total, 0, send)
+    if (!v) return
+    for (const [type, f0, f1, at, dur, vol] of list) osc(v, type, f0, f1, at, dur, vol, attack)
+  })
+}
+
+// ────────────────────────────────────────── loops ───────────────────────────────────────────
+
+/** A sustained sound: one shared set of nodes, faded in and out through `out`. */
+interface Loop {
+  out: GainNode
+  sources: AudioScheduledSourceNode[]
+  nodes: AudioNode[]
+  /** pending teardown after a fade-out, 0 when alive */
+  dying: number
+}
+
+function noiseLoop(c: AudioContext): AudioBufferSourceNode {
+  const src = c.createBufferSource()
+  src.buffer = noise
+  src.loop = true
+  src.start(c.currentTime, Math.random() * 1.5)
+  return src
+}
+
+function lfo(c: AudioContext, hz: number, depth: number, target: AudioParam): [OscillatorNode, GainNode] {
+  const o = c.createOscillator()
+  o.frequency.value = hz
+  const g = c.createGain()
+  g.gain.value = depth
+  o.connect(g).connect(target)
+  o.start()
+  return [o, g]
+}
+
+/** Fade a loop out, then stop and unhook everything. `gone` clears the owner's reference. */
+function fade(l: Loop, tc: number, gone: () => void): void {
+  if (l.dying) return
+  const t = ctx ? ctx.currentTime : 0
+  safe(() => {
+    l.out.gain.cancelScheduledValues(t)
+    l.out.gain.setTargetAtTime(0, t, tc)
+  })
+  l.dying = window.setTimeout(() => {
+    for (const s of l.sources) safe(() => s.stop())
+    for (const n of [...l.sources, ...l.nodes, l.out]) safe(() => n.disconnect())
+    gone()
+  }, tc * 6000)
+}
+
+/** A loop that was fading out is wanted again. */
+function revive(l: Loop): void {
+  if (!l.dying) return
+  window.clearTimeout(l.dying)
+  l.dying = 0
+}
+
+// wind ───────────────────────────────────────────────────────────────────────────────────────
+
+interface Wind extends Loop { bp: BiquadFilterNode; swell: GainNode }
+let wind: Wind | null = null
+let windForce = -1 // wanted force, below 0 = no wind bed
+
+function applyWind(): void {
+  const c = windForce >= 0 ? live() : null
+  if (!c || !master) {
+    if (wind) {
+      const w = wind
+      safe(() => w.swell.gain.setTargetAtTime(0, ctx ? ctx.currentTime : 0, 0.3))
+      fade(w, 0.4, () => { if (wind === w) wind = null })
+    }
+    return
+  }
+  safe(() => {
+    if (!wind) {
+      const src = noiseLoop(c)
+      const bp = c.createBiquadFilter()
+      bp.type = 'bandpass'
+      bp.Q.value = 0.8
+      bp.frequency.value = 350 + windForce * 60
+      const out = c.createGain()
+      out.gain.value = 0
+      src.connect(bp).connect(out).connect(master!)
+      const [gustOsc, swell] = lfo(c, 0.13, 0, out.gain) // slow swell of loudness
+      const [toneOsc, toneDepth] = lfo(c, 0.31, 120, bp.frequency) // and of pitch
+      wind = { out, bp, swell, sources: [src, gustOsc, toneOsc], nodes: [bp, swell, toneDepth], dying: 0 }
+    }
+    revive(wind)
+    const t = c.currentTime
+    const level = 0.02 + 0.05 * windForce / 8
+    wind.out.gain.setTargetAtTime(level, t, 0.8)
+    wind.swell.gain.setTargetAtTime(level * 0.4, t, 0.8)
+    wind.bp.frequency.setTargetAtTime(350 + windForce * 60, t, 0.8)
+  })
+}
+
+// ground fire ────────────────────────────────────────────────────────────────────────────────
+
+let fire: Loop | null = null
+let fireOn = false
+let fireTimer = 0
+
+/** One crackle: a 15 ms highpassed tick into the shared fire bus. */
+function crackle(): void {
+  fireTimer = 0
+  if (!fireOn || muted || !fire || fire.dying) return
+  const c = ctx
+  const bus = fire.out
+  if (c && c.state === 'running') {
+    safe(() => {
+      const t = c.currentTime + 0.005
+      const src = c.createBufferSource()
+      src.buffer = noise
+      const hp = c.createBiquadFilter()
+      hp.type = 'highpass'
+      hp.frequency.value = 2200 + Math.random() * 4000
+      const g = envelope(c, t, 0.015, 0.03 + Math.random() * Math.random() * 0.14, 0.001)
+      src.connect(hp).connect(g).connect(bus)
+      src.start(t, Math.random() * 1.9)
+      finish(src, t + 0.03, [src, hp, g])
+    })
+  }
+  fireTimer = window.setTimeout(crackle, 40 + Math.random() * 120)
+}
+
+function applyFire(): void {
+  const c = fireOn ? live() : null
+  if (!c || !master) {
+    if (fireTimer) { window.clearTimeout(fireTimer); fireTimer = 0 }
+    if (fire) {
+      const f = fire
+      fade(f, 0.25, () => { if (fire === f) fire = null })
+    }
+    return
+  }
+  safe(() => {
+    if (!fire) {
+      // a soft low roar under the crackles
+      const src = noiseLoop(c)
+      const lp = c.createBiquadFilter()
+      lp.type = 'lowpass'
+      lp.frequency.value = 320
+      const bed = c.createGain()
+      bed.gain.value = 0.035
+      const out = c.createGain()
+      out.gain.value = 0
+      src.connect(lp).connect(bed).connect(out).connect(master!)
+      fire = { out, sources: [src], nodes: [lp, bed], dying: 0 }
+    }
+    revive(fire)
+    fire.out.gain.setTargetAtTime(1, c.currentTime, 0.3)
+    if (!fireTimer) fireTimer = window.setTimeout(crackle, 60)
+  })
+}
+
+// music ──────────────────────────────────────────────────────────────────────────────────────
+
+type MusicMode = 'menu' | 'battle' | 'off'
+
+/** Slow D minor wander; four notes per chord, low to high. */
+const CHORDS: readonly (readonly number[])[] = [
+  [73.42, 110.0, 146.83, 174.61], // Dm
+  [58.27, 87.31, 146.83, 220.0], // Bb maj7
+  [49.0, 98.0, 146.83, 233.08], // Gm
+  [55.0, 82.41, 130.81, 164.81], // Am
+  [87.31, 130.81, 174.61, 220.0], // F
+  [65.41, 98.0, 164.81, 196.0], // C
+]
+const CHORD_SECONDS = 12
+
+interface Music extends Loop { pairs: OscillatorNode[][]; chord: number; stepper: number }
+let pad: Music | null = null
+let musicMode: MusicMode = 'off'
+
+function applyMusic(): void {
+  const c = musicOn && musicMode !== 'off' ? live() : null
+  if (!c || !master || !reverbIn) {
+    if (pad) {
+      const p = pad
+      if (p.stepper) { window.clearInterval(p.stepper); p.stepper = 0 }
+      fade(p, 0.6, () => { if (pad === p) pad = null })
+    }
+    return
+  }
+  safe(() => {
+    if (!pad) {
+      const out = c.createGain()
+      out.gain.value = 0
+      out.connect(master!)
+      const echo = c.createGain()
+      echo.gain.value = 0.5
+      out.connect(echo).connect(reverbIn!)
+      const sources: AudioScheduledSourceNode[] = []
+      const nodes: AudioNode[] = [echo]
+      const pairs: OscillatorNode[][] = []
+      const chord = Math.floor(Math.random() * CHORDS.length)
+      CHORDS[chord]!.forEach((freq, i) => {
+        const lp = c.createBiquadFilter()
+        lp.type = 'lowpass'
+        lp.frequency.value = 600
+        lp.Q.value = 0.7
+        const g = c.createGain()
+        g.gain.value = 0.03
+        lp.connect(g).connect(out)
+        // two saws a few cents apart: the slow beating is what makes it a pad
+        const pair = [-6, 6].map(cents => {
+          const o = c.createOscillator()
+          o.type = 'sawtooth'
+          o.frequency.value = freq
+          o.detune.value = cents
+          o.connect(lp)
+          o.start()
+          return o
+        })
+        // each voice breathes at a slightly different rate so they drift apart
+        const [breath, depth] = lfo(c, 0.05 + i * 0.007, 220, lp.frequency)
+        pairs.push(pair)
+        sources.push(...pair, breath)
+        nodes.push(lp, g, depth)
+      })
+      pad = { out, sources, nodes, pairs, chord, stepper: 0, dying: 0 }
+    }
+    revive(pad)
+    if (!pad.stepper) pad.stepper = window.setInterval(nextChord, CHORD_SECONDS * 1000)
+    pad.out.gain.setTargetAtTime(musicMode === 'battle' ? 0.3 : 1, c.currentTime, pad.out.gain.value < 0.01 ? 1.5 : 0.8)
+  })
+}
+
+/** Glide every voice to the next chord. */
+function nextChord(): void {
+  const p = pad
+  if (!p || p.dying || !ctx || ctx.state !== 'running') return
+  // step to a neighbouring chord, never the same one twice
+  p.chord = (p.chord + 1 + Math.floor(Math.random() * 2)) % CHORDS.length
+  const t = ctx.currentTime
+  const chord = CHORDS[p.chord]!
+  safe(() => {
+    p.pairs.forEach((pair, i) => {
+      for (const o of pair) o.frequency.setTargetAtTime(chord[i]!, t, 2)
+    })
+  })
+}
+
+/** Bring every loop in line with what is wanted (after unlock, mute changes, resume). */
+function sync(): void {
+  applyWind()
+  applyFire()
+  applyMusic()
+}
+
+// ───────────────────────────────────────── the API ──────────────────────────────────────────
+
+let lastServo = 0
+let lastEngine = 0
+
+export const audio = {
+  // weapons ──────────────────────────────────────────────────────────────────────────────────
+
+  /** A tank fires. `kind` is the weapon id, `dist` the distance from the camera. */
+  fire(kind?: string, dist = 0): void {
+    safe(() => {
+      if (kind === 'lance') {
+        const v = voice(HIGH, 0.35, dist, 0.2)
+        if (!v) return
+        osc(v, 'sawtooth', 1800, 200, 0, 0.25, 0.28, 0.003)
+        osc(v, 'square', 3600, 400, 0, 0.12, 0.06, 0.002)
+        hiss(v, 'bandpass', 4000, 900, 0, 0.3, 0.12, 1.5)
+        return
+      }
+      const v = voice(HIGH, 0.4, dist, 0.2)
+      if (!v) return
+      osc(v, 'sine', 140, 40, 0, 0.25, 0.9, 0.003) // thump
+      hiss(v, 'bandpass', 900, 700, 0, 0.18, 0.7, 1) // muzzle blast
+      hiss(v, 'highpass', 2800, 2800, 0, 0.04, 0.45, 0.7, 0.001) // crack
+      hiss(v, 'lowpass', 500, 120, 0.02, 0.35, 0.25, 0.7, 0.01) // air settling
+    })
+  },
+
+  /** An explosion. `size` is the blast radius (about 4..40). */
+  blast(size: number, dist = 0, kind?: string): void {
+    safe(() => {
+      const d = distance(dist)
+
+      if (kind === 'mud') {
+        // wet thud: no crack, no debris, just weight and a squelch
+        const v = voice(HIGH, 1, d, 0.1)
+        if (!v) return
+        hiss(v, 'lowpass', 700, 70, 0, 0.35, 0.7, 0.7, 0.006)
+        osc(v, 'sine', 95, 38, 0, 0.3, 0.7, 0.006)
+        hiss(v, 'bandpass', 380, 170, 0.03, 0.24, 0.45, 3, 0.02)
+        for (let i = 0; i < 5; i++) {
+          hiss(v, 'bandpass', 500 + Math.random() * 700, 300, 0.08 + Math.random() * 0.45, 0.03,
+            0.06 + Math.random() * 0.1, 2.5, 0.004)
+        }
+        return
+      }
+
+      const sun = kind === 'sunfall'
+      const k = sun ? 1 : clamp((size - 4) / 36, 0, 1)
+      const stretch = sun ? 2.6 : 1
+      const loud = 0.55 + 0.45 * k
+      const bodyDur = (0.45 + k * 1.2) * stretch
+      const subDur = (0.5 + k * 1.0) * stretch
+      const tailDur = sun ? 6 : 1.5 + 1.5 * k
+      const debrisSpan = sun ? 3 : 1
+
+      const v = voice(HIGH, Math.max(tailDur, bodyDur, 0.2 + debrisSpan) + 0.1, d, 0.18)
+      if (!v) return
+
+      // crack: the sharp front only carries a short way
+      if (d < 120) hiss(v, 'highpass', 3000, 3000, 0, 0.04, 0.75, 0.7, 0.001)
+      // body: noise sweeping down, bigger blasts start darker and last longer
+      hiss(v, 'lowpass', sun ? 1100 : 2400 - k * 1100, 70, 0, bodyDur, loud, 0.7, 0.004)
+      // sub: the punch in the chest
+      osc(v, 'sine', sun ? 55 : 70, sun ? 20 : 28, 0, subDur, 0.95, 0.005)
+      if (sun) {
+        hiss(v, 'lowpass', 600, 50, 0.3, 3.2, 0.7, 0.7, 0.4) // second bloom
+        osc(v, 'sine', 36, 18, 0.1, 4.5, 0.7, 0.3)
+      }
+      // tail: low rumble rolling round the valley, mostly through the reverb
+      const tail = hiss(v, 'lowpass', 400, 400, 0.03, tailDur, 0.22 + 0.2 * k, 0.7, 0.06)
+      tail.connect(v.wet)
+      // debris: earth and stones coming back down
+      const bits = (sun ? 12 : 8) + Math.floor(Math.random() * 7)
+      for (let i = 0; i < bits; i++) {
+        hiss(v, 'bandpass', 2000 + Math.random() * 3000, 1800, 0.2 + Math.random() * debrisSpan, 0.015,
+          (0.07 + Math.random() * 0.15) * loud, 2, 0.001)
+      }
+    })
+  },
+
+  /** A falling shell: call when it starts down, with the seconds left until it lands. */
+  whistle(dur: number, dist = 0): void {
+    safe(() => {
+      const len = clamp(dur, 0.15, 6)
+      const v = voice(NORMAL, len + 0.1, dist, 0.1)
+      if (!v) return
+      const { c, t } = v
+      const end = t + len
+
+      // rises in loudness as it comes in, then cuts as it lands
+      const g = c.createGain()
+      g.gain.setValueAtTime(0, t)
+      g.gain.linearRampToValueAtTime(0.12, end)
+      g.gain.linearRampToValueAtTime(0, end + 0.06)
+      g.connect(v.bus)
+
+      const o = c.createOscillator()
+      o.type = 'sine'
+      o.frequency.setValueAtTime(1500, t)
+      o.frequency.exponentialRampToValueAtTime(700, end)
+      const vib = c.createOscillator()
+      vib.frequency.value = 6
+      const vibDepth = c.createGain()
+      vibDepth.gain.value = 15
+      vib.connect(vibDepth).connect(o.frequency)
+      o.connect(g)
+
+      // breath of air around the tone, following its pitch
+      const src = c.createBufferSource()
+      src.buffer = noise
+      src.loop = true
+      const bp = c.createBiquadFilter()
+      bp.type = 'bandpass'
+      bp.Q.value = 8
+      bp.frequency.setValueAtTime(1500, t)
+      bp.frequency.exponentialRampToValueAtTime(700, end)
+      const air = c.createGain()
+      air.gain.value = 1.6
+      src.connect(bp).connect(air).connect(g)
+
+      o.start(t)
+      vib.start(t)
+      src.start(t, Math.random() * 1.5)
+      finish(o, end + 0.08, [o, g])
+      finish(vib, end + 0.08, [vib, vibDepth])
+      finish(src, end + 0.08, [src, bp, air])
+    })
+  },
+
+  /** A tank is hit: clang on bare hull, ringing fizz on a shield. */
+  hit(dist = 0, shielded = false): void {
+    safe(() => {
+      if (shielded) {
+        const v = voice(NORMAL, 0.4, dist, 0.2)
+        if (!v) return
+        osc(v, 'sine', 880, 870, 0, 0.32, 0.2, 0.003)
+        osc(v, 'sine', 1320, 1300, 0, 0.26, 0.14, 0.003)
+        hiss(v, 'bandpass', 3000, 3400, 0, 0.25, 0.16, 4, 0.004)
+        return
+      }
+      const v = voice(NORMAL, 0.25, dist, 0.15)
+      if (!v) return
+      // inharmonic partials read as struck metal
+      osc(v, 'triangle', 311, 305, 0, 0.18, 0.3, 0.002)
+      osc(v, 'sine', 523, 517, 0, 0.16, 0.2, 0.002)
+      osc(v, 'sine', 787, 779, 0, 0.12, 0.14, 0.002)
+      hiss(v, 'bandpass', 2400, 1500, 0, 0.035, 0.3, 1.2, 0.001) // the impact itself
+      osc(v, 'sine', 110, 60, 0, 0.09, 0.35, 0.002)
+    })
+  },
+
+  /** A shell lands in water. */
+  splash(dist = 0): void {
+    safe(() => {
+      const v = voice(NORMAL, 0.6, dist, 0.2)
+      if (!v) return
+      osc(v, 'sine', 130, 55, 0, 0.12, 0.4, 0.003) // plunge
+      hiss(v, 'bandpass', 2600, 1100, 0, 0.5, 0.45, 0.8, 0.008) // spray
+      hiss(v, 'highpass', 5000, 6500, 0.02, 0.28, 0.14, 0.7, 0.02) // droplets
+    })
+  },
+
+  /** A tank drops as the ground under it gives way. */
+  fall(): void {
+    safe(() => {
+      const v = voice(NORMAL, 0.5, 0, 0.1)
+      if (!v) return
+      osc(v, 'triangle', 300, 90, 0, 0.4, 0.22, 0.006)
+      hiss(v, 'lowpass', 900, 150, 0.3, 0.18, 0.25, 0.7, 0.01) // landing
+    })
+  },
+
+  // tank ─────────────────────────────────────────────────────────────────────────────────────
+
+  /** One engine burst; call once per drive step. */
+  engine(): void {
+    safe(() => {
+      const now = performance.now()
+      if (now - lastEngine < 120) return
+      const v = voice(LOW, 0.4, 0, 0.05)
+      if (!v) return
+      lastEngine = now
+      const { c, t } = v
+      const lp = c.createBiquadFilter()
+      lp.type = 'lowpass'
+      lp.frequency.value = 300
+      const g = c.createGain()
+      g.gain.setValueAtTime(0, t)
+      g.gain.linearRampToValueAtTime(0.2, t + 0.05)
+      g.gain.setValueAtTime(0.2, t + 0.2)
+      g.gain.linearRampToValueAtTime(0, t + 0.35)
+      lp.connect(g).connect(v.bus)
+      const parts: [OscillatorType, number, number][] = [['sawtooth', 48, 1], ['square', 96, 0.4]]
+      parts.forEach(([type, freq, level], i) => {
+        const o = c.createOscillator()
+        o.type = type
+        // revs up a touch, then settles
+        o.frequency.setValueAtTime(freq * 0.92, t)
+        o.frequency.linearRampToValueAtTime(freq * 1.12, t + 0.12)
+        o.frequency.linearRampToValueAtTime(freq, t + 0.35)
+        const mix = c.createGain()
+        mix.gain.value = level
+        o.connect(mix).connect(lp)
+        o.start(t)
+        finish(o, t + 0.38, i === 0 ? [o, mix, lp, g] : [o, mix])
+      })
+    })
+  },
+
+  /** Turret servo tick for aim changes; safe to call every frame. */
+  servo(): void {
+    safe(() => {
+      const now = performance.now()
+      if (now - lastServo < 70) return
+      const v = voice(LOW, 0.08, 0, 0)
+      if (!v) return
+      lastServo = now
+      const bp = v.c.createBiquadFilter()
+      bp.type = 'bandpass'
+      bp.frequency.value = 900
+      bp.Q.value = 1.2
+      bp.connect(v.bus)
+      const g = osc(v, 'sawtooth', 160, 150, 0, 0.06, 0.03, 0.008, bp)
+      window.setTimeout(() => { safe(() => g.disconnect()); safe(() => bp.disconnect()) }, 300)
+    })
+  },
+
+  // ambience ─────────────────────────────────────────────────────────────────────────────────
+
+  /** Wind bed for the current wind force (0..8). Any negative force stops it. */
+  setWind(force: number): void {
+    windForce = Number.isFinite(force) && force >= 0 ? Math.min(8, force) : -1
+    applyWind()
+  },
+
+  /** Crackling while ground fires burn. */
+  setFire(on: boolean): void {
+    fireOn = on
+    applyFire()
+  },
+
+  /** Stop the wind and fire beds (music is separate: see `music('off')`). */
+  stopAmbient(): void {
+    windForce = -1
+    fireOn = false
+    applyWind()
+    applyFire()
+  },
+
+  // interface ────────────────────────────────────────────────────────────────────────────────
+
+  click(): void { notes([['sine', 1200, 900, 0, 0.03, 0.08]], LOW, 0, 0.002) },
+  error(): void { notes([['square', 180, 170, 0, 0.12, 0.1], ['square', 135, 128, 0.06, 0.1, 0.08]], NORMAL, 0) },
+  /** A player is ready / the match is about to start. */
+  ready(): void { notes([['sine', 784, 784, 0, 0.35, 0.16], ['sine', 1175, 1175, 0.09, 0.5, 0.14], ['sine', 2350, 2350, 0.09, 0.3, 0.03]], NORMAL, 0.15) },
+  buy(): void { notes([['triangle', 660, 990, 0, 0.09, 0.22], ['triangle', 990, 1320, 0.08, 0.12, 0.18], ['sine', 2640, 2640, 0.08, 0.18, 0.04]]) },
+  /** Countdown tick in the last seconds of a turn. */
+  tick(): void { notes([['square', 880, 880, 0, 0.04, 0.07], ['sine', 1760, 1760, 0, 0.03, 0.04]], NORMAL, 0, 0.002) },
+  /** Your turn. */
+  turn(): void { notes([['triangle', 440, 440, 0, 0.12, 0.22], ['triangle', 660, 660, 0.11, 0.22, 0.22], ['sine', 1320, 1320, 0.11, 0.3, 0.05]], NORMAL, 0.12) },
+  /** Rising fanfare. */
+  win(): void {
+    const list: Note[] = []
+    ;[523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+      list.push(['triangle', f, f, i * 0.13, 0.26, 0.22], ['sine', f * 2, f * 2, i * 0.13, 0.2, 0.05])
+    })
+    // and the whole chord held at the top
+    for (const f of [523.25, 659.25, 783.99, 1046.5]) list.push(['triangle', f, f, 0.56, 1.1, 0.13])
+    list.push(['sine', 130.81, 130.81, 0.56, 1.1, 0.2])
+    notes(list, HIGH, 0.3, 0.008)
+  },
+  /** Short falling minor phrase. */
+  lose(): void {
+    const list: Note[] = []
+    ;[659.25, 523.25, 440, 329.63].forEach((f, i) => {
+      const last = i === 3
+      list.push(['triangle', f, last ? f * 0.97 : f, i * 0.2, last ? 0.9 : 0.3, 0.2])
+    })
+    list.push(['sine', 110, 104, 0.6, 0.9, 0.2], ['sine', 392, 380, 0.6, 0.9, 0.07])
+    notes(list, HIGH, 0.3, 0.01)
+  },
+
+  // music ────────────────────────────────────────────────────────────────────────────────────
+
+  /** Ambient pad: full in the menu, ducked under a battle, or faded out. */
+  music(mode: MusicMode): void {
+    musicMode = mode
+    applyMusic()
+  },
+  isMusicOn: (): boolean => musicOn,
+  setMusicOn(on: boolean): void {
+    musicOn = on
+    save(KEY_MUSIC, on ? '1' : '0')
+    applyMusic()
+  },
+
+  // settings ─────────────────────────────────────────────────────────────────────────────────
+
+  isMuted: (): boolean => muted,
+  setMuted(m: boolean): void {
+    muted = m
+    save(KEY_MUTED, m ? '1' : '0')
+    safe(() => { if (ctx && master) master.gain.setTargetAtTime(m ? 0 : volume, ctx.currentTime, 0.02) })
+    sync()
+  },
+  getVolume: (): number => volume,
+  /** Master volume, 0..1. */
+  setVolume(v: number): void {
+    volume = clamp(v, 0, 1)
+    save(KEY_VOLUME, String(volume))
+    safe(() => { if (ctx && master && !muted) master.gain.setTargetAtTime(volume, ctx.currentTime, 0.02) })
+  },
+}
+
+// browsers only let sound start after a tap or key press; take the first one
+// (the loops start by themselves once the context reports that it runs)
+for (const type of ['pointerdown', 'keydown'] as const) {
+  window.addEventListener(type, () => { if (live()) sync() }, { once: true })
+}

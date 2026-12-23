@@ -1,0 +1,20 @@
+services:
+  dev:
+    build: .
+    ports:
+      - "8787:8787"
+    volumes:
+      - .:/app
+      # Keep the container's own Linux builds of these, not the host's.
+      - /app/node_modules
+      - /app/dist
+      # Room state (Durable Object storage) survives restarts.
+      - wrangler-state:/app/.wrangler
+    environment:
+      # File change events do not cross from a Windows/macOS host into the container, so poll.
+      CHOKIDAR_USEPOLLING: "true"
+    init: true
+    tty: true
+
+volumes:
+  wrangler-state:

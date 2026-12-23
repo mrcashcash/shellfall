@@ -1,0 +1,259 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { createMatch, currentPlayerId } from '../src/shared/match'
+import type { ClientMsg, ServerMsg } from '../src/shared/protocol'
+import { EMPTY_ROOM_MS, RoomCore, publicName, type Listing, type Saved } from '../src/server/core'
+
+let sent: { to: string; msg: ServerMsg }[]
+let alarm: number | null
+let saved: Saved | null | undefined
+let core: RoomCore
+let now: number
+
+const transport = {
+  send: (to: string, msg: ServerMsg) => { sent.push({ to, msg }) },
+  broadcast: (msg: ServerMsg) => { sent.push({ to: '*', msg }) },
+  setAlarm: (at: number | null) => { alarm = at },
+  save: (s: Saved | null) => { saved = s },
+}
+const say = (id: string, msg: ClientMsg) => core.receive(id, JSON.stringify(msg), now)
+const last = <T extends ServerMsg['t']>(t: T, to?: string) =>
+  [...sent].reverse().find(s => s.msg.t === t && (!to || s.to === to))?.msg as Extract<ServerMsg, { t: T }> | undefined
+/** Fires the alarm repeatedly until the clock reaches `until`. */
+function runTo(until: number) {
+  for (let guard = 0; guard < 500 && alarm !== null && alarm <= until; guard++) {
+    now = Math.max(now, alarm)
+    core.alarm(now)
+  }
+  now = until
+}
+
+beforeEach(() => {
+  sent = []; alarm = null; saved = undefined; now = 1_000_000
+  core = new RoomCore(transport, { match: createMatch('ABCDE', 42), emptySince: now })
+})
+
+function twoInGame() {
+  core.hello('a', 'Ann', now)
+  core.hello('b', 'Bob', now)
+  say('a', { t: 'act', action: { a: 'start' } })
+  sent = []
+}
+
+describe('room', () => {
+  it('welcomes players with the full view and makes the first one host', () => {
+    core.hello('a', 'Ann', now)
+    core.hello('b', 'Bob', now)
+    const wa = sent.find(s => s.to === 'a' && s.msg.t === 'welcome')!.msg as Extract<ServerMsg, { t: 'welcome' }>
+    expect(wa.you).toBe('a')
+    expect(last('welcome', 'b')!.view.players.map(p => p.name)).toEqual(['Ann', 'Bob'])
+    expect(core.match.hostId).toBe('a')
+    expect(last('state', '*')!.view.players).toHaveLength(2)
+    expect(saved!.match.players).toHaveLength(2)
+  })
+  it('sends terrain when a round starts and to anyone who joins late', () => {
+    core.hello('a', 'Ann', now)
+    core.hello('b', 'Bob', now)
+    say('a', { t: 'act', action: { a: 'start' } })
+    expect(last('state', '*')!.view.terrain).toHaveLength(129 * 129)
+    core.hello('z', 'Zed', now)
+    expect(last('welcome', 'z')!.view.terrain).toHaveLength(129 * 129)
+    expect(core.match.players).toHaveLength(2) // z only watches
+  })
+  it('broadcasts a shot, then the next turn once it has played out', () => {
+    twoInGame()
+    const me = currentPlayerId(core.match)!
+    say(me, { t: 'act', action: { a: 'fire', aim: { weapon: 'slug', power: 20, elevation: 45, heading: 0 } } })
+    const fx = last('fx', '*')!
+    expect(fx.effect.e).toBe('shot')
+    expect(last('state', '*')).toBeUndefined()
+    expect(alarm).toBe(core.match.turnEndsAt)
+    runTo(alarm!)
+    const st = last('state', '*')!
+    expect(st.view.phase).toBe('playing')
+    expect(st.view.turn).not.toBe(me)
+    expect(st.view.terrain).toBeUndefined()
+  })
+  it('tells only the sender when their action is refused', () => {
+    twoInGame()
+    const other = core.match.order.find(i => i !== currentPlayerId(core.match))!
+    say(other, { t: 'act', action: { a: 'fire', aim: { weapon: 'slug', power: 20, elevation: 45, heading: 0 } } })
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatchObject({ to: other, msg: { t: 'error' } })
+  })
+  it('refuses room-only actions from a client', () => {
+    twoInGame()
+    say('b', { t: 'act', action: { a: 'timeout' } })
+    say('b', { t: 'act', action: { a: 'join', id: 'evil', name: 'x' } })
+    expect(core.match.players).toHaveLength(2)
+    expect(sent.every(s => s.msg.t === 'error')).toBe(true)
+  })
+  it('holds the turn for a short grace when the player to move disconnects, then passes it', () => {
+    twoInGame()
+    const me = currentPlayerId(core.match)!
+    core.close(me, now)
+    expect(currentPlayerId(core.match)).toBe(me)
+    expect(alarm).toBe(now + 12_000)
+    runTo(now + 12_000)
+    expect(currentPlayerId(core.match)).not.toBe(me)
+  })
+  it('passes the turn when a connected player lets the clock run out', () => {
+    twoInGame()
+    const me = currentPlayerId(core.match)!
+    expect(alarm).toBe(now + 40_000)
+    runTo(now + 40_000)
+    expect(currentPlayerId(core.match)).not.toBe(me)
+    expect(last('state', '*')!.view.turn).not.toBe(me)
+  })
+  it('gives a returning player their seat and money back', () => {
+    twoInGame()
+    core.match.players[1].money = 777
+    core.close('b', now)
+    expect(core.match.players[1].connected).toBe(false)
+    core.hello('b', 'Bob again', now)
+    const w = last('welcome', 'b')!
+    expect(w.you).toBe('b')
+    expect(w.view.players[1]).toMatchObject({ id: 'b', money: 777, connected: true, name: 'Bob' })
+  })
+  it('hands host to the other human when the host drops in the lobby', () => {
+    core.hello('a', 'Ann', now)
+    core.hello('b', 'Bob', now)
+    core.close('a', now)
+    expect(core.match.hostId).toBe('b')
+  })
+  it('lets a bot take its own turn a moment after it begins', () => {
+    core.hello('a', 'Ann', now)
+    say('a', { t: 'act', action: { a: 'addBot', skill: 2 } })
+    say('a', { t: 'act', action: { a: 'start' } })
+    const bot = core.match.players[1].id
+    if (currentPlayerId(core.match) !== bot) runTo(now + 40_000) // let Ann's turn lapse
+    expect(currentPlayerId(core.match)).toBe(bot)
+    sent = []
+    // it swings its gun onto the target first, then fires
+    const began = now
+    expect(alarm).toBe(began + 600)
+    runTo(began + 600)
+    expect(last('fx', '*')!.effect).toMatchObject({ e: 'aim', id: bot })
+    expect(alarm).toBe(began + 1500)
+    runTo(began + 1500)
+    const fx = last('fx', '*')!
+    expect(fx.effect).toMatchObject({ e: 'shot', shooter: bot })
+  })
+  it('hurries the bots along once no human tank is left in the round', () => {
+    core.hello('a', 'Ann', now)
+    say('a', { t: 'act', action: { a: 'addBot', skill: 2 } })
+    say('a', { t: 'act', action: { a: 'addBot', skill: 2 } })
+    say('a', { t: 'act', action: { a: 'start' } })
+    core.match.world!.tanks.find(t => t.id === 'a')!.alive = false
+    runTo(now + 40_000) // whoever was to move, the next turn is a bot's
+    const began = core.match.turnEndsAt - core.match.config.turnSecs * 1000
+    expect(core.match.players.find(p => p.id === currentPlayerId(core.match))!.bot).toBeGreaterThan(0)
+    expect(alarm).toBe(began + 150)
+    runTo(began + 150)
+    expect(alarm).toBe(began + 500)
+  })
+  it('plays a whole bot match by the clock alone while a human watches', () => {
+    core.hello('a', 'Ann', now)
+    say('a', { t: 'act', action: { a: 'config', config: { rounds: 3, turnSecs: 15 } } })
+    for (let i = 0; i < 3; i++) say('a', { t: 'act', action: { a: 'addBot', skill: 3 } })
+    say('a', { t: 'act', action: { a: 'start' } })
+    for (let guard = 0; guard < 3000 && core.match.phase !== 'over'; guard++) {
+      if (core.match.phase === 'shop') say('a', { t: 'act', action: { a: 'ready' } })
+      else { now = alarm!; core.alarm(now) }
+    }
+    expect(core.match.phase).toBe('over')
+    expect(alarm).toBeNull()
+  })
+  it('deletes itself after ten minutes with nobody connected', () => {
+    twoInGame()
+    core.close('a', now)
+    core.close('b', now)
+    expect(alarm).toBe(now + EMPTY_ROOM_MS)
+    saved = undefined
+    runTo(now + EMPTY_ROOM_MS)
+    expect(saved).toBeNull()
+    expect(alarm).toBeNull()
+  })
+  it('stays alive if someone comes back in time', () => {
+    twoInGame()
+    core.close('a', now)
+    core.close('b', now)
+    now += EMPTY_ROOM_MS - 1000
+    core.hello('a', 'Ann', now)
+    runTo(now + 5000)
+    expect(saved).not.toBeNull()
+    expect(core.match.players[0].connected).toBe(true)
+  })
+  it('relays chat, trimmed, and drops empty lines', () => {
+    twoInGame()
+    say('a', { t: 'chat', text: '  hello ' + 'x'.repeat(500) })
+    const c = last('chat', '*')!
+    expect(c.name).toBe('Ann')
+    expect(c.text.startsWith('hello x')).toBe(true)
+    expect(c.text.length).toBe(200)
+    sent = []
+    say('a', { t: 'chat', text: '   ' })
+    expect(sent).toHaveLength(0)
+  })
+  it('ignores junk, oversized messages and floods without throwing', () => {
+    twoInGame()
+    const before = JSON.stringify(core.match.players)
+    core.receive('a', 'not json', now)
+    core.receive('a', '{"t":"act"}', now)
+    core.receive('a', '[1,2]', now)
+    core.receive('a', new ArrayBuffer(8), now)
+    core.receive('a', JSON.stringify({ t: 'chat', text: 'y'.repeat(5000) }), now)
+    expect(sent.filter(s => s.msg.t !== 'error')).toHaveLength(0)
+    for (let i = 0; i < 60; i++) say('a', { t: 'chat', text: 'spam ' + i })
+    expect(sent.filter(s => s.msg.t === 'chat').length).toBeLessThanOrEqual(20)
+    now += 1100
+    say('a', { t: 'chat', text: 'later' })
+    expect(last('chat', '*')!.text).toBe('later')
+    expect(JSON.stringify(core.match.players)).toBe(before)
+  })
+  it('accepts only a well-formed hello as the first message', () => {
+    expect(RoomCore.parseHello('nope')).toBeNull()
+    expect(RoomCore.parseHello(JSON.stringify({ t: 'hello', token: 'short', name: 'A' }))).toBeNull()
+    expect(RoomCore.parseHello(JSON.stringify({ t: 'chat', text: 'hi' }))).toBeNull()
+    expect(RoomCore.parseHello(JSON.stringify({ t: 'hello', token: 'x'.repeat(32), name: 'A' }))).toEqual({ token: 'x'.repeat(32), name: 'A' })
+  })
+})
+
+describe('public listing', () => {
+  let listed: (Listing | null)[]
+  beforeEach(() => {
+    listed = []
+    core = new RoomCore({ ...transport, list: l => { listed.push(l) } }, { match: createMatch('ABCDE', 42), emptySince: now })
+    core.hello('a', 'Ann', now)
+  })
+  it('stays private until the host opens the room, then lists it with who is in it', () => {
+    expect(listed.filter(Boolean)).toHaveLength(0)
+    say('a', { t: 'act', action: { a: 'config', config: { open: true } } })
+    expect(listed.at(-1)).toMatchObject({ code: 'ABCDE', host: 'Ann', players: 1, seats: 8, map: 'hills' })
+    core.hello('b', 'Bob', now)
+    expect(listed.at(-1)).toMatchObject({ players: 2 })
+  })
+  it('takes the room off the list when the match starts or everyone leaves', () => {
+    say('a', { t: 'act', action: { a: 'config', config: { open: true } } })
+    core.hello('b', 'Bob', now)
+    say('a', { t: 'act', action: { a: 'start' } })
+    expect(listed.at(-1)).toBeNull()
+    const n = listed.length
+    say('a', { t: 'act', action: { a: 'fire', aim: { heading: 0, elevation: 45, power: 50, weapon: 'slug' } } })
+    expect(listed).toHaveLength(n) // nothing new to say
+  })
+  it('does not list a room the host has left', () => {
+    say('a', { t: 'act', action: { a: 'config', config: { open: true } } })
+    core.close('a', now)
+    expect(listed.at(-1)).toBeNull()
+  })
+})
+
+describe('names on the public list', () => {
+  it('shows an ordinary name as typed and replaces a rude one or a web address', () => {
+    expect(publicName('Ann')).toBe('Ann')
+    expect(publicName('Sh1t head')).toBe('A player')
+    expect(publicName('FUCKER')).toBe('A player')
+    expect(publicName('visit spam.com')).toBe('A player')
+    expect(publicName('Scunthorpe Sam')).toBe('Scunthorpe Sam')
+  })
+})
