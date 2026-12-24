@@ -1,3 +1,4 @@
+import { picture } from './art'
 import type { ItemId, WeaponId } from '../../shared/types'
 import { FUEL_UNITS, ITEMS, ITEM_IDS, UPGRADES, UPGRADE_IDS, WEAPONS } from '../../shared/weapons'
 import { audio } from '../audio'
@@ -19,6 +20,7 @@ export function shopScreen(link: Link): HTMLElement {
   const nameOf = (id: string) => t(`${id in WEAPONS ? 'weapon' : id in ITEMS ? 'item' : 'upgrade'}.${id}.name` as Parameters<typeof t>[0])
   const card = (id: WeaponId | ItemId, name: string, desc: string, price: number, label: string, owned: number, facts: [string, string][] = []) =>
     h('li', { class: me && me.money < price ? 'dear' : '' },
+      h('div', { class: 'shot' }, picture(id in WEAPONS ? 'shell' : 'gear', id)),
       h('div', { class: 'top' }, h('strong', null, name), h('span', { class: 'own' }, owned > 0 ? t('shop.have', { n: owned }) : '')),
       h('p', null, desc),
       facts.length ? h('dl', { class: 'stats' }, facts.map(([k, v]) => h('div', null, h('dt', null, t(`shop.stat.${k}` as Parameters<typeof t>[0])), h('dd', null, v)))) : null,
@@ -64,7 +66,8 @@ export function shopScreen(link: Link): HTMLElement {
           h('h3', null, t('shop.upgrades'), h('span', { class: 'note' }, t('shop.upgrades.note'))),
           h('ul', { class: 'goods' }, UPGRADE_IDS.filter(id => id !== 'loader' || !(v.config.rules?.banned ?? []).includes('heavy')).map(id => {
             const up = UPGRADES[id], level = me.upgrades?.[id] ?? 0, price = up.prices[level]
-            return h('li', null,
+            return h('li', { class: price !== undefined && me.money < price ? 'dear' : '' },
+              h('div', { class: 'shot' }, picture('up', id)),
               h('div', { class: 'top' }, h('strong', null, t(`upgrade.${id}.name`)), h('span', { class: 'own' }, t('shop.level', { level, max: up.prices.length }))),
               h('p', null, t(`upgrade.${id}.desc`)),
               h('button', { type: 'button', disabled: ready || price === undefined || me.money < price, onclick: () => { audio.buy(); link.act({ a: 'buy', item: id }) } },

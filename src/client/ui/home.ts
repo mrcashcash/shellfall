@@ -1,3 +1,4 @@
+import { art } from './art'
 import { LEVELS } from '../../shared/campaign'
 import { MEDALS } from '../../shared/achievements'
 import { dayOf, twistOf, weekKey } from '../../shared/daily'
@@ -141,7 +142,7 @@ export function homeScreen(act: HomeActions, invited: string | null, notice: str
     medals: () => into('more', medals),
   }
   const tile = (id: Tile) => {
-    const btn: HTMLButtonElement = h('button', { type: 'button', class: 'tile', title: id === 'weekly' ? t(`twist.${twistOf(week)}.desc`) : undefined, onclick: () => run[id](btn) },
+    const btn: HTMLButtonElement = h('button', { type: 'button', class: 'tile', style: `--art:url(${art('menu', id)})`, title: id === 'weekly' ? t(`twist.${twistOf(week)}.desc`) : undefined, onclick: () => run[id](btn) },
       h('strong', null, title[id]), h('span', null, desc[id]))
     return h('li', null, btn)
   }

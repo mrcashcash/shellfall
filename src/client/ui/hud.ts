@@ -1,3 +1,4 @@
+import { art, picture } from './art'
 import { confirmBox } from './dialog'
 import { STEPS, stepDone, type Snap } from '../../shared/tutorial'
 import { ELEV_MAX, ELEV_MIN, POWER_MAX, POWER_MIN, RANGE_SHOTS, WIND_MAX } from '../../shared/constants'
@@ -75,7 +76,8 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
     }
   }
   const weapons = h('div', { class: 'weapons', role: 'group', 'aria-label': t('hud.shell') })
-  const about = h('p', { class: 'about' })
+  const aboutText = h('p', null), aboutShot = picture('shell', 'slug', 'shot')
+  const about = h('div', { class: 'about' }, aboutShot, aboutText)
   const fuel = h('span', { class: 'fuel' })
   const kit = h('ul', { class: 'kit', 'aria-label': t('hud.yourTank') })
   const back = h('button', { type: 'button', class: 'quiet', title: t('hud.back.key'), ...hold(() => game.drive(-1)) }, t('hud.back'))
@@ -249,14 +251,16 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
         weapons.replaceChildren(...owned.map(id => h('button', {
           type: 'button', class: id === game.aim.weapon ? 'on' : '', disabled: !can, 'aria-pressed': String(id === game.aim.weapon),
           onclick: () => game.setAim({ weapon: id as WeaponId }),
-        }, t(`weapon.${id}.name`), h('small', null, id === 'slug' ? t('hud.noLimit') : t('hud.left', { n: me!.ammo[id] })))))
+        }, picture('shell', id, 'thumb'), h('span', null, t(`weapon.${id}.name`)), h('small', null, id === 'slug' ? t('hud.noLimit') : t('hud.left', { n: me!.ammo[id] })))))
       }
-      about.textContent = game.picking ? t('hud.picking') : t(`weapon.${game.aim.weapon}.desc`)
+      aboutText.textContent = game.picking ? t('hud.picking') : t(`weapon.${game.aim.weapon}.desc`)
+      const shown = art('shell', game.aim.weapon)
+      if (aboutShot.getAttribute('src') !== shown) aboutShot.src = shown
       const held = me ? GEAR.filter(id => (me.items[id] ?? 0) > 0) : []
       gear.hidden = held.length === 0
       gear.replaceChildren(...held.map(id => h('button', {
         type: 'button', class: 'quiet' + (game.picking === id ? ' on' : ''), disabled: !can, title: t(`item.${id}.desc`), onclick: () => game.useGear(id),
-      }, t(`item.${id}.name`), h('small', null, ` ${me!.items[id]}`))))
+      }, picture('gear', id, 'thumb'), t(`item.${id}.name`), h('small', null, ` ${me!.items[id]}`))))
       if (me && tank) {
         const chip = (label: string, value: string, on: boolean) => h('li', { class: on ? '' : 'none' }, h('span', null, label), h('b', null, value))
         kit.replaceChildren(
