@@ -1,4 +1,6 @@
 import { mapThumb } from './mapThumb'
+import { art } from './art'
+import { keepTab, lobbyTabs, type LobbyTab } from './lobbyTabs'
 import { portrait } from '../scene/portrait'
 import './lobby.css'
 import { copyBox } from './dialog'
@@ -15,8 +17,8 @@ import { store } from '../store'
 
 const RULE_KEYS = ['gravity', 'wind', 'crates', 'sudden', 'weather', 'buildings', 'friendly'] as const
 const BODY_NUMS = [0, 1, 2, 3, 4, 5, 6, 7] as const
-/** remembers whether the host has the extra rules open, across redraws */
-let rulesOpen = false
+/** the page of the room screen in use, and how far down it is scrolled: both are kept across the redraw every change brings */
+let tabNow: LobbyTab = 'players', scrolled = 0
 
 /** What differs from a normal match, in words, or nothing. */
 function rulesSummary(r: Rules): string {
@@ -47,112 +49,117 @@ export function lobbyScreen(link: Link, leave: () => void): HTMLElement {
     },
   }, t('lobby.copy'))
 
-  const seats = h('ul', { class: 'seats' }, v.players.map(p => h('li', { class: p.id === store.you ? 'you' : '' },
-    h('span', { class: 'dot', style: `background:${css(p.color)}` }),
-    h('span', { class: 'who', dir: 'auto' }, p.name),
-    v.config.teams && p.team !== undefined ? h('span', { class: `side side${p.team}` }, t(`team.${p.team}`)) : null,
-    h('span', { class: 'meta' }, [p.id === v.hostId && t('lobby.meta.host'), p.bot ? t('lobby.meta.bot', { skill: t(`skill.${p.bot}`).toLowerCase() }) : '', p.id === store.you && t('lobby.meta.you')].filter(Boolean).join(', ') || td(`body.${p.body}.name`)),
-    host && p.id !== store.you ? h('button', { type: 'button', class: 'tiny', 'aria-label': t('lobby.remove.label', { name: nm(p.name) }), onclick: () => link.act({ a: 'kick', target: p.id }) }, t('lobby.remove')) : null,
-  )))
+  // ---------- who is here ----------
+  const seats = h('ul', { class: 'seats' }, v.players.map(p => {
+    const face = portrait(p.body, p.color, p.paint ?? 0)
+    return h('li', { class: p.id === store.you ? 'you' : '' },
+      face ? h('img', { class: 'face', src: face, alt: '', width: 288, height: 192 }) : h('span', { class: 'dot', style: `background:${css(p.color)}` }),
+      h('div', { class: 'name' },
+        h('span', { class: 'who', dir: 'auto' }, h('i', { class: 'dot', style: `background:${css(p.color)}` }), p.name),
+        h('span', { class: 'meta' }, [td(`body.${p.body}.name`), p.id === v.hostId && t('lobby.meta.host'), p.bot ? t('lobby.meta.bot', { skill: t(`skill.${p.bot}`).toLowerCase() }) : '', p.id === store.you && t('lobby.meta.you')].filter(Boolean).join(', '))),
+      v.config.teams && p.team !== undefined ? h('span', { class: `side side${p.team}` }, t(`team.${p.team}`)) : null,
+      host && p.id !== store.you ? h('button', { type: 'button', class: 'tiny', 'aria-label': t('lobby.remove.label', { name: nm(p.name) }), onclick: () => link.act({ a: 'kick', target: p.id }) }, t('lobby.remove')) : null,
+    )
+  }))
+  const summary = t('lobby.summary', {
+    mode: t(`mode.${mode}.name`), rounds: v.config.rounds, secs: v.config.turnSecs,
+    map: v.config.custom ? t('lobby.summary.ownMap') : t(`map.${v.config.map ?? 'hills'}`).toLowerCase(),
+    size: v.config.size === 'compact' ? t('lobby.summary.compact') : '', teams: v.config.teams ? t('lobby.summary.teams') : '',
+    cash: v.config.cash ?? 1500, house: changed ? t('lobby.summary.house', { rules: changed }) : '',
+  })
+  const players = [
+    seats,
+    host && h('div', { class: 'bots' }, h('span', null, t('lobby.addBot')),
+      ([1, 2, 3] as const).map(s => h('button', { type: 'button', class: 'quiet', disabled: full, onclick: () => link.act({ a: 'addBot', skill: s }) }, t(`skill.${s}`)))),
+    v.config.teams && me && me.team !== undefined
+      ? h('button', { type: 'button', class: 'quiet', onclick: () => link.act({ a: 'setup', team: me.team === 0 ? 1 : 0 }) }, t('lobby.team.switch', { mine: t(`team.${me.team}`), other: t(`team.${me.team === 0 ? 1 : 0}`) }))
+      : null,
+    h('div', { class: 'brief' }, h('strong', null, t('lobby.settings.summary')), h('p', null, summary)),
+  ]
 
+  // ---------- your tank ----------
+  /** one labelled group of choices */
+  const group = (label: string, cls: string, kids: unknown, note?: string | null) =>
+    h('div', { class: 'field' }, h('span', { class: 'label' }, label), h('div', { class: cls, role: 'group', 'aria-label': label }, kids as HTMLElement[]), note ? h('p', { class: 'note' }, note) : null)
   const taken = new Set(v.players.filter(p => p.id !== store.you).map(p => p.color))
   const counters = readCounters(), paintOpen = unlocked(counters), nextPaint = paintOpen.indexOf(false)
-  const mine = me && h('section', null,
-    h('h3', null, t('lobby.tank')),
-    h('div', { class: 'swatches', role: 'group', 'aria-label': t('lobby.colour') }, PALETTE.map(c => h('button', {
+  const tank = me ? [
+    group(t('lobby.look.colour'), 'swatches', PALETTE.map(c => h('button', {
       type: 'button', class: 'swatch' + (me.color === c ? ' on' : ''), style: `background:${css(c)}`, disabled: taken.has(c),
       'aria-label': t('lobby.colour.label', { hex: css(c) }), 'aria-pressed': String(me.color === c), onclick: () => link.act({ a: 'setup', color: c }),
     }))),
     // each body is shown as it will look in the match: the player's own colour and paint on the real model
-    h('div', { class: 'bodies tanks', role: 'group', 'aria-label': t('lobby.body') }, BODY_NUMS.map(i => {
+    group(t('lobby.look.body'), 'tanks', BODY_NUMS.map(i => {
       const src = portrait(i, me.color, me.paint ?? 0)
       return h('button', {
         type: 'button', class: me.body === i ? 'on' : '', 'aria-pressed': String(me.body === i), onclick: () => link.act({ a: 'setup', body: i }),
       }, src && h('img', { src, alt: '', width: 288, height: 192 }), h('span', null, t(`body.${i}.name`)))
     })),
-    h('p', { class: 'note' }, td(`body.${me.body}.desc`)),
-    h('div', { class: 'bodies paints', role: 'group', 'aria-label': t('lobby.paint') }, PAINTS.map((_, i) => {
+    h('p', { class: 'perk' }, h('strong', null, td(`body.${me.body}.name`)), ' ', td(`body.${me.body}.desc`)),
+    group(t('lobby.look.paint'), 'chips', PAINTS.map((_, i) => {
       const on = (me.paint ?? 0) === i, locked = !paintOpen[i] && !on
       return h('button', {
-        type: 'button', class: on ? 'on' : '', disabled: locked, 'aria-pressed': String(on), title: locked ? t('paint.locked.title', { progress: progressText(i, counters) }) : paintRule(i) || t('paint.always'),
+        type: 'button', class: (on ? 'on' : '') + (locked ? ' locked' : ''), disabled: locked, 'aria-pressed': String(on), title: locked ? t('paint.locked.title', { progress: progressText(i, counters) }) : paintRule(i) || t('paint.always'),
         'aria-label': locked ? t('paint.locked.label', { name: paintName(i), progress: progressText(i, counters) }) : paintName(i), onclick: () => link.act({ a: 'setup', paint: i }),
       }, paintName(i))
-    })),
-    nextPaint >= 0 ? h('p', { class: 'note' }, t('paint.next', { name: paintName(nextPaint), progress: progressText(nextPaint, counters) })) : null,
+    }), nextPaint >= 0 ? t('paint.next', { name: paintName(nextPaint), progress: progressText(nextPaint, counters) }) : null),
     ...(['top', 'gear'] as const).map(kind => {
-      const open = unlocked(counters, LOOKS[kind]), worn = me[kind] ?? 0
-      return h('div', { class: 'bodies paints', role: 'group', 'aria-label': t(`lobby.${kind}`) }, LOOKS[kind].map((_, i) => {
+      const open = unlocked(counters, LOOKS[kind]), worn = me[kind] ?? 0, next = open.indexOf(false)
+      return group(t(`lobby.look.${kind}`), 'chips', LOOKS[kind].map((_, i) => {
         const on = worn === i, locked = !open[i] && !on, name = lookName(kind, i), progress = lookProgress(kind, i, counters)
         return h('button', {
-          type: 'button', class: on ? 'on' : '', disabled: locked, 'aria-pressed': String(on), title: locked ? t('paint.locked.title', { progress }) : lookRule(kind, i) || t('paint.always'),
+          type: 'button', class: (on ? 'on' : '') + (locked ? ' locked' : ''), disabled: locked, 'aria-pressed': String(on), title: locked ? t('paint.locked.title', { progress }) : lookRule(kind, i) || t('paint.always'),
           'aria-label': locked ? t('paint.locked.label', { name, progress }) : name, onclick: () => link.act({ a: 'setup', [kind]: i }),
         }, name)
-      }))
+      }), next >= 0 ? lookProgress(kind, next, counters) : null)
     }),
-    v.config.teams && me.team !== undefined
-      ? h('button', { type: 'button', class: 'quiet', onclick: () => link.act({ a: 'setup', team: me.team === 0 ? 1 : 0 }) }, t('lobby.team.switch', { mine: t(`team.${me.team}`), other: t(`team.${me.team === 0 ? 1 : 0}`) }))
-      : null,
-  )
+  ] : []
 
-  const pick = (label: string, value: number, options: [number, string][], set: (n: number) => void) =>
-    h('label', { class: 'pick' }, label, h('select', { onchange: (e: Event) => set(Number((e.target as HTMLSelectElement).value)) },
-      options.map(([n, text]) => h('option', { value: n, selected: n === value }, text))))
-
-  const settings = host
-    ? h('section', null,
-        h('h3', null, t('lobby.match')),
-        h('label', { class: 'pick' }, t('lobby.mode'), h('select', { onchange: (e: Event) => link.act({ a: 'config', config: { mode: (e.target as HTMLSelectElement).value as Mode } }) },
-          MODES.map(id => h('option', { value: id, selected: id === mode }, t(`mode.${id}.name`))))),
-        h('p', { class: 'note' }, t(`mode.${mode}.desc`)),
-        h('div', { class: 'row' },
-          pick(t('lobby.rounds'), v.config.rounds, [3, 4, 5, 6, 8, 10].map(n => [n, String(n)]), n => link.act({ a: 'config', config: { rounds: n } })),
-          pick(t('lobby.turnTime'), v.config.turnSecs, [15, 25, 40, 60, 90].map(n => [n, t('unit.secs', { n })]), n => link.act({ a: 'config', config: { turnSecs: n } })),
-        ),
-        // the maps as small pictures to choose from; the list beside "Two teams" stays, for the keyboard and for screen readers
-        !v.config.custom && h('div', { class: 'maps', role: 'group', 'aria-label': t('lobby.map') }, MAPS.map(id => {
+  // ---------- the match, for its host ----------
+  /** a few choices side by side, one of them on */
+  const seg = <T extends string | number>(label: string, value: T, options: readonly (readonly [T, string])[], set: (v: T) => void, cls = 'seg') =>
+    group(label, cls, options.map(([id, text]) => h('button', { type: 'button', class: id === value ? 'on' : '', 'aria-pressed': String(id === value), onclick: () => { if (id !== value) set(id) } }, text)))
+  /** something that is on or off */
+  const flip = (label: string, on: boolean, set: (on: boolean) => void) =>
+    h('label', { class: 'flip' }, h('input', { type: 'checkbox', role: 'switch', checked: on, onchange: (e: Event) => set((e.target as HTMLInputElement).checked) }), h('span', null, label))
+  const config = (c: Parameters<typeof link.act>[0] extends infer A ? (A extends { a: 'config'; config: infer C } ? C : never) : never) => link.act({ a: 'config', config: c })
+  const match = host ? [
+    seg<Mode>(t('lobby.mode'), mode, MODES.map(id => [id, t(`mode.${id}.name`)] as const), id => config({ mode: id }), 'seg wrap'),
+    h('p', { class: 'perk' }, t(`mode.${mode}.desc`)),
+    v.config.custom
+      ? h('p', { class: 'note' }, t('lobby.custom'), ' ', h('button', { type: 'button', class: 'quiet', onclick: () => link.act({ a: 'map', data: null }) }, t('lobby.custom.off')))
+      : group(t('lobby.map'), 'maps', MAPS.map(id => {
           const src = mapThumb(id)
-          return h('button', { type: 'button', class: id === v.config.map ? 'on' : '', 'aria-pressed': String(id === v.config.map), onclick: () => link.act({ a: 'config', config: { map: id } }) },
+          return h('button', { type: 'button', class: id === v.config.map ? 'on' : '', 'aria-pressed': String(id === v.config.map), onclick: () => config({ map: id as MapId }) },
             src && h('img', { src, alt: '', width: 64, height: 64 }), h('span', null, t(`map.${id}`)))
         })),
-        h('div', { class: 'row' },
-          v.config.custom && h('p', { class: 'note' }, t('lobby.custom'), ' ', h('button', { type: 'button', class: 'quiet', onclick: () => link.act({ a: 'map', data: null }) }, t('lobby.custom.off'))),
-          !v.config.custom && h('label', { class: 'pick' }, t('lobby.map'), h('select', { onchange: (e: Event) => link.act({ a: 'config', config: { map: (e.target as HTMLSelectElement).value as MapId } }) },
-            MAPS.map(id => h('option', { value: id, selected: id === v.config.map }, t(`map.${id}`))))),
-          h('label', { class: 'pick check' }, h('input', { type: 'checkbox', checked: v.config.teams, onchange: (e: Event) => link.act({ a: 'config', config: { teams: (e.target as HTMLInputElement).checked } }) }), t('lobby.teams')),
-        ),
-        h('div', { class: 'row' },
-          h('label', { class: 'pick' }, t('lobby.size'), h('select', { onchange: (e: Event) => link.act({ a: 'config', config: { size: (e.target as HTMLSelectElement).value as 'full' | 'compact' } }) },
-            (['full', 'compact'] as const).map(id => h('option', { value: id, selected: id === (v.config.size ?? 'full') }, t(`lobby.size.${id}`))))),
-          pick(t('lobby.cash'), v.config.cash ?? 1500, CASH_CHOICES.map(n => [n, `$${n}`]), n => link.act({ a: 'config', config: { cash: n } })),
-        ),
-        bankOn({ ...v.config, bank: true }) && h('label', { class: 'pick check' }, h('input', { type: 'checkbox', checked: v.config.bank !== false, onchange: (e: Event) => link.act({ a: 'config', config: { bank: (e.target as HTMLInputElement).checked } }) }), t('lobby.bank')),
-        h('label', { class: 'pick check' }, h('input', { type: 'checkbox', checked: !!v.config.open, onchange: (e: Event) => link.act({ a: 'config', config: { open: (e.target as HTMLInputElement).checked } }) }), t('lobby.open')),
-        h('details', { class: 'rules', open: rulesOpen, ontoggle: (e: Event) => { rulesOpen = (e.target as HTMLDetailsElement).open } },
-          h('summary', null, t('lobby.rules'), changed && h('span', { class: 'note' }, ` (${changed})`)),
-          h('div', { class: 'row wrap' }, RULE_KEYS.map(key =>
-            h('label', { class: 'pick' }, t(`rule.${key}`), h('select', { onchange: (e: Event) => link.act({ a: 'config', config: { rules: { ...rules, [key]: (e.target as HTMLSelectElement).value } as Rules } }) },
-              RULE_CHOICES[key].map(id => h('option', { value: id, selected: id === rules[key] }, td(`rule.${key}.${id}`))))))),
-          h('p', { class: 'note' }, t('lobby.shells')),
-          h('div', { class: 'bans' }, WEAPON_IDS.filter(id => id !== 'slug').map(id =>
-            h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !rules.banned.includes(id), onchange: (e: Event) => {
-              const on = (e.target as HTMLInputElement).checked
-              link.act({ a: 'config', config: { rules: { ...rules, banned: on ? rules.banned.filter(b => b !== id) : [...rules.banned, id] } } })
-            } }), t(`weapon.${id}.name`)))),
-        ),
-        h('div', { class: 'bots' }, h('span', null, t('lobby.addBot')),
-          ([1, 2, 3] as const).map(s => h('button', { type: 'button', class: 'quiet', disabled: full, onclick: () => link.act({ a: 'addBot', skill: s }) }, t(`skill.${s}`)))),
-      )
-    : h('p', { class: 'note' }, t('lobby.summary', {
-        mode: t(`mode.${mode}.name`), rounds: v.config.rounds, secs: v.config.turnSecs,
-        map: v.config.custom ? t('lobby.summary.ownMap') : t(`map.${v.config.map ?? 'hills'}`).toLowerCase(),
-        size: v.config.size === 'compact' ? t('lobby.summary.compact') : '', teams: v.config.teams ? t('lobby.summary.teams') : '',
-        cash: v.config.cash ?? 1500, house: changed ? t('lobby.summary.house', { rules: changed }) : '',
-      }))
+    seg(t('lobby.size'), v.config.size ?? 'full', (['full', 'compact'] as const).map(id => [id, t(`lobby.size.${id}`)] as const), id => config({ size: id })),
+    seg(t('lobby.rounds'), v.config.rounds, [3, 4, 5, 6, 8, 10].map(n => [n, String(n)] as const), n => config({ rounds: n })),
+    seg(t('lobby.turnTime'), v.config.turnSecs, [15, 25, 40, 60, 90].map(n => [n, t('unit.secs', { n })] as const), n => config({ turnSecs: n })),
+    seg(t('lobby.cash'), v.config.cash ?? 1500, CASH_CHOICES.map(n => [n, `$${n}`] as const), n => config({ cash: n })),
+    h('div', { class: 'flips' },
+      flip(t('lobby.teams'), v.config.teams, on => config({ teams: on })),
+      bankOn({ ...v.config, bank: true }) && flip(t('lobby.bank'), v.config.bank !== false, on => config({ bank: on })),
+      flip(t('lobby.open'), !!v.config.open, on => config({ open: on }))),
+  ] : []
+  const shells = WEAPON_IDS.filter(id => id !== 'slug')
+  const house = host ? [
+    changed ? h('p', { class: 'perk' }, changed) : null,
+    ...RULE_KEYS.map(key => seg(t(`rule.${key}`), rules[key] as string, RULE_CHOICES[key].map(id => [id as string, td(`rule.${key}.${id}`)] as const), id => config({ rules: { ...rules, [key]: id } as Rules }))),
+    h('div', { class: 'field' },
+      h('span', { class: 'label' }, t('lobby.shells'), h('small', null, t('lobby.shells.count', { on: shells.length - rules.banned.length, total: shells.length }))),
+      h('div', { class: 'shells', role: 'group', 'aria-label': t('lobby.shells') }, shells.map(id => {
+        const on = !rules.banned.includes(id)
+        return h('button', { type: 'button', class: on ? 'on' : '', 'aria-pressed': String(on), onclick: () => config({ rules: { ...rules, banned: on ? [...rules.banned, id] : rules.banned.filter(b => b !== id) } }) },
+          h('img', { src: art('shell', id), alt: '', width: 40, height: 40, loading: 'lazy' }), h('span', null, t(`weapon.${id}.name`)))
+      }))),
+  ] : []
 
+  const short = mode === 'range' ? v.players.length !== 1 : v.players.length < 2
   const start = host
-    ? [h('button', { type: 'button', class: 'primary big', disabled: (mode === 'range' ? v.players.length !== 1 : v.players.length < 2) || (v.config.teams && new Set(v.players.map(p => p.team)).size < 2), onclick: () => link.act({ a: 'start' }) }, t('lobby.start')),
-       mode === 'range' ? v.players.length !== 1 && h('p', { class: 'note' }, t('lobby.range.one')) : v.players.length < 2 && h('p', { class: 'note' }, t('lobby.needTwo'))]
-    : h('p', { class: 'note' }, cup ? t('cup.waiting') : me ? (hostName ? t('lobby.waiting', { host: nm(hostName) }) : t('lobby.waiting.host')) : t('lobby.full'))
+    ? [h('button', { type: 'button', class: 'primary big', disabled: short || (v.config.teams && new Set(v.players.map(p => p.team)).size < 2), onclick: () => link.act({ a: 'start' }) }, t('lobby.start')),
+       short && h('p', { class: 'note' }, t(mode === 'range' ? 'lobby.range.one' : 'lobby.needTwo'))]
+    : [h('p', { class: 'note waiting' }, cup ? t('cup.waiting') : me ? (hostName ? t('lobby.waiting', { host: nm(hostName) }) : t('lobby.waiting.host')) : t('lobby.full'))]
 
   // a logged-in player is told what they will start with, and that bringing more than the room gives makes the match unrated
   const cash = v.config.cash ?? 1500
@@ -163,9 +170,21 @@ export function lobbyScreen(link: Link, leave: () => void): HTMLElement {
       : t(held > cash ? 'lobby.bank.more' : 'lobby.bank.less', { money: held.toLocaleString('en-US'), start: Math.max(cash, held).toLocaleString('en-US') }))
     : null
 
-  return h('aside', { class: 'panel lobby' },
+  // ---------- the screen: a head and a foot that stay put, and one page between them ----------
+  const offered = lobbyTabs(host, !!me)
+  tabNow = keepTab(tabNow, offered)
+  const pages: Record<LobbyTab, unknown[]> = { players, tank, match, rules: house }
+  const page: HTMLElement = h('div', { class: `page page-${tabNow}`, role: 'tabpanel', onscroll: () => { scrolled = page.scrollTop } }, pages[tabNow] as HTMLElement[])
+  const badge: Partial<Record<LobbyTab, string>> = { players: String(v.players.length), rules: rules.banned.length || changed ? '•' : '' }
+  const tabs = offered.length > 1 && h('div', { class: 'tabs lobby-tabs', role: 'tablist', style: `grid-template-columns:repeat(${offered.length},1fr)` }, offered.map(id =>
+    h('button', { type: 'button', role: 'tab', 'aria-selected': String(id === tabNow), onclick: () => { if (id === tabNow) return; tabNow = id; scrolled = 0; el.replaceWith(lobbyScreen(link, leave)) } },
+      t(`lobby.tab.${id}`), badge[id] ? h('small', null, badge[id]!) : null)))
+  const el: HTMLElement = h('aside', { class: 'panel lobby' },
     h('header', null, h('div', null, h('h2', null, t('lobby.room'), ' ', h('span', { class: 'code', dir: 'ltr' }, v.code)), h('p', { class: 'note' }, t('lobby.seats', { n: v.players.length }))), copy),
-    seats, mine, settings, bank, start,
-    h('button', { type: 'button', class: 'link', onclick: leave }, t('leave.room')),
+    tabs, page,
+    h('footer', null, bank, ...start, h('button', { type: 'button', class: 'link', onclick: leave }, t('leave.room'))),
   )
+  // a change redraws the whole screen: put the page back where it was
+  if (scrolled > 0) requestAnimationFrame(() => { page.scrollTop = scrolled })
+  return el
 }

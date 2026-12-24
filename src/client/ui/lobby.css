@@ -1,13 +1,109 @@
-/* The eight bodies as small cards: the tank's picture over its name. */
-.bodies.tanks button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 2px 6px; overflow: hidden; }
-.bodies.tanks img { width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: contain; filter: drop-shadow(0 4px 5px rgba(0, 0, 0, 0.5)); }
-.bodies.tanks span { font-size: 13px; line-height: 1.1; }
-.bodies.tanks .on { background: rgba(255, 200, 87, 0.16); color: inherit; box-shadow: inset 0 0 0 2px var(--amber); }
-.bodies.tanks .on span { color: var(--amber); font-weight: 700; }
-/* The maps as small pictures. */
-.maps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 10px 0 4px; }
-.maps button { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 4px 2px 5px; }
-.maps img { width: 100%; height: auto; aspect-ratio: 1; border-radius: 6px; image-rendering: auto; }
-.maps span { font-size: 11px; line-height: 1.1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.maps .on { box-shadow: inset 0 0 0 2px var(--amber); background: rgba(255, 200, 87, 0.14); }
-.maps .on span { color: var(--amber); font-weight: 700; }
+/* The room screen: a head and a foot that stay put, and between them one short page at a time. */
+.panel.lobby { width: min(460px, calc(100% - 2 * var(--pad))); padding: 0; gap: 0; overflow: hidden; }
+.lobby > header { padding: 18px 20px 12px; align-items: center; }
+.lobby > header h2 { margin: 0; font-size: 26px; line-height: 1; }
+.lobby > header .code { color: var(--amber); letter-spacing: 0.06em; }
+.lobby > header .note { margin: 0; }
+.lobby .lobby-tabs { margin: 0 20px 4px; }
+.lobby .lobby-tabs button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; font-size: 14px; }
+.lobby .lobby-tabs small { min-width: 18px; padding: 1px 5px; border-radius: 9px; font-size: 11px; font-weight: 700; background: rgba(243, 234, 216, 0.16); }
+.lobby .lobby-tabs [aria-selected='true'] small { background: rgba(21, 18, 58, 0.22); }
+.lobby .page { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 14px 20px 18px; display: flex; flex-direction: column; gap: 16px; scrollbar-width: thin; }
+.lobby > footer { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 14px 20px 14px; border-top: 1px solid var(--line); background: rgba(14, 12, 40, 0.55); }
+.lobby > footer .note { margin: 0; text-align: center; }
+.lobby > footer .waiting { padding: 10px; border-radius: var(--r-s, 9px); background: rgba(243, 234, 216, 0.06); }
+.lobby > footer .link { align-self: center; font-size: 13px; opacity: 0.75; }
+.lobby > footer .primary.big { position: static; box-shadow: none; }
+
+/* a labelled group of choices */
+.lobby .field { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.lobby .field > .label { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 13px; font-weight: 600; color: var(--soft, rgba(243, 234, 216, 0.7)); }
+.lobby .field > .label small { font-weight: 400; opacity: 0.8; }
+.lobby .field > .note { margin: 0; font-size: 12px; }
+.lobby .perk { margin: -6px 0 0; padding: 9px 12px; border-radius: var(--r-s, 9px); background: rgba(125, 240, 196, 0.08); border-inline-start: 3px solid var(--mint, #7df0c4); font-size: 13px; line-height: 1.4; }
+.lobby .perk strong { color: var(--mint, #7df0c4); }
+
+/* a few choices side by side */
+.lobby .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px; padding: 3px; border-radius: 10px; background: var(--well, rgba(0, 0, 0, 0.25)); border: 1px solid var(--line); }
+.lobby .seg.wrap { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); }
+.lobby .seg button { border: 0; background: none; min-height: 34px; padding: 4px 6px; border-radius: 7px; font-size: 13.5px; color: var(--soft, rgba(243, 234, 216, 0.75)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lobby .seg button:hover:not(.on) { background: rgba(243, 234, 216, 0.08); color: var(--bone); }
+.lobby .seg button.on { background: var(--amber); color: var(--ink); font-weight: 700; }
+
+/* looks that are chosen by name */
+.lobby .chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.lobby .chips button { min-height: 36px; padding: 4px 6px; font-size: 13.5px; }
+.lobby .chips button.on { background: var(--amber); border-color: var(--amber); color: var(--ink); font-weight: 700; }
+.lobby .chips button.locked { border-style: dashed; opacity: 0.45; }
+.lobby .chips button.locked::before { content: '\1F512'; margin-inline-end: 5px; font-size: 11px; filter: grayscale(1); }
+
+/* the eight bodies as cards: the tank's picture over its name */
+.lobby .tanks { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.lobby .tanks button { display: flex; flex-direction: column; align-items: center; gap: 0; padding: 2px 2px 7px; overflow: hidden; background: radial-gradient(120% 80% at 50% 20%, rgba(243, 234, 216, 0.12), rgba(243, 234, 216, 0.02)); }
+.lobby .tanks img { width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: contain; filter: brightness(1.25) drop-shadow(0 5px 5px rgba(0, 0, 0, 0.55)); }
+.lobby .tanks span { font-size: 12.5px; line-height: 1.1; }
+.lobby .tanks .on { box-shadow: inset 0 0 0 2px var(--amber); background: radial-gradient(120% 80% at 50% 20%, rgba(255, 200, 87, 0.3), rgba(255, 200, 87, 0.08)); }
+.lobby .tanks .on span { color: var(--amber); font-weight: 700; }
+
+/* the maps as small pictures */
+.lobby .maps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 0; }
+.lobby .maps button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 3px 6px; }
+.lobby .maps img { width: 100%; height: auto; aspect-ratio: 1; border-radius: 6px; }
+.lobby .maps span { font-size: 11px; line-height: 1.15; text-align: center; }
+.lobby .maps .on { box-shadow: inset 0 0 0 2px var(--amber); background: rgba(255, 200, 87, 0.14); }
+.lobby .maps .on span { color: var(--amber); font-weight: 700; }
+
+/* on or off */
+.lobby .flips { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; background: var(--well, rgba(0, 0, 0, 0.25)); }
+.lobby .flip { display: flex; align-items: center; justify-content: space-between; flex-direction: row-reverse; gap: 12px; padding: 10px 12px; cursor: pointer; font-size: 14px; }
+.lobby .flip + .flip { border-top: 1px solid var(--line); }
+.lobby .flip span { flex: 1; }
+.lobby .flip input { appearance: none; -webkit-appearance: none; flex: none; width: 38px; height: 22px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 11px; background: rgba(243, 234, 216, 0.2); position: relative; cursor: pointer; transition: background 0.15s; }
+.lobby .flip input::after { content: ''; position: absolute; top: 3px; inset-inline-start: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--bone, #f3ead8); transition: inset-inline-start 0.15s; }
+.lobby .flip input:checked { background: var(--amber); }
+.lobby .flip input:checked::after { inset-inline-start: 19px; background: var(--ink, #15123a); }
+.lobby .flip input:focus-visible { outline: 2px solid var(--bone); outline-offset: 2px; }
+
+/* the shells a match allows: each a picture and a name, lit when allowed */
+.lobby .shells { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.lobby .shells button { display: flex; align-items: center; gap: 8px; min-height: 0; padding: 4px 8px 4px 4px; text-align: start; font-size: 13px; opacity: 0.45; border-style: dashed; }
+.lobby .shells img { flex: none; width: 34px; height: 34px; border-radius: 6px; object-fit: cover; filter: grayscale(1); }
+.lobby .shells span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lobby .shells button.on { opacity: 1; border-style: solid; border-color: rgba(125, 240, 196, 0.5); background: rgba(125, 240, 196, 0.07); }
+.lobby .shells button.on img { filter: none; }
+.lobby .shells button.on::after { content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--mint, #7df0c4); }
+
+/* who is here */
+.lobby .seats { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.lobby .seats li { display: flex; align-items: center; gap: 10px; padding: 4px 10px 4px 4px; border-radius: 10px; background: rgba(243, 234, 216, 0.05); border: 1px solid transparent; }
+.lobby .seats li.you { background: rgba(255, 200, 87, 0.09); border-color: rgba(255, 200, 87, 0.35); }
+.lobby .seats .face { flex: none; width: 66px; height: 44px; object-fit: contain; filter: brightness(1.25) drop-shadow(0 3px 3px rgba(0, 0, 0, 0.5)); }
+.lobby .seats .name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.lobby .seats .who { display: flex; align-items: center; gap: 7px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lobby .seats .who .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; }
+.lobby .seats .meta { margin: 0; font-size: 12px; opacity: 0.65; text-align: start; }
+.lobby .bots { margin: 0; padding: 10px 12px; border-radius: 10px; border: 1px dashed var(--line); }
+.lobby .bots span { flex: 1; font-weight: 600; }
+.lobby .brief { padding: 10px 12px; border-radius: 10px; background: var(--well, rgba(0, 0, 0, 0.25)); border: 1px solid var(--line); font-size: 13px; line-height: 1.45; }
+.lobby .brief strong { display: block; margin-bottom: 2px; font-size: 12px; color: var(--soft, rgba(243, 234, 216, 0.7)); }
+.lobby .brief p { margin: 0; }
+.lobby .swatches { gap: 9px; padding: 2px; }
+
+/* phones: the panel is a sheet at the bottom; sideways it is the right half */
+@media (max-width: 700px) {
+  /* the Chat button moves clear of the sheet, to the top corner */
+  body[data-phase='lobby'] .chat { top: 8px; bottom: auto; }
+  .panel.lobby { width: 100%; max-height: 72%; }
+  .lobby > header { padding: 12px 14px 8px; }
+  .lobby > header h2 { font-size: 21px; }
+  .lobby .lobby-tabs { margin-inline: 14px; }
+  .lobby .page { padding: 12px 14px 14px; gap: 13px; }
+  .lobby > footer { padding: 10px 14px; }
+}
+@media (max-height: 520px) {
+  .lobby > header { padding: 8px 14px 6px; }
+  .lobby > header .note { display: none; }
+  .lobby .page { padding: 8px 14px; gap: 10px; }
+  .lobby > footer { padding: 8px 14px; gap: 4px; }
+  .lobby > footer .link { display: none; }
+}
