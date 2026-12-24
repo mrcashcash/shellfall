@@ -9,10 +9,19 @@ import { store } from '../store'
 import { levelOf } from '../../shared/level'
 import { MEDALS } from '../../shared/achievements'
 import { art } from './art'
-import { fetchMe, levelBar } from './profile'
+import { fetchMe, levelBar, type Me } from './profile'
 import { rankBadge, rankName } from './rankBadge'
-import { headline, justWon, rankLine, ratedView, winnersOf, xpOfMatch } from './results'
+import { mapThumb } from './mapThumb'
+import { changedVote, headline, justWon, rankLine, ratedView, voteBar, winnersOf, xpOfMatch } from './results'
 import './results.css'
+
+/** the one question put to the server about a finished match, kept so that redrawing the screen (a vote, a chat line) neither asks again nor blanks the answer */
+let asked: { key: string; me: Promise<Me | null> } | null = null
+function meAfter(key: string): Promise<Me | null> {
+  // the first time, the result is given a moment to land in the books
+  if (asked?.key !== key) asked = { key, me: new Promise(done => setTimeout(() => void fetchMe().then(done), 3000)) }
+  return asked.me
+}
 
 /** The end of a match: a podium for the top three, then what every player did. */
 export function overScreen(link: Link, leave: () => void, playLevel?: (level: number) => void): HTMLElement {
@@ -51,7 +60,7 @@ export function overScreen(link: Link, leave: () => void, playLevel?: (level: nu
   const gained = gain > 0 ? h('div', { class: 'gain' }, h('strong', null, t('over.xp', { n: gain }))) : null
   // what it did to their rank: empty, and so not shown, until the server has said
   const ranking = ratedView(v) ? h('div', { class: 'gain rank-gain' }) : null
-  if (gained || ranking) setTimeout(() => void fetchMe().then(me => {
+  if (gained || ranking) void meAfter(`${v.code}:${v.round}:${v.players.map(p => p.score).join(',')}`).then(me => {
     if (!me) return
     if (gained?.isConnected) {
       const up = levelOf(Math.max(0, me.xp - gain)).level < me.level
@@ -68,19 +77,32 @@ export function overScreen(link: Link, leave: () => void, playLevel?: (level: nu
         line.moved && h('span', { class: line.moved === 'up' ? 'promoted' : 'demoted' }, t(line.moved === 'up' ? 'rank.promoted' : 'rank.demoted', { name })),
         line.note && h('small', null, td(`over.rank.note.${line.note}`)),
         shot && shot.recentShots >= shot.needs && h('small', null, t('over.grade', { letter: shot.grade.letter, n: shot.grade.score }))))
-  }), 3000)
+  })
   // medals this match added, large; main sets them as the match ends, in the same turn this screen is made
   const medals = h('ul', { class: 'earned' })
   setTimeout(() => medals.replaceChildren(...justWon.ids.filter(id => MEDALS.some(k => k.id === id)).map(id =>
     h('li', null, h('img', { src: art('medal', id), alt: '', width: 84, height: 84 }), td(`medal.${id}.name`)))), 0)
 
+  const bar = voteBar(v, store.you)
   const again = level !== null && playLevel
     ? h('div', { class: 'row' },
         earned > 0 && level < LEVELS.length - 1 && h('button', { type: 'button', class: 'primary big', onclick: () => playLevel(level + 1) }, t('over.next')),
         h('button', { type: 'button', class: earned > 0 && level < LEVELS.length - 1 ? 'quiet' : 'primary big', onclick: () => playLevel(level) }, t('over.retry')))
     : store.isHost()
-    ? h('button', { type: 'button', class: 'primary big', onclick: () => link.act({ a: 'rematch' }) }, t('over.again'))
+    ? h('button', { type: 'button', class: 'primary big', onclick: () => link.act({ a: 'rematch' }) }, bar?.leader ? td('over.again.on', { map: t(`map.${bar.leader}`) }) : t('over.again'))
     : h('p', { class: 'note waiting' }, t('over.hostCan'))
+
+  // one slim strip above the buttons: who wants another match, and on which map. Each press sends the whole vote
+  const vote = (what: Parameters<typeof changedVote>[1]) => link.act({ a: 'vote', ...changedVote(v.votes?.mine, what) })
+  const votes = bar && h('div', { class: 'votes' },
+    h('div', { class: 'want' },
+      bar.canVote && h('button', { type: 'button', class: bar.again ? 'on' : '', 'aria-pressed': String(bar.again), onclick: () => vote('again') }, td('over.vote.in')),
+      h('span', { class: 'note' }, td('over.vote.count', bar.count))),
+    bar.maps && h('div', { class: 'maps', role: 'group', 'aria-label': td('over.vote.maps') }, bar.maps.map(k => {
+      const src = mapThumb(k.id)
+      return h('button', { type: 'button', class: k.mine ? 'on' : '', disabled: !bar.canVote, 'aria-pressed': String(k.mine), onclick: () => vote(k.id) },
+        src && h('img', { src, alt: '', width: 64, height: 64 }), h('span', null, t(`map.${k.id}`)), k.votes > 0 && h('b', null, String(k.votes)))
+    })))
 
   // the banner and the buttons stay put; what happened in the match scrolls between them
   return h('section', { class: 'panel over' },
@@ -107,6 +129,7 @@ export function overScreen(link: Link, leave: () => void, playLevel?: (level: nu
         ))),
       ),
     ),
+    votes,
     h('footer', null,
       again,
       h('div', { class: 'more' },

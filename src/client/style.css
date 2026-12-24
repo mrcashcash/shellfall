@@ -246,8 +246,8 @@ body[data-phase='lobby'] .chat, body[data-phase='over'] .chat, body[data-phase='
 
 /* which side a player is on, in a team match */
 span.side { display: inline-block; margin-inline-start: 6px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 1.5; color: #14122b; }
-.side0 { background: #ffc857; }
-.side1 { background: #7fd6ff; }
+.side0 { background: var(--side0, #ffc857); }
+.side1 { background: var(--side1, #7fd6ff); }
 .pick.check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .pick.check input { width: 18px; height: 18px; accent-color: var(--amber); }
 
@@ -539,8 +539,8 @@ aside.side tr.you td { color: var(--sun, #ffc857); font-weight: 600; }
   .strip:has(li:nth-child(5)) .dot { width: 8px; height: 8px; }
   /* in a team match the side shows as a coloured edge instead of a badge, which leaves room for the name */
   .strip:has(li:nth-child(5)) li:not(.team-total) .side { display: none; }
-  .strip:has(li:nth-child(5)) li:has(.side0):not(.team-total) { border-inline-start: 3px solid #ffc857; }
-  .strip:has(li:nth-child(5)) li:has(.side1):not(.team-total) { border-inline-start: 3px solid #7fd6ff; }
+  .strip:has(li:nth-child(5)) li:has(.side0):not(.team-total) { border-inline-start: 3px solid var(--side0, #ffc857); }
+  .strip:has(li:nth-child(5)) li:has(.side1):not(.team-total) { border-inline-start: 3px solid var(--side1, #7fd6ff); }
 }
 @media (max-height: 520px) and (orientation: landscape) {
   .strip:has(li:nth-child(5)) li { width: calc(33.33% - 3px); }

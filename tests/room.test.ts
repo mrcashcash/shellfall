@@ -363,3 +363,28 @@ describe('after the room has been asleep', () => {
     expect(listed.length).toBeGreaterThan(0)
   })
 })
+
+describe('votes at the end of a match, as the room sends them', () => {
+  it('tells each voter their own vote, so that a second press does not undo the first', () => {
+    twoInGame()
+    const m = core.match
+    m.phase = 'over'
+    say('a', { t: 'act', action: { a: 'vote', map: 'canyon' } })
+    expect(last('state', 'a')?.view.votes?.mine).toEqual({ map: 'canyon' })
+    // the other player is told the count but not handed someone else's vote as their own
+    expect(last('state', 'b')?.view.votes?.mine).toBeUndefined()
+    expect(last('state', '*')?.view.votes?.maps.canyon).toBe(1)
+  })
+
+  it('gives the room new dice when the last vote starts the next match', () => {
+    twoInGame()
+    const m = core.match
+    m.phase = 'over'
+    const seed = m.seed
+    say('a', { t: 'act', action: { a: 'vote', again: true } })
+    expect(m.seed).toBe(seed)
+    say('b', { t: 'act', action: { a: 'vote', again: true } })
+    expect(m.phase).toBe('lobby')
+    expect(m.seed).not.toBe(seed)
+  })
+})

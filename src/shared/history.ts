@@ -1,7 +1,7 @@
-/** One finished match as the record books keep it: `players` is best score first, as a list or as the JSON text of one. */
-export interface StoredMatch { at: number; mode: string; map: string; ranked: number | boolean; players: string | unknown[] }
+/** One finished match as the record books keep it: `players` is best score first, as a list or as the JSON text of one. `delta` is what it did to the reader's rank points. */
+export interface StoredMatch { at: number; mode: string; map: string; ranked: number | boolean; players: string | unknown[]; delta?: number | null }
 /** The same match as one of its players sees it in their list. */
-export interface HistoryRow { at: number; mode: string; map: string; ranked: boolean; place: number; of: number; won: boolean; score: number; others: string[] }
+export interface HistoryRow { at: number; mode: string; map: string; ranked: boolean; delta: number | null; place: number; of: number; won: boolean; score: number; others: string[] }
 
 interface Seat { id?: unknown; name?: unknown; score?: unknown; place?: unknown }
 
@@ -18,11 +18,20 @@ export function historyRows(matches: readonly StoredMatch[], me: string): Histor
     const place = Number(mine.place) || seats.length
     rows.push({
       at: Number(m.at) || 0, mode: String(m.mode), map: String(m.map), ranked: !!m.ranked,
+      // only a real number is a change: an unrated match has none
+      delta: typeof m.delta === 'number' && Number.isFinite(m.delta) ? m.delta : null,
       place, of: seats.length, won: place === 1 && seats.length > 1, score: Math.round(Number(mine.score) || 0),
       others: seats.filter(s => s && s !== mine).map(s => String(s.name ?? '')),
     })
   }
   return rows
+}
+
+/** A change in rank points as it is written: "+18", "−12" with a true minus sign, and nothing when there was no rated match. */
+export function deltaText(delta: number | null): string {
+  if (delta === null || !Number.isFinite(delta)) return ''
+  const n = Math.round(delta)
+  return n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0'
 }
 
 /** How long ago, in the largest whole unit; a time ahead of the clock reads as just now. */

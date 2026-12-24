@@ -8,6 +8,10 @@
 .strip li .who, .strip li .bar, .strip li .pts { grid-column: 2; }
 .strip li .who { font-weight: 600; }
 .strip li .who .dot { display: none; }
+/* a person's rank beside their name, once it is known: an empty slot takes no room */
+.strip li .who .rank-slot { display: inline-block; margin-inline-end: 4px; vertical-align: middle; }
+.strip li .who .rank-slot:empty { display: none; }
+.strip li .who .rank-slot .rank-badge { display: block; width: 13px; height: 15px; }
 .strip li .bar { height: 6px; }
 .strip li .pts { font-size: 12px; }
 .strip li.now { background: rgba(255, 200, 87, 0.16); box-shadow: 0 0 0 1px var(--amber), 0 4px 14px rgba(0, 0, 0, 0.35); }
@@ -121,3 +125,15 @@
 }
 @media (hover: none) { .fire kbd { display: none; } }
 @media (prefers-reduced-motion: reduce) { .banner .time { transition: none; } .fire { transition: none; } }
+
+/* ---------- colour-blind friendly: a shape beside every colour that means something ---------- */
+/* team tags: a square for one side, a triangle for the other, before the name or letter */
+html.cb span.side0::before { content: '■ '; }
+html.cb span.side1::before { content: '▲ '; }
+/* small screens show a team as a coloured edge: one side's is solid, the other's dashed */
+@media (max-width: 520px), (max-height: 520px) and (orientation: landscape) {
+  html.cb .strip:has(li:nth-child(5)) li:has(.side1):not(.team-total) { border-inline-start-style: dashed; }
+}
+/* the fairness dot in the lobby: round for even, square for leaning, a triangle for lopsided */
+html.cb .lobby .fair-leaning i { border-radius: 0; }
+html.cb .lobby .fair-lopsided i { border-radius: 0; width: 10px; height: 9px; clip-path: polygon(50% 0, 100% 100%, 0 100%); }

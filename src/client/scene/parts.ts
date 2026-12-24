@@ -6,15 +6,36 @@ export interface Space { min: [number, number, number]; max: [number, number, nu
 const whole = (n: number) => (Number.isInteger(n) ? n : 0)
 
 /**
- * What a player has chosen to carry on the turret (see `TOPS` in ../looks). Both hang off the back of the turret,
+ * What a player has chosen to carry on the turret (see `TOPS` in ../looks). All hang off the back of the turret,
  * so they turn with it and never foul the gun.
  *   1  a stowage rack: a tube basket with a rolled tarp and a fuel can
  *   2  a sensor mast: a sight head on a pole, with a bracket and a cable
+ *   3  command aerials: a radio set with two long whips, one flying a pennant
  */
 export function topPart(n: number, t: Space): Builder | null {
   const kind = whole(n)
-  if (kind !== 1 && kind !== 2) return null
+  if (kind < 1 || kind > 3) return null
   const b = new Builder(), back = t.min[0], width = t.max[2] - t.min[2], tall = t.max[1] - t.min[1]
+  if (kind === 3) {
+    const w = width * 0.5, boxTop = t.min[1] + tall * 0.3 + 0.3, x = back - 0.17
+    // the set itself, in a case on the turret wall, with a lid and two clasps
+    b.add(rbox(0.3, 0.3, w, 0.03), 'paint', x, boxTop - 0.15, 0)
+    b.add(rbox(0.32, 0.03, w + 0.02, 0.01), 'steel', x, boxTop + 0.005, 0)
+    for (const s of [-1, 1]) b.add(box(0.02, 0.07, 0.05), 'bright', x - 0.155, boxTop - 0.05, s * w * 0.28)
+    // two whips of unequal height, leaning a little back as they do on the move
+    for (const [s, rise, lean] of [[-1, 1.7, 0.2], [1, 1.25, 0.12]] as const) {
+      const z = s * width * 0.36, foot = boxTop - 0.12, tip = t.max[1] + rise
+      b.add(rbox(0.12, 0.05, 0.12, 0.015), 'steel', x, foot - 0.02, z) // bracket
+      b.add(rod(0.03, 0.04, 0.2, 'y', 8), 'rubber', x, foot + 0.1, z) // the sprung base
+      b.add(torus(0.036, 0.01, 'y'), 'steel', x, foot + 0.2, z)
+      b.limb([x, foot + 0.2, z], [x - lean, tip, z], 0.022, 0.01, 'steel', false)
+      const run = Math.abs(z) - w / 2
+      b.add(rod(0.008, 0.008, run, 'z', 5), 'rubber', x, foot + 0.02, s * (w / 2 + run / 2)) // feed cable to the set
+      // a small pennant on the taller one, so the troop can find its leader
+      if (s < 0) b.add(box(0.26, 0.11, 0.008), 'canvas', x - lean * 0.93 - 0.13, tip - 0.16, z)
+    }
+    return b
+  }
   if (kind === 1) {
     const w = width * 0.78, deep = 0.5, low = t.min[1] + tall * 0.15, high = Math.min(t.max[1] - 0.05, low + 0.42), x0 = back - deep, x1 = back - 0.02
     // floor of slats, then the rail round the top
@@ -49,13 +70,14 @@ export function topPart(n: number, t: Space): Builder | null {
  * What a player has bolted to the hull (see `GEARS` in ../looks).
  *   1  armour skirts: plates hung along the sides
  *   2  cage armour: a fence of slats stood off from the sides
+ *   3  sandbags: two courses of filled bags on a shelf, as crews pile on in the field
  * A walker's sides belong to its legs, so there the same armour goes across the nose and the tail.
  */
 export function gearPart(n: number, h: Space, legged: boolean): Builder | null {
   const kind = whole(n)
-  if (kind !== 1 && kind !== 2) return null
+  if (kind < 1 || kind > 3) return null
   const b = new Builder(), tall = h.max[1] - h.min[1]
-  const off = kind === 1 ? 0.07 : 0.24
+  const off = kind === 1 ? 0.07 : kind === 2 ? 0.24 : 0.12
   // a band at about wheel-top height, never a wall: tall bodies do not get taller plates
   const high = Math.min(tall * 0.4, 0.5), y0 = h.min[1] + tall * 0.34, y1 = y0 + high, mid = (y0 + y1) / 2
   /** one run of armour from `a` to `b` along `axis`, standing `off` beyond `edge` */
@@ -74,6 +96,20 @@ export function gearPart(n: number, h: Space, legged: boolean): Builder | null {
       }
       // the rail they hang from
       put(axis === 'x' ? box(len, 0.04, 0.03) : box(0.03, 0.04, len), 'steel', centre, y1 + 0.01, edge + out * 0.035)
+      return
+    }
+    if (kind === 3) {
+      const deep = 0.2, bag = high / 2, count = Math.max(3, Math.round(len / 0.55)), w = len / count
+      // the shelf they sit on, and a strap rail to keep them there
+      put(axis === 'x' ? box(len, 0.03, deep + 0.03) : box(deep + 0.03, 0.03, len), 'steel', centre, y0 + 0.015, edge + (out * (deep + 0.03)) / 2)
+      put(axis === 'x' ? box(len, 0.025, 0.015) : box(0.015, 0.025, len), 'steel', centre, y0 + bag, at + out * (deep / 2 + 0.005))
+      // laid like bricks: the upper course sits over the joints of the lower
+      for (let row = 0; row < 2; row++) {
+        for (let i = 0; i < count - row; i++) {
+          const p = a + w * (i + 0.5 + row * 0.5), sag = ((i * 7 + row * 3) % 5) * 0.006
+          put(axis === 'x' ? rbox(w - 0.02, bag - sag, deep, 0.07) : rbox(deep, bag - sag, w - 0.02, 0.07), 'canvas', p, y0 + 0.03 + bag * (row + 0.5) - sag / 2, at - out * row * 0.015)
+        }
+      }
       return
     }
     const bars = 5, posts = Math.max(3, Math.round(len / 0.8) + 1)

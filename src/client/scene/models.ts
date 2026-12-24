@@ -28,7 +28,7 @@ export interface TankModel {
   group: THREE.Group
   body: number
   color: number
-  /** paint scheme as asked for, 0..5; see `PAINTS` in ../looks */
+  /** paint scheme as asked for, 0..6; see `PAINTS` in ../looks */
   paint: number
   /** what it carries on the turret and along the hull, 0..2 each; see `TOPS` and `GEARS` in ../looks */
   top: number
@@ -81,6 +81,7 @@ const burnt = () => (burntMat ??= new THREE.MeshStandardMaterial({ color: 0x1a16
 const SKIN = 256
 const skins = new Map<string, { map: THREE.Texture; pbr: THREE.Texture | null }>()
 let camoField: Float32Array | null = null
+let washField: Float32Array | null = null
 
 /** How each scheme takes the light. Chrome is all metal; camouflage swallows the light; the rest lie between. */
 const FINISH = [
@@ -90,6 +91,7 @@ const FINISH = [
   { rough: 0.8, metal: 0.1, grime: 0.7, env: 0.85 },
   { rough: 0.7, metal: 0.3, grime: 0.55, env: 0.9 },
   { rough: 1, metal: 1, grime: 0.5, env: 1 }, // bare worn steel
+  { rough: 0.95, metal: 0, grime: 0.7, env: 0.7 }, // chalky winter whitewash
 ] as const
 
 /**
@@ -108,6 +110,8 @@ function paintSkin(scheme: number, base: THREE.Color): { map: THREE.Texture; pbr
   const cream = mix(0xbdb7a2, 0.75), light = mix(0xa9a48f, 0.6), dark = new THREE.Color(0x16170f), deep = mix(0x16170f, 0.72)
   const sand = mix(0x9a8f68, 0.6), yellow = new THREE.Color(0xb28f24), silver = new THREE.Color(0x9a9fa3), tinted = mix(0x74797c, 0.72)
   if (scheme === 2) camoField ??= tileNoise(SKIN, 41, [[3, 1], [6, 0.5], [12, 0.25]])
+  if (scheme === 6) washField ??= tileNoise(SKIN, 43, [[4, 1], [9, 0.7], [20, 0.5], [40, 0.3]])
+  const white = mix(0xd6d4c8, 0.88), thin = mix(0xd6d4c8, 0.5)
   const frac = (n: number) => n - Math.floor(n)
   const toByte = (c: number) => Math.round((c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055) * 255)
   const data = new Uint8Array(SKIN * SKIN * 4), pbr = scheme === 5 ? new Uint8Array(SKIN * SKIN * 4) : null
@@ -133,6 +137,10 @@ function paintSkin(scheme: number, base: THREE.Color): { map: THREE.Texture; pbr
       } else if (scheme === 5) {
         trim = frac(v * 3) < 0.12
         c = trim ? silver : tinted
+      } else if (scheme === 6) {
+        // whitewash brushed on in the field: most of it holds, the rest has thinned or worn back to the colour beneath
+        const n = washField![i]
+        c = n > 0.47 ? white : n > 0.4 ? thin : base
       }
       // the shared grime and chipping, softened so the pattern stays readable
       const k = 1 - grime + grime * (lum[i * 4] / 255)
@@ -449,7 +457,7 @@ const UP = new THREE.Vector3(0, 1, 0)
 
 /** Builds one of the four vehicles in a player's colour and paint scheme. All geometry is made here; nothing is loaded. */
 export function buildTank(body: number, color: number, paintScheme = 0, world: TankWorld = {}, parts: { top?: number; gear?: number } = {}): TankModel {
-  const scheme = Number.isInteger(paintScheme) && paintScheme >= 0 && paintScheme <= 5 ? paintScheme : 0
+  const scheme = Number.isInteger(paintScheme) && paintScheme >= 0 && paintScheme < FINISH.length ? paintScheme : 0
   const which = VEHICLES[body] ? body : 0, kind = driveOf(which), low = !!world.low, calm = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches
   const { mats, dials } = kit(color, scheme, low)
   const paint = mats.paint as THREE.MeshStandardMaterial, duct = mats.duct as THREE.MeshStandardMaterial, lampMat = mats.lamp as THREE.MeshStandardMaterial, beacon = mats.beacon as THREE.MeshStandardMaterial

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { historyRows, whenText } from '../src/shared/history'
+import { deltaText, historyRows, whenText } from '../src/shared/history'
 import { en } from '../src/client/lang/en'
 
 const ME = 'aaaaaaaaaaaaaaaa'
@@ -8,7 +8,7 @@ const row = (players: unknown, more: object = {}) => ({ at: 1_000, mode: 'classi
 describe('a player\'s recent matches', () => {
   it('says where they placed, out of how many, and who else played', () => {
     const [r] = historyRows([row([{ id: 'b', name: 'Brick', score: 300, place: 1, bot: 1 }, { id: ME, name: 'Ada', score: 120, place: 2, bot: 0 }, { id: 'c', name: 'Cy', score: 10, place: 3, bot: 0 }])], ME)
-    expect(r).toEqual({ at: 1_000, mode: 'classic', map: 'hills', ranked: false, place: 2, of: 3, won: false, score: 120, others: ['Brick', 'Cy'] })
+    expect(r).toEqual({ at: 1_000, mode: 'classic', map: 'hills', ranked: false, delta: null, place: 2, of: 3, won: false, score: 120, others: ['Brick', 'Cy'] })
   })
   it('marks a win, and a match that counted toward the rating', () => {
     const [r] = historyRows([row([{ id: ME, name: 'Ada', score: 9, place: 1, bot: 0 }, { id: 'c', name: 'Cy', score: 1, place: 2, bot: 0 }], { ranked: 1 })], ME)
@@ -31,6 +31,19 @@ describe('a player\'s recent matches', () => {
     const seats = [{ id: ME, name: 'Ada', score: 5, place: 1, bot: 0 }, { id: 'c', name: 'Cy', score: 1, place: 2, bot: 0 }]
     const [r] = historyRows([{ at: 7, mode: 'classic', map: 'hills', ranked: true, players: seats }], ME)
     expect(r).toMatchObject({ at: 7, place: 1, of: 2, won: true, ranked: true, others: ['Cy'] })
+  })
+  it('carries what a rated match did to the rank points, and nothing for anything that is not a number', () => {
+    const seats = [{ id: ME, name: 'Ada', score: 5, place: 1, bot: 0 }, { id: 'c', name: 'Cy', score: 1, place: 2, bot: 0 }]
+    const deltas = [18, -12, 0, null, undefined, NaN, Infinity, '7']
+    const rows = historyRows(deltas.map(delta => row(seats, { delta }) as never), ME)
+    expect(rows.map(r => r.delta)).toEqual([18, -12, 0, null, null, null, null, null])
+  })
+  it('writes a change in rank points with its sign, and nothing when there was none to show', () => {
+    expect(deltaText(18)).toBe('+18')
+    expect(deltaText(-12)).toBe('\u221212')
+    expect(deltaText(0)).toBe('0')
+    expect(deltaText(7.6)).toBe('+8')
+    expect(deltaText(null)).toBe('')
   })
   it('says how long ago in the largest whole unit', () => {
     const now = 10 * 86_400_000

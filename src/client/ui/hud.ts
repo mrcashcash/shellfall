@@ -14,6 +14,12 @@ import { grain, shotCam } from '../scene/show/setting'
 import { store } from '../store'
 import { portrait } from '../scene/portrait'
 import { solutionText, turnShare, vitalTone } from '../../shared/hudBits'
+import { ranksFor } from '../ranks'
+import { rankBadge } from './rankBadge'
+import { rankIds } from './rankIds'
+import type { Action } from '../../shared/keymap'
+import { keys } from '../input'
+import { controlSettings, keysHelp } from './controls'
 import './hud.css'
 
 export interface Hud { el: HTMLElement; /** kept outside the HUD so messages also show in the lobby and shop */ toasts: HTMLElement; update(): void; toast(text: string): void; tick(): void }
@@ -133,12 +139,22 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
     type: 'button', class: 'quiet', 'aria-pressed': String(grain.on()),
     onclick: () => { grain.set(!grain.on()); film.textContent = filmText(); film.setAttribute('aria-pressed', String(grain.on())) },
   }, filmText())
-  const KEYS: [string, string][] = ([1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const).map(n => [t(`help.key.${n}`), t(`help.what.${n}`)])
+  // the tooltips and the hint on Fire name the keys as the player has them now
+  const keyHints = () => {
+    const both = (a: Action, b: Action) => td('hud.keys.pair', { a: keys.label(a), b: keys.label(b) })
+    const one = (a: Action) => td('hud.keys.one', { a: keys.label(a) })
+    const pairs = [both('left', 'right'), both('up', 'down'), both('powerUp', 'powerDown')]
+    gunner.querySelectorAll<HTMLElement>('.ctl').forEach((c, i) => { c.title = pairs[i] ?? '' })
+    back.title = one('driveBack'); fwd.title = one('driveForward'); fire.title = one('fire')
+    fire.querySelector('kbd')!.textContent = keys.label('fire')
+  }
+  window.addEventListener('shellfall:keys', keyHints)
+  keyHints()
   const help = h('div', { class: 'help', hidden: true, role: 'dialog', 'aria-label': t('help.title') },
     // on a touch screen there is no Escape key: the panel needs a way out of its own
     h('button', { type: 'button', class: 'quiet close', onclick: () => { help.hidden = true } }, t('help.close')),
     h('h3', null, t('help.title')),
-    h('dl', null, KEYS.flatMap(([k, what]) => [h('dt', null, k), h('dd', null, what)])),
+    keysHelp(),
     h('h3', null, t('help.settings')),
     h('label', { class: 'setting' }, t('help.volume'),
       h('input', { type: 'range', min: '0', max: '100', value: String(Math.round(audio.getVolume() * 100)), oninput: (e: Event) => audio.setVolume(Number((e.target as HTMLInputElement).value) / 100) })),
@@ -150,6 +166,7 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
     h('p', { class: 'small' }, t('help.shotcam.note')),
     h('div', { class: 'setting' }, h('span', null, t('help.film')), film),
     h('p', { class: 'small' }, t('help.film.note')),
+    ...controlSettings(),
     h('p', null, t('help.note')),
   )
   const toggleHelp = () => { help.hidden = !help.hidden }
@@ -184,6 +201,13 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
   const el = h('div', { class: 'hud' }, watchNote, picks, h('div', { class: 'topbar' }, strip, banner, h('div', { class: 'topright' }, wind, corner)), h('div', { class: 'deck' }, gunner, rack), help, coachEl)
   let weaponKey = ''
   let lastSecond = -1
+  // the strip is redrawn all the time: each draw leaves a slot beside every person's name, and the ranks already known go
+  // straight in. Only someone not asked about yet is fetched, and their badge is dropped into the slot when it comes.
+  let rankSlots = new Map<string, HTMLElement>()
+  const showRanks = (): void => {
+    const ranks = ranksFor(rankIds(store.view?.players ?? []), showRanks)
+    for (const [id, slot] of rankSlots) if (ranks[id] && !slot.firstChild) slot.append(rankBadge(ranks[id], 'small'))
+  }
 
   const hud: Hud = {
     el, toasts,
@@ -226,17 +250,19 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
         h('li', { class: 'team-total' }, h('span', { class: 'who' }, h('span', { class: `side side${side}` }, td(`team.${side}`))),
           h('span', { class: 'pts' }, t('hud.pts', { n: v.players.filter(p => p.team === side).reduce((sum, p) => sum + p.score, 0) })))) : []
       const face = (body: number, color: number, paint: number) => { const src = portrait(body, color, paint); return src ? h('img', { class: 'face', src, alt: '', width: 288, height: 192 }) : null }
+      rankSlots = new Map()
       strip.replaceChildren(...totals, ...v.order.map(id => {
         const p = store.player(id), unit = v.tanks.find(k => k.id === id)
         if (!p || !unit) return ''
         return h('li', { class: [id === v.turn ? 'now' : '', unit.alive ? '' : 'dead', p.connected || p.bot ? '' : 'away'].join(' '), title: t('hud.lookAt', { name: nm(p.name) }), onclick: () => game.lookAt(id) },
           face(p.body, p.color, p.paint ?? 0),
-          h('span', { class: 'who' }, h('span', { class: 'dot', style: `background:${css(p.color)}` }), h('bdi', null, p.name), id === store.you ? h('span', { class: 'you' }, t('hud.you')) : '',
+          h('span', { class: 'who' }, h('span', { class: 'dot', style: `background:${css(p.color)}` }), p.bot ? null : rankSlots.set(id, h('span', { class: 'rank-slot' })).get(id)!, h('bdi', null, p.name), id === store.you ? h('span', { class: 'you' }, t('hud.you')) : '',
             v.config.teams && p.team !== undefined ? h('span', { class: `side side${p.team}`, title: td(`team.${p.team}`) }, td(`team.${p.team}.short`)) : null),
           h('span', { class: 'bar' }, h('i', { style: `width:${unit.alive ? Math.min(100, (unit.hp * 100) / (unit.max ?? 100)) : 0}%;background:${css(p.color)}` })),
           h('span', { class: 'pts' }, unit.alive ? t('hud.pts', { n: p.score }) : t('hud.out')),
         )
       }))
+      showRanks()
 
       const turnName = nm(v.turn ? store.player(v.turn)?.name ?? '' : '')
       bannerText.textContent =

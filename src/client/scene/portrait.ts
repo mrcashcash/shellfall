@@ -1,3 +1,4 @@
+import { colours } from '../colours'
 import * as THREE from 'three'
 import { buildTank } from './models'
 import { portraitKey } from './portraitKey'
@@ -24,6 +25,7 @@ function studio(): THREE.Scene {
 
 /** A picture of this tank as a data URL, on a clear background. Empty if the browser will not draw it. */
 export function portrait(body: number, color: number, paint = 0): string {
+  color = colours.shown(color)
   const key = portraitKey(body, color, paint), had = done.get(key)
   if (had !== undefined) return had
   let url = ''

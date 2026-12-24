@@ -20,3 +20,14 @@ describe('hullWatch: spotting hull that came back', () => {
     expect(w.see(1, [{ id: 'a', hp: 5, alive: false }])).toEqual([])
   })
 })
+
+describe('a tank that comes back from a wreck', () => {
+  it('is a fresh tank, not a repair, even when the round number has not changed', () => {
+    const w = hullWatch()
+    w.see(3, [{ id: 'a', hp: 0, alive: false }, { id: 'b', hp: 40, alive: true }])
+    expect(w.see(3, [{ id: 'a', hp: 112, alive: true }, { id: 'b', hp: 100, alive: true }])).toEqual([{ id: 'b', gain: 60 }])
+    // and from then on it is watched like any other
+    expect(w.see(3, [{ id: 'a', hp: 90, alive: true }, { id: 'b', hp: 100, alive: true }])).toEqual([])
+    expect(w.see(3, [{ id: 'a', hp: 94, alive: true }, { id: 'b', hp: 100, alive: true }])).toEqual([{ id: 'a', gain: 4 }])
+  })
+})

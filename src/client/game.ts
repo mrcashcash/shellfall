@@ -1,3 +1,5 @@
+import { colours } from './colours'
+import { buzz } from './haptics'
 import { HOLD_RATE, beatFor } from './scene/show/beat'
 import { matchRecord } from './progress'
 import * as THREE from 'three'
@@ -443,6 +445,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
           units.get(e.shooter)?.model.recoil()
         }
         audio.fire(e.aim.weapon, t ? heardFrom(t.pos.x, t.pos.y, t.pos.z) : 0)
+        if (e.shooter === store.you) buzz('fire')
         const who = store.player(e.shooter)
         if (e.shooter !== store.you && who) game.toast(say('game.fires', { name: nm(who.name), weapon: say(`weapon.${e.aim.weapon}.name`) }))
         const me = store.me()
@@ -708,7 +711,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
           u.model.setDamage(1 - e.hp / (t?.max ?? 100))
           u.model.hit(lastBlast, e.dmg, e.shield > 0)
           if (!play?.replay) holdLeft = Math.max(holdLeft, beatFor({ kill: false, direct: !!e.direct, dmg: e.dmg, last: !!play?.final }, calm.matches).hold)
-          audio.hit(heardFrom(p.x, p.y, p.z), e.shield > 0); if (t?.target) audio.targetHit(heardFrom(p.x, p.y, p.z))
+          audio.hit(heardFrom(p.x, p.y, p.z), e.shield > 0); if (!play?.replay && (e.tank === store.you || e.by === store.you)) buzz(e.tank === store.you ? 'hurt' : 'hit'); if (t?.target) audio.targetHit(heardFrom(p.x, p.y, p.z))
         }
         store.emit()
         break
@@ -842,13 +845,13 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     }
     for (const s of list) {
       let u = units.get(s.id)
-      if (u && (u.model.body !== s.body || u.model.color !== s.color || u.model.paint !== (s.paint ?? 0) || u.model.top !== (s.top ?? 0) || u.model.gear !== (s.gear ?? 0))) {
+      if (u && (u.model.body !== s.body || u.model.color !== colours.shown(s.color) || u.model.paint !== (s.paint ?? 0) || u.model.top !== (s.top ?? 0) || u.model.gear !== (s.gear ?? 0))) {
         stage.scene.remove(u.model.group)
         u.model.dispose()
         u = undefined
       }
       if (!u) {
-        u = { model: buildTank(s.body, s.color, s.paint ?? 0, tankWorld, { top: s.top, gear: s.gear }), fall: null }
+        u = { model: buildTank(s.body, colours.shown(s.color), s.paint ?? 0, tankWorld, { top: s.top, gear: s.gear }), fall: null }
         setApartName(u.model.group)
         units.set(s.id, u)
         stage.scene.add(u.model.group)

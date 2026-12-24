@@ -59,7 +59,7 @@ export interface Player {
   color: number
   /** which of the eight bodies, as BODIES lists them */
   body: number
-  /** paint scheme, 0..5 (0 or missing = plain); looks only */
+  /** paint scheme, 0..6 (0 or missing = plain); looks only */
   paint?: number
   /** what stands on the turret, 0..2, and what runs along the sides, 0..2 (0 or missing = standard); looks only */
   top?: number

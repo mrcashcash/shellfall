@@ -14,6 +14,9 @@ export const TIERS = [
 ] as const
 export type TierId = (typeof TIERS)[number]['id']
 
+/** A tier as a number to compare by: 1 for the lowest up to 7 for the highest, and 0 for no rank yet or a tier there is none of. */
+export const tierLevel = (tierId: string, placed: boolean): number => (placed ? TIERS.findIndex(t => t.id === tierId) + 1 : 0)
+
 /**
  * A player's standing. `division` runs 3 (lowest) to 1, or 0 in the top tier, which has none. `into` of `span` is how
  * far through the division they are. Until `placed`, there is no rank to show and `left` matches remain.

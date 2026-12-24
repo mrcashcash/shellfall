@@ -173,6 +173,7 @@ export class RoomCore {
     }
     const setup = m.phase === 'lobby' && action?.a === 'start' ? structuredClone(m) : null
     const live = m.phase !== 'lobby' && m.phase !== 'over'
+    const wasOver = m.phase === 'over'
     const fx = apply(m, by, action, now)
     if (fx.some(e => e.e === 'reject')) return fx
     // a record is a nicety: failing to keep one must never get in the way of the match
@@ -183,7 +184,8 @@ export class RoomCore {
     if (m.phase === 'lobby') { this.rec = null; this.kept = null }
     // A kept replay shows how its match's dice stood. The next match in the room must not follow from them, so it gets new ones.
     // Every rematch, the day's challenge included: its own start sets the day's dice again, and a room that drops the challenge must not keep them.
-    if (action?.a === 'rematch') {
+    // however it began: by the host, or by the last vote to play again
+    if (wasOver && m.phase === 'lobby') {
       const [a, b] = crypto.getRandomValues(new Uint32Array(2))
       m.seed = a; m.rngState = a; m.crateRng = b
     }
@@ -448,6 +450,8 @@ export class RoomCore {
       if (e.e === 'reject') this.io.send(e.to, { t: 'error', why: e.why })
       else if (e.e === 'state') {
         this.io.broadcast({ t: 'state', view: publicView(this.match, now, !!e.terrain) })
+        // a vote is its owner's to see: each voter is told their own, after the count that goes to everyone
+        if (this.match.phase === 'over' && this.match.votes) for (const id of Object.keys(this.match.votes)) this.io.send(id, { t: 'state', view: publicView(this.match, now, false, id) })
         // mines are a secret: each player is told only about their own side's, and only while there are any to tell of
         const any = (this.match.mines?.length ?? 0) > 0
         if (any || this.toldMines) for (const p of this.match.players) if (!p.bot && p.connected) this.io.send(p.id, { t: 'mines', mines: minesFor(this.match, p.id) })

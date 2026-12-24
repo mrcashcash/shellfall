@@ -14,7 +14,9 @@ export function hullWatch(): { see(round: number, tanks: readonly Seen[]): { id:
       for (const t of tanks) {
         const before = last.get(t.id)
         if (t.alive && before !== undefined && t.hp > before) out.push({ id: t.id, gain: Math.round(t.hp - before) })
-        last.set(t.id, t.hp)
+        // a wreck is forgotten: the tank that stands there next is a new one, not this one mended
+        if (t.alive) last.set(t.id, t.hp)
+        else last.delete(t.id)
       }
       return out
     },

@@ -142,3 +142,41 @@ describe('whether the match counts toward rank, as far as the browser can tell',
     expect(ratedView(view(two, { campaign: 0 }))).toBe(false)
   })
 })
+
+import { changedVote, voteBar } from '../src/client/ui/results'
+
+describe('the votes under the results', () => {
+  const seat = (id: string, bot = 0, connected = true) => ({ ...p(id, 0), bot, connected })
+  const over = (votes: MatchView['votes'], config: Record<string, unknown> = { map: 'hills' }) => ({ players: [seat('a'), seat('b'), seat('bot1', 1)], config, votes } as unknown as MatchView)
+
+  it('show the count, the maps in list order, and what the viewer chose', () => {
+    const bar = voteBar(over({ again: 1, of: 2, maps: { canyon: 1, peaks: 1 }, open: true, mine: { again: true, map: 'peaks' } }), 'a')!
+    expect(bar).toMatchObject({ canVote: true, again: true, count: { n: 1, of: 2 }, leader: 'canyon' })
+    expect(bar.maps!.map(k => k.id)).toEqual(['hills', 'islands', 'canyon', 'plains', 'peaks'])
+    expect(bar.maps!.find(k => k.id === 'peaks')).toEqual({ id: 'peaks', votes: 1, mine: true })
+    expect(bar.maps!.find(k => k.id === 'hills')).toEqual({ id: 'hills', votes: 0, mine: false })
+  })
+  it('name no map while nobody has voted for one, and offer none where the room does not choose', () => {
+    expect(voteBar(over({ again: 0, of: 2, maps: {}, open: true }), 'a')).toMatchObject({ again: false, leader: null })
+    expect(voteBar(over({ again: 0, of: 2, maps: {}, open: false }), 'a')).toMatchObject({ maps: null, leader: null })
+  })
+  it('let only the people in the match vote', () => {
+    const v = over({ again: 0, of: 2, maps: {}, open: true })
+    expect(voteBar(v, 'watcher')!.canVote).toBe(false)
+    expect(voteBar(v, 'bot1')!.canVote).toBe(false)
+  })
+  it('are left out when there is nothing to vote on', () => {
+    expect(voteBar(over(undefined), 'a')).toBeNull()
+    // alone with bots, the host simply plays again
+    expect(voteBar(over({ again: 0, of: 1, maps: {}, open: true }), 'a')).toBeNull()
+    // a campaign level has its own buttons
+    expect(voteBar(over({ again: 0, of: 2, maps: {}, open: false }, { map: 'hills', campaign: 3 }), 'a')).toBeNull()
+  })
+  it('change one half of a vote and keep the other', () => {
+    expect(changedVote(undefined, 'again')).toEqual({ again: true })
+    expect(changedVote({ again: true, map: 'peaks' }, 'again')).toEqual({ again: false, map: 'peaks' })
+    expect(changedVote({ again: true }, 'canyon')).toEqual({ again: true, map: 'canyon' })
+    // choosing the same map twice takes the choice back
+    expect(changedVote({ again: true, map: 'canyon' }, 'canyon')).toEqual({ again: true })
+  })
+})

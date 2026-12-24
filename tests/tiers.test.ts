@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { PLACEMENT, TIERS, rankChange, rankOf, rankPoints } from '../src/shared/tiers'
+import { PLACEMENT, TIERS, rankChange, rankOf, rankPoints, tierLevel } from '../src/shared/tiers'
 import { en } from '../src/client/lang/en'
 
 /** a settled player whose rank points come out as given */
@@ -59,6 +59,12 @@ describe('tiers', () => {
     expect(rankChange(rankOf(at(410), 9), rankOf(at(420), 9))).toBe(null)
     // leaving placement is not a promotion: there was no rank before
     expect(rankChange(rankOf(at(410), 4), rankOf(at(900), 5))).toBe(null)
+  })
+  it('count up from 1 for recruit to 7 for general, and as 0 with no rank yet', () => {
+    expect(TIERS.map(t => tierLevel(t.id, true))).toEqual([1, 2, 3, 4, 5, 6, 7])
+    expect(tierLevel('general', false)).toBe(0)
+    expect(tierLevel('nonsense', true)).toBe(0)
+    expect(tierLevel('', true)).toBe(0)
   })
   it('have the words they are shown with', () => {
     const E = en as Record<string, string>

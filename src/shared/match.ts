@@ -196,6 +196,29 @@ export interface Match {
   banked?: boolean
   /** lobby seats of players who dropped out a moment ago, so a page reload does not cost them their setup */
   held?: Record<string, { color: number; body: number; team?: 0 | 1; host: boolean; at: number }>
+  /** once the match is over: who wants another, and on which map. Gone as soon as the room is back in the lobby */
+  votes?: Record<string, Vote>
+}
+
+/** what one person asks for at the end of a match */
+export interface Vote { again?: boolean; map?: MapId }
+
+/** Whether the people in the room may vote for the next map: not where the map is drawn by the host or set by a level, a challenge or a cup. */
+export const mapVotesOpen = (c: Config): boolean => !c.custom && c.campaign == null && !c.daily && !c.tournament
+
+/** The map the votes ask for. Level at the top, the map in play wins if it is one of them, else the first on the list. No votes: the map in play. */
+export function leadingMap(counts: Partial<Record<MapId, number>>, current: MapId): MapId {
+  const top = Math.max(0, ...MAPS.map(id => counts[id] ?? 0))
+  if (top <= 0) return current
+  const leaders = MAPS.filter(id => counts[id] === top)
+  return leaders.includes(current) ? current : leaders[0]
+}
+
+/** how many of the people still here have voted for each map */
+function mapCounts(m: Match): Partial<Record<MapId, number>> {
+  const counts: Partial<Record<MapId, number>> = {}
+  for (const p of humansOn(m)) { const map = m.votes?.[p.id]?.map; if (map) counts[map] = (counts[map] ?? 0) + 1 }
+  return counts
 }
 
 export type Action =
@@ -212,6 +235,8 @@ export type Action =
   | { a: 'sides'; sides: Record<string, number> }
   | { a: 'start' } | { a: 'aim'; aim: Aim } | { a: 'drive'; dx: number; dz: number } | { a: 'fire'; aim: Aim }
   | { a: 'buy'; item: WeaponId | ItemId | UpgradeId } | { a: 'undo' } | { a: 'ready' } | { a: 'timeout' } | { a: 'resolved' } | { a: 'rematch' }
+  /** at the end of a match: whether this person wants another, and the map they would like. Each vote replaces their last */
+  | { a: 'vote'; again?: boolean; map?: MapId }
 
 export type Effect =
   | { e: 'state'; terrain?: boolean }
@@ -261,6 +286,8 @@ export interface MatchView {
   mines: Mine[]
   lastTeam: number | null
   terrain?: number[]
+  /** once the match is over: how many of the people here want another, the votes for each map, whether maps can be voted for, and the viewer's own vote */
+  votes?: { again: number; of: number; maps: Partial<Record<MapId, number>>; open: boolean; mine?: Vote }
 }
 
 export function createMatch(code: string, seed: number): Match {
@@ -295,6 +322,10 @@ export function publicView(m: Match, now: number, withTerrain: boolean, viewer?:
     pickOpen: m.phase === 'playing' && (m.turnsThisRound ?? 0) <= 1,
   }
   if (withTerrain && m.world) v.terrain = Array.from(m.world.terrain.h, h => Math.round(h * 100) / 100)
+  if (m.phase === 'over') {
+    const here = humansOn(m), mine = viewer && here.some(p => p.id === viewer) ? m.votes?.[viewer] : undefined
+    v.votes = { again: here.filter(p => m.votes?.[p.id]?.again).length, of: here.length, maps: mapCounts(m), open: mapVotesOpen(m.config), ...(mine ? { mine } : {}) }
+  }
   return v
 }
 
@@ -854,6 +885,27 @@ function resume(m: Match, now: number, fx: Effect[]): void {
   else advance(m, now, fx)
 }
 
+/** Back to the lobby with the same people, on the map most of them voted for. */
+function rematch(m: Match, fx: Effect[]): void {
+  if (mapVotesOpen(m.config)) m.config.map = leadingMap(mapCounts(m), m.config.map)
+  delete m.votes
+  m.players = m.players.filter(p => p.bot || p.connected)
+  for (const p of m.players) {
+    // what the match won or lost goes with them into the next one
+    if (p.bank !== undefined && p.stake !== undefined) p.bank = Math.min(MAX_BANK, Math.max(0, p.bank + p.money - p.stake))
+    delete p.stake
+    freshLoadout(p, m.config.cash)
+  }
+  Object.assign(m, { phase: 'lobby', world: null, round: 0, order: [], turn: 0, turnEndsAt: 0, fires: [], fields: [], ready: [], lastSurvivor: null, crates: [], mines: [], lastTeam: null, nextWind: undefined, bases: undefined, prize: undefined, hill: undefined, bolt: undefined })
+  fx.push({ e: 'state' })
+}
+
+/** Everyone still here has asked for another match, and there are enough of them to play one: nobody need wait for the host. */
+function allWantAgain(m: Match): boolean {
+  const here = humansOn(m)
+  return m.phase === 'over' && !m.config.tournament && here.length >= 2 && here.every(p => m.votes?.[p.id]?.again)
+}
+
 function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): string | null {
   const sys = by === SYSTEM
   const me = playerOf(m, by)
@@ -861,7 +913,7 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
   const inLobby = m.phase === 'lobby'
   const myTurn = m.phase === 'playing' && currentPlayerId(m) === by
   // a tournament duel is played as it was set up: nobody changes the rules, adds a bot, or plays it twice
-  if (m.config.tournament && ['config', 'addBot', 'kick', 'sides', 'map', 'rematch', 'start'].includes(action.a) && !sys) return 'not in a tournament match'
+  if (m.config.tournament && ['config', 'addBot', 'kick', 'sides', 'map', 'rematch', 'vote', 'start'].includes(action.a) && !sys) return 'not in a tournament match'
 
   switch (action.a) {
     case 'pick': {
@@ -950,7 +1002,10 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
         m.players = m.players.filter(k => k !== p)
       }
       else p.connected = false
+      // someone who has gone has no say in the next match, and the rest need not wait for them
+      if (!on && m.votes) delete m.votes[p.id]
       fixHost(m)
+      if (!on && allWantAgain(m)) { rematch(m, fx); return null }
       if (!on && m.phase === 'playing' && currentPlayerId(m) === p.id) {
         // a reload or a network blip must not cost the turn: shorten the clock instead of skipping
         if (m.turnEndsAt > now + DROP_GRACE_MS) m.turnWas ??= m.turnEndsAt
@@ -974,9 +1029,9 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       if (action.body !== undefined) me.body = action.body
       // Paint is looks only. Which schemes a player has earned is kept in their browser, so it cannot be
       // checked here and is not: anything that is not a whole number 0..5 is simply ignored.
-      if (Number.isInteger(action.paint) && action.paint! >= 0 && action.paint! <= 5) me.paint = action.paint
-      if (Number.isInteger(action.top) && action.top! >= 0 && action.top! <= 2) me.top = action.top
-      if (Number.isInteger(action.gear) && action.gear! >= 0 && action.gear! <= 2) me.gear = action.gear
+      if (Number.isInteger(action.paint) && action.paint! >= 0 && action.paint! <= 6) me.paint = action.paint
+      if (Number.isInteger(action.top) && action.top! >= 0 && action.top! <= 3) me.top = action.top
+      if (Number.isInteger(action.gear) && action.gear! >= 0 && action.gear! <= 3) me.gear = action.gear
       fx.push({ e: 'state' })
       return null
     }
@@ -1083,6 +1138,7 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       if (m.config.teams && new Set(m.players.map(p => p.team)).size < 2) return 'both sides need a tank'
       // a logged-in player brings what their account holds, if that is more than the room gives everyone
       delete m.banked
+      delete m.votes
       for (const p of m.players) {
         delete p.stake
         if (p.bot || p.bank === undefined || !bankOn(m.config)) continue
@@ -1232,15 +1288,22 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
     }
     case 'rematch': {
       if (!host || m.phase !== 'over') return 'only the host can do that'
-      m.players = m.players.filter(p => p.bot || p.connected)
-      for (const p of m.players) {
-        // what the match won or lost goes with them into the next one
-        if (p.bank !== undefined && p.stake !== undefined) p.bank = Math.min(MAX_BANK, Math.max(0, p.bank + p.money - p.stake))
-        delete p.stake
-        freshLoadout(p, m.config.cash)
-      }
-      Object.assign(m, { phase: 'lobby', world: null, round: 0, order: [], turn: 0, turnEndsAt: 0, fires: [], fields: [], ready: [], lastSurvivor: null, crates: [], mines: [], lastTeam: null, nextWind: undefined, bases: undefined, prize: undefined, hill: undefined, bolt: undefined })
-      fx.push({ e: 'state' })
+      rematch(m, fx)
+      return null
+    }
+    case 'vote': {
+      if (m.phase !== 'over') return 'the match is not over'
+      if (!me || me.bot || !me.connected) return 'only for players in the match'
+      if (action.again !== undefined && typeof action.again !== 'boolean') return 'bad vote'
+      if (action.map !== undefined && !MAPS.includes(action.map)) return 'no such map'
+      if (action.map !== undefined && !mapVotesOpen(m.config)) return 'the map is set for this room'
+      // each vote stands in place of the last; one with nothing in it takes the vote back
+      const vote: Vote = { ...(action.again ? { again: true } : {}), ...(action.map ? { map: action.map } : {}) }
+      const votes = (m.votes ??= {})
+      if (vote.again || vote.map) votes[by] = vote
+      else delete votes[by]
+      if (allWantAgain(m)) rematch(m, fx)
+      else fx.push({ e: 'state' })
       return null
     }
     default:

@@ -1,7 +1,8 @@
+import { noteRank } from '../looks'
 import { confirmBox } from './dialog'
 import { MEDALS } from '../../shared/achievements'
 import { MAX_LEVEL, levelShare } from '../../shared/level'
-import { historyRows, whenText, type StoredMatch } from '../../shared/history'
+import { deltaText, historyRows, whenText, type StoredMatch } from '../../shared/history'
 import { account } from '../account'
 import { h } from '../dom'
 import { has, nm, t, td } from '../i18n'
@@ -33,7 +34,10 @@ interface Friends { account: boolean; friends: { id: string; name: string }[]; a
 export async function fetchMe(): Promise<Me | null> {
   try {
     const res = await fetch('/api/me', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(auth()) })
-    return res.ok ? ((await res.json()) as Me) : null
+    const me = res.ok ? ((await res.json()) as Me) : null
+    // a rank reached opens looks on this device
+    if (me?.standing) noteRank(me.standing.rank.tier, me.standing.rank.placed)
+    return me
   } catch { return null }
 }
 
@@ -125,13 +129,15 @@ function historyList(me: Me): HTMLElement {
   const rows = historyRows(me.matches ?? [], me.id), now = Date.now()
   if (!rows.length) return h('p', { class: 'note' }, t('profile.history.none'))
   return h('ul', { class: 'history' }, rows.map(r => {
-    const ago = whenText(r.at, now)
+    const ago = whenText(r.at, now), change = deltaText(r.delta)
     return h('li', { class: r.won ? 'won' : '' },
       h('strong', { class: 'place' }, r.won ? t('profile.history.won') : t('profile.history.place', { place: r.place, of: r.of })),
       h('div', { class: 'what' },
         h('span', null, `${has(`mode.${r.mode}.name`) ? td(`mode.${r.mode}.name`) : r.mode}, ${has(`map.${r.map}`) ? td(`map.${r.map}`) : t('profile.history.custom')}`, r.ranked && h('em', null, t('profile.history.ranked'))),
         h('small', null, r.others.length ? t('profile.history.vs', { names: r.others.map(nm).join(', ') }) : t('profile.history.solo'))),
-      h('div', { class: 'tail' }, h('span', null, t('profile.history.pts', { n: r.score })), h('small', null, t(`when.${ago.unit}`, { n: ago.n }))))
+      h('div', { class: 'tail' }, h('span', null, t('profile.history.pts', { n: r.score })),
+        // a rated match says what it did to the rank
+        change ? h('b', { class: 'delta' + ((r.delta ?? 0) > 0 ? ' up' : ''), title: td('profile.history.delta', { n: change }) }, change) : null, h('small', null, t(`when.${ago.unit}`, { n: ago.n }))))
   }))
 }
 

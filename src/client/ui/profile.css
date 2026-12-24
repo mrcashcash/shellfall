@@ -45,6 +45,9 @@ ul.medal-grid li.won strong { color: var(--amber); }
 .profile .history em { margin-inline-start: 8px; padding: 0 6px; border-radius: 999px; font-style: normal; font-size: 11px; background: rgba(94, 234, 212, 0.16); color: #8ff0de; }
 .profile .history small { opacity: 0.65; font-size: 12px; }
 .profile .history .tail { justify-items: end; font-variant-numeric: tabular-nums; }
+/* what a rated match did to the rank: a gain in amber, a loss kept quiet */
+.profile .history .delta { font-size: 12px; font-weight: 700; opacity: 0.6; }
+.profile .history .delta.up { color: var(--amber, #ffc857); opacity: 1; }
 
 /* rank: the plate, what it is called, and the way up */
 .rank-block { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px 14px; padding: 12px 14px; border-radius: var(--r-s, 9px); background: rgba(243, 234, 216, 0.06); }

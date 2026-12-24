@@ -111,7 +111,8 @@ export class Records extends DurableObject<Env> {
       const id = q.get('id') ?? ''
       const me = ID.test(id) ? this.sql.exec('SELECT id, name, rating, rd, tier, peak, played, won, ranked FROM players WHERE id = ?', id).toArray()[0] : null
       if (!me) return Response.json({ error: 'no such player' }, { status: 404 })
-      const matches = this.sql.exec('SELECT m.at, m.mode, m.map, m.ranked, m.players FROM seats s JOIN matches m ON m.n = s.n WHERE s.id = ? ORDER BY m.n DESC LIMIT 10', id).toArray()
+      // what each match did to their rank points rides along; an unrated match has no row in the log and so no change
+      const matches = this.sql.exec('SELECT m.at, m.mode, m.map, m.ranked, m.players, l.delta FROM seats s JOIN matches m ON m.n = s.n LEFT JOIN rating_log l ON l.id = s.id AND l.n = s.n WHERE s.id = ? ORDER BY m.n DESC LIMIT 10', id).toArray()
         .map(m => ({ ...m, ranked: !!m.ranked, players: JSON.parse(m.players as string) as unknown }))
       const rated = me.ranked as number, mine = (me.rating as number) - 2 * (me.rd as number)
       const above = this.sql.exec('SELECT COUNT(*) AS c FROM players WHERE ranked >= ? AND (rating - 2 * rd) > ?', PLACEMENT, mine).one().c as number

@@ -1,7 +1,11 @@
+import { keys } from '../input'
 import { css, h } from '../dom'
 import { t } from '../i18n'
 import type { Link } from '../net'
 import { reportBox } from './report'
+import { rankBadge } from './rankBadge'
+import { rankIds } from './rankIds'
+import { ranksFor } from '../ranks'
 import { EMOTES, EMOTE_GAP_MS, type EmoteId } from '../../shared/protocol'
 import { chatKey, sameSpeaker, type ChatMark } from '../../shared/chat'
 import './chat.css'
@@ -17,6 +21,12 @@ export function createChat(): Chat {
   let unread = 0
   let last: ChatMark | null = null
   const empty = h('p', { class: 'empty' }, t('chat.empty'))
+  // a rank may come in after the line it belongs to: the name keeps a slot for the badge, filled once it is known
+  const showRanks = (): void => {
+    const slots = [...log.querySelectorAll<HTMLElement>('.rank-slot:empty')]
+    const ranks = ranksFor(rankIds(slots.map(s => ({ id: s.dataset.id ?? '' }))), showRanks)
+    for (const slot of slots) { const rank = ranks[slot.dataset.id ?? '']; if (rank) slot.append(rankBadge(rank, 'small')) }
+  }
   const log = h('div', { class: 'log', 'aria-live': 'polite' }, empty)
   const input: HTMLInputElement = h('input', { type: 'text', maxLength: 200, placeholder: t('chat.placeholder'), 'aria-label': t('chat.label'), autocomplete: 'off', enterKeyHint: 'send' })
   const badge = h('span', { class: 'badge', hidden: true })
@@ -55,7 +65,7 @@ export function createChat(): Chat {
   const icon = h('span', { class: 'icon' })
   icon.innerHTML = BUBBLE
   const toggle: HTMLButtonElement = h('button', { type: 'button', class: 'chat-toggle', 'aria-expanded': 'false', 'aria-label': t('chat.toggle.label'), onclick: () => show(true) },
-    icon.firstElementChild!, t('chat.toggle'), h('kbd', null, 'T'), badge)
+    icon.firstElementChild!, t('chat.toggle'), h('kbd', null, keys.label('chat')), badge)
   const el = h('div', { class: 'chat' }, box, toggle)
 
   function show(open: boolean): void {
@@ -77,7 +87,8 @@ export function createChat(): Chat {
     const typing = !!at && (at.tagName === 'INPUT' || at.tagName === 'TEXTAREA' || at.tagName === 'SELECT' || at.isContentEditable)
     // another window on top (a dialog) keeps its own Escape
     if (document.querySelector('dialog[open]')) return
-    const what = chatKey(e.key, { open: !box.hidden, typing })
+    // the chat key is whichever one the player has chosen
+    const what = chatKey(e.key === 'Escape' ? 'Escape' : keys.isChat(e) ? 't' : '', { open: !box.hidden, typing })
     if (!what) return
     e.preventDefault()
     e.stopPropagation()
@@ -95,8 +106,11 @@ export function createChat(): Chat {
       if (!sameSpeaker(last, mark)) log.append(h('div', { class: 'who' + side + (staff ? ' staff' : '') },
         line.color !== undefined && !staff ? h('i', { style: `background:${css(line.color)}` }) : null,
         // names and lines are whatever people typed: each keeps its own direction
+        // never for a line from the people who run the game
+        staff ? null : h('span', { class: 'rank-slot', 'data-id': line.from }),
         h('bdi', null, line.name), line.team ? h('em', null, t('chat.teamTag')) : null))
       last = mark
+      showRanks()
       log.append(h('p', { class: side + (line.team ? ' team' : '') + (staff ? ' staff' : '') }, h('bdi', null, line.text)))
       while (log.childElementCount > 120) log.firstElementChild!.remove()
       log.scrollTop = log.scrollHeight

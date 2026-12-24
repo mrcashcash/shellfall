@@ -59,3 +59,26 @@
   .over .banner { padding: 6px 12px 0; }
   .over .podium .face { display: none; }
 }
+
+/* The votes: one slim strip between the match and the buttons. Who wants another match on the left, the maps beside it or, on a phone, under it. */
+.over > .votes { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 20px; border-top: 1px solid var(--line); background: rgba(14, 12, 40, 0.6); }
+.over .votes .want { flex: 1 1 210px; min-width: 0; display: flex; align-items: center; gap: 10px; }
+.over .votes .want button { flex: none; min-height: 34px; padding: 4px 12px; font-size: 14px; white-space: nowrap; }
+.over .votes .want .note { margin: 0; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+.over .votes .maps { flex: 1 1 300px; min-width: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; }
+.over .votes .maps button { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 2px; min-width: 0; min-height: 0; padding: 3px 3px 4px; }
+.over .votes .maps img { width: 100%; height: 26px; object-fit: cover; border-radius: 5px; }
+.over .votes .maps span { font-size: 10.5px; line-height: 1.2; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* how many have asked for this map, on the corner of its picture */
+.over .votes .maps b { position: absolute; top: -4px; inset-inline-end: -2px; min-width: 18px; padding: 0 4px; border-radius: 999px; font-size: 11px; line-height: 18px; text-align: center; background: var(--amber); color: var(--ink); }
+.over .votes button.on { box-shadow: inset 0 0 0 2px var(--amber); background: rgba(255, 200, 87, 0.14); }
+.over .votes .want button.on, .over .votes .maps .on span { color: var(--amber); font-weight: 700; }
+/* someone watching sees the tallies as they are, not as greyed-out buttons */
+.over .votes .maps button:disabled { opacity: 0.85; cursor: default; }
+@media (max-width: 700px) { .over > .votes { padding: 6px 12px; } }
+@media (max-height: 520px) {
+  /* a phone on its side: the strip keeps to one line, so the pictures go and the names stay */
+  .over > .votes { padding: 4px 12px; }
+  .over .votes .maps img { display: none; }
+  .over .votes .maps button { padding: 5px 3px; }
+}

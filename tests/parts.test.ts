@@ -10,13 +10,13 @@ const size = (b: ReturnType<typeof topPart>) => new THREE.Box3().setFromObject(b
 
 describe('tank parts', () => {
   it('adds nothing for the standard choice or a number that is not a part', () => {
-    for (const n of [0, 3, -1, 1.5, NaN]) {
+    for (const n of [0, 4, -1, 1.5, NaN]) {
       expect(topPart(n, turret)).toBeNull()
       expect(gearPart(n, hull, false)).toBeNull()
     }
   })
-  it('hangs both turret tops behind the turret, clear of the gun, and no wider than it', () => {
-    for (const n of [1, 2]) {
+  it('hangs every turret top behind the turret, clear of the gun, and no wider than it', () => {
+    for (const n of [1, 2, 3]) {
       const b = size(topPart(n, turret))
       expect(b.max.x).toBeLessThanOrEqual(turret.min[0] + 0.3)
       expect(b.min.z).toBeGreaterThanOrEqual(turret.min[2] - 0.01)
@@ -28,8 +28,11 @@ describe('tank parts', () => {
     expect(size(topPart(2, turret)).max.y).toBeGreaterThan(turret.max[1] + 0.4)
     expect(size(topPart(1, turret)).max.y).toBeLessThanOrEqual(turret.max[1])
   })
+  it('makes the command aerials stand taller than the mast', () => {
+    expect(size(topPart(3, turret)).max.y).toBeGreaterThan(size(topPart(2, turret)).max.y + 0.3)
+  })
   it('puts running gear on both sides alike, outside the hull and no lower than it', () => {
-    for (const n of [1, 2]) {
+    for (const n of [1, 2, 3]) {
       const b = size(gearPart(n, hull, false))
       expect(b.max.z).toBeGreaterThan(hull.max[2])
       expect(b.max.z).toBeLessThan(hull.max[2] + 0.5)
@@ -40,7 +43,7 @@ describe('tank parts', () => {
     }
   })
   it('keeps the sides of a walker free for its legs: the gear goes on the nose and tail', () => {
-    for (const n of [1, 2]) {
+    for (const n of [1, 2, 3]) {
       const b = size(gearPart(n, hull, true))
       expect(b.max.z).toBeLessThanOrEqual(hull.max[2])
       expect(b.max.x).toBeGreaterThan(hull.max[0])

@@ -1,3 +1,4 @@
+import { colours } from './colours'
 type Child = Node | string | number | null | undefined | false
 type Props = Record<string, unknown>
 
@@ -16,4 +17,5 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props | 
   return el
 }
 
-export const css = (n: number) => '#' + n.toString(16).padStart(6, '0')
+/** A colour for a stylesheet. A player's colour comes out as the one this player has chosen to see it in. */
+export const css = (n: number) => '#' + colours.shown(n).toString(16).padStart(6, '0')

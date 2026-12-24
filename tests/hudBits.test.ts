@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { solutionText, turnShare, vitalTone } from '../src/shared/hudBits'
 import { en } from '../src/client/lang/en'
+import { rankIds } from '../src/client/ui/rankIds'
 
 describe('how much of a turn is left, as a share of the bar', () => {
   it('is full at the start and empty at the end', () => {
@@ -40,4 +41,13 @@ describe('the line under the trigger', () => {
 it('names the new labels of the match screen in the dictionary', () => {
   for (const k of ['hud.fire.hint'])
     for (const d of [en] as Record<string, string>[]) expect(d[k], k).toBeTruthy()
+})
+
+describe('whose rank a list of players asks for', () => {
+  it('is every person once, in the order given, and never a bot or a line with nobody behind it', () => {
+    expect(rankIds([{ id: 'a', bot: 0 }, { id: 'bot1', bot: 2 }, { id: 'b', bot: 0 }, { id: 'a', bot: 0 }, { id: '', bot: 0 }])).toEqual(['a', 'b'])
+  })
+  it('is nobody for an empty room', () => {
+    expect(rankIds([])).toEqual([])
+  })
 })

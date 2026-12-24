@@ -25,6 +25,10 @@
 .chatbox .log .who { display: flex; align-items: center; gap: 6px; margin: 8px 0 1px; font-size: 12px; font-weight: 700; }
 .chatbox .log .who:first-child { margin-top: 0; }
 .chatbox .log .who i { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+/* the sender's rank, once it is known */
+.chatbox .log .who .rank-slot { flex: none; display: flex; align-items: center; }
+.chatbox .log .who .rank-slot:empty { display: none; }
+.chatbox .log .who .rank-slot .rank-badge { width: 13px; height: 15px; }
 .chatbox .log .who em { font-style: normal; font-weight: 600; padding: 0 6px; border-radius: 6px; background: rgba(125, 240, 196, 0.16); color: var(--mint); }
 .chatbox .log p { margin: 0; padding: 5px 10px; border-radius: 4px 12px 12px 12px; background: rgba(243, 234, 216, 0.08); align-self: flex-start; max-width: 88%; }
 .chatbox .log .mine { align-self: flex-end; }

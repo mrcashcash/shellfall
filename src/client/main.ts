@@ -1,3 +1,4 @@
+import { buzz } from './haptics'
 import { justWon } from './ui/results'
 import { privacyScreen } from './ui/privacy'
 import { profileScreen } from './ui/profile'
@@ -305,7 +306,7 @@ function render(): void {
         // a running tally kept on this device, shown on the first screen
         const rec = JSON.parse(localStorage.getItem('shellfall.record') ?? '{"played":0,"won":0}') as { played: number; won: number }
         rec.played++
-        if (mine.score >= top) rec.won++
+        if (mine.score >= top) { rec.won++; buzz('win') }
         localStorage.setItem('shellfall.record', JSON.stringify(rec))
       }
       if (mine && lastPhase && v.config.daily) {

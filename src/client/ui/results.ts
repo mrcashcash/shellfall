@@ -1,5 +1,6 @@
 import { gainsOf } from '../../shared/level'
-import type { MatchView } from '../../shared/match'
+import { MAPS, leadingMap, type MatchView, type Vote } from '../../shared/match'
+import type { MapId } from '../../shared/types'
 import type { ProfileRank } from '../../shared/rated'
 import { PLACEMENT } from '../../shared/tiers'
 
@@ -85,4 +86,38 @@ export function rankLine(last: { at: number; delta: number; note: string; moved:
     moved: last.moved === 'up' || last.moved === 'down' ? last.moved : null,
     note: last.note === 'repeat' || last.note === 'left' || last.note === 'bots' ? last.note : null,
   }
+}
+
+/** What the strip of votes under the results shows to `you`. */
+export interface VoteBar {
+  /** only the people who played may vote; someone watching sees the tallies */
+  canVote: boolean
+  /** whether `you` have asked for another match */
+  again: boolean
+  count: { n: number; of: number }
+  /** every map in list order with its votes, or null where the room does not choose its map */
+  maps: { id: MapId; votes: number; mine: boolean }[] | null
+  /** the map the next match would be played on, once anyone has voted for one */
+  leader: MapId | null
+}
+
+/** The votes as the results show them. Null when there is nothing to vote on: a level, or nobody else to agree with. */
+export function voteBar(v: Pick<MatchView, 'players' | 'config' | 'votes'>, you: string): VoteBar | null {
+  const votes = v.votes
+  if (!votes || votes.of < 2 || v.config.campaign != null) return null
+  const any = MAPS.some(id => (votes.maps[id] ?? 0) > 0)
+  return {
+    canVote: v.players.some(p => p.id === you && !p.bot && p.connected !== false),
+    again: !!votes.mine?.again,
+    count: { n: votes.again, of: votes.of },
+    maps: votes.open ? MAPS.map(id => ({ id, votes: votes.maps[id] ?? 0, mine: votes.mine?.map === id })) : null,
+    leader: votes.open && any ? leadingMap(votes.maps, v.config.map) : null,
+  }
+}
+
+/** The whole vote to send after one press: 'again' flips that half, a map chooses it, or takes it back if it was already chosen. */
+export function changedVote(mine: Vote | undefined, what: 'again' | MapId): Vote {
+  if (what === 'again') return { ...mine, again: !mine?.again }
+  const { map, ...rest } = mine ?? {}
+  return map === what ? rest : { ...rest, map: what }
 }
