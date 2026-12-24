@@ -218,7 +218,11 @@ export class Room extends DurableObject<Env> {
         for (const gone of got?.out ?? []) await this.putOut(gone, 'banned')
         core.banks(got?.bank ?? {}, now)
         core.receive(id, raw, now)
-        if (core.match.phase === 'lobby' && got) this.writes.push(this.accounts().release(code, people).catch(() => undefined))
+        // whoever was set aside for and is not in the match with it after all (the start was refused, they left, the host
+        // switched banks off meanwhile) has their money free again
+        const m = core.match, staked = (p: string) => m.phase !== 'lobby' && m.players.some(q => q.id === p && q.stake !== undefined)
+        const idle = people.filter(p => !staked(p))
+        if (got && idle.length) this.writes.push(this.accounts().release(code, idle).catch(() => undefined))
       } else core.receive(id, raw, now)
     } else {
       const hello = RoomCore.parseHello(raw)

@@ -74,13 +74,16 @@ describe('logging in', () => {
     const ghost = await Promise.all(Array.from({ length: 20 }, () => book.login('ghost', 'nope-nope', now, undefined, '1.2.3.4')))
     expect(ghost.map(r => !r.ok && r.why)).toEqual(all.map(r => !r.ok && r.why))
   })
-  it('turns strangers away from a name guessed at from many addresses, but not an address the owner has logged in from', async () => {
+  it('gives strangers two tries at a name guessed at from many addresses, and never turns the right password away', async () => {
     await book.create(boss, 'dana', 'pass-123', 'user', now)
     expect((await book.login('dana', 'pass-123', now, undefined, '7.7.7.7')).ok).toBe(true)
     for (let i = 0; i < 8; i++) for (let k = 0; k < 5; k++) await book.login('dana', 'nope-nope', now, undefined, `10.0.0.${i}`)
-    expect(await book.login('dana', 'pass-123', now, undefined, '10.0.1.1')).toEqual({ ok: false, why: 'locked' })
+    expect((await book.login('dana', 'pass-123', now, undefined, '10.0.1.1')).ok).toBe(true)
     expect((await book.login('dana', 'pass-123', now, undefined, '7.7.7.7')).ok).toBe(true)
-    expect((await book.login('dana', 'pass-123', now + 16 * 60_000, undefined, '10.0.1.1')).ok).toBe(true)
+    expect((await book.login('admin', MASTER, now, MASTER, '10.0.1.2')).ok).toBe(true)
+    const guesses = []
+    for (let k = 0; k < 4; k++) guesses.push(await book.login('dana', 'nope-nope', now, undefined, '10.0.2.2'))
+    expect(guesses.map(r => !r.ok && r.why)).toEqual(['wrong', 'wrong', 'locked', 'locked'])
   })
   it('counts an IPv6 customer as one address, whichever /64 they guess from', async () => {
     await book.create(boss, 'dana', 'pass-123', 'user', now)

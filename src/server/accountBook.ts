@@ -37,7 +37,7 @@ const LOCK_MS = 15 * 60_000
 const STAKE_MS = 3 * 3600_000
 /** an account brings its bank to no more matches at once than this */
 const MAX_OPEN = 4
-/** wrong passwords for one name, from everywhere together, before addresses it has never been logged into from are turned away for a while */
+/** wrong passwords for one name, from everywhere together, before addresses it has never been logged into from get far fewer tries for a while */
 const WIDE_FAILS = 40
 const MAX_SESSIONS_EACH = 10
 const KEEP_AUDIT = 400
@@ -132,8 +132,9 @@ export class AccountBook {
     const from = net.includes(':') ? net.split(':').slice(0, 3).join(':') : net
     const key = username.trim().toLowerCase().slice(0, 40), gate = `${key}|${from}`, all = `${key}|`
     let a = this.accounts.get(this.byName.get(key) ?? '')
-    // Guessing from many addresses at once is counted for the name as a whole. When that runs out, only addresses the
-    // account has been logged into from are still heard, so the owner at home gets in and the flood does not.
+    // Guessing from many addresses at once is counted for the name as a whole. When that runs out, an address the account
+    // has never been logged into from gets two tries instead of eight: the flood is slowed to a crawl, and nobody who
+    // has the right password, or the deployment secret, is turned away by what strangers did.
     const known = !!from && !!a?.nets?.includes(from)
     const count = (k: string, most: number): boolean => {
       const was = this.tries.get(k)
@@ -144,8 +145,8 @@ export class AccountBook {
       this.tries.set(k, t)
       return true
     }
-    if (!known && (this.tries.get(all)?.until ?? 0) > now) return { ok: false, why: 'locked' }
-    if (!count(gate, MAX_FAILS)) return { ok: false, why: 'locked' }
+    const flooded = (this.tries.get(all)?.until ?? 0) > now
+    if (!count(gate, flooded && !known ? 2 : MAX_FAILS)) return { ok: false, why: 'locked' }
     count(all, WIDE_FAILS)
     if (this.tries.size > 5000) for (const [k, t] of this.tries) if (t.until <= now && now - t.at >= LOCK_MS) this.tries.delete(k)
 

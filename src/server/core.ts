@@ -156,6 +156,12 @@ export class RoomCore {
    */
   private apply(by: string, action: Action, now: number): Effect[] {
     const m = this.match
+    if (m.phase === 'lobby' && action?.a === 'start') {
+      // The accounts set each bank aside just before a start. A start that reaches here without that brings none: what
+      // was heard when a player joined is not money to play with.
+      if (!this.granted && this.io.bank) for (const p of m.players) if (p.bank !== undefined) p.bank = 0
+      this.granted = false
+    }
     const setup = m.phase === 'lobby' && action?.a === 'start' ? structuredClone(m) : null
     const live = m.phase !== 'lobby' && m.phase !== 'over'
     const fx = apply(m, by, action, now)
@@ -236,14 +242,20 @@ export class RoomCore {
    */
   starting(id: string, raw: unknown): string[] | null {
     const m = this.match
-    if (m.phase !== 'lobby' || m.hostId !== id || !bankOn(m.config) || typeof raw !== 'string' || raw.length > 200) return null
-    try { const msg = JSON.parse(raw) as { t?: unknown; action?: { a?: unknown } }; if (msg?.t !== 'act' || msg.action?.a !== 'start') return null } catch { return null }
+    if (m.phase !== 'lobby' || m.hostId !== id || !bankOn(m.config)) return null
+    // read exactly as `receive` will read it, so nothing that starts a match can pass here unseen
+    const msg = parse(raw)
+    if (msg?.t !== 'act' || (msg.action as { a?: unknown } | null)?.a !== 'start') return null
     return m.players.filter(p => !p.bot).map(p => p.id)
   }
+
+  /** set by `banks` and used up by the next start: a start that comes without it brings no banks at all */
+  private granted = false
 
   /** What the accounts say each logged-in player may bring, just before the start. Anyone they did not answer for brings nothing. */
   banks(granted: Record<string, number>, now: number): void {
     if (this.match.phase !== 'lobby') return
+    this.granted = true
     for (const p of [...this.match.players]) if (!p.bot && p.bank !== undefined) this.dispatch(this.apply(SYSTEM, { a: 'bank', id: p.id, money: granted[p.id] ?? 0 }, now).filter(e => e.e !== 'reject'), now)
   }
 

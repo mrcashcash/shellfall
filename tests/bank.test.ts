@@ -83,12 +83,22 @@ describe('a room and the banks', () => {
     core.banks({}, 1500)
     expect(core.match.players.map(p => p.bank)).toEqual([0, undefined])
   })
+  it('brings no bank to a start the accounts were not asked about, however the message is dressed', () => {
+    const padded = JSON.stringify({ t: 'act', pad: 'x'.repeat(300), action: { a: 'start' } })
+    expect(core.starting('a', padded)).toEqual(['a', 'b'])
+    core.receive('a', padded, 2000)
+    expect(core.match.phase).toBe('playing')
+    expect(core.match.players[0].money).toBe(1500)
+    expect(core.match.banked).toBeFalsy()
+  })
   it('takes a logged-in player with their bank and a guest without one, and shows nobody what it is', () => {
     expect(core.match.players.map(p => p.bank)).toEqual([4000, undefined])
+    core.banks({ a: 4000 }, 2000)
     core.receive('a', JSON.stringify({ t: 'act', action: { a: 'start' } }), 2000)
     for (const viewer of ['a', 'b', undefined]) expect(JSON.stringify(publicView(core.match, 2000, false, viewer))).not.toMatch(/"bank"|"stake"/)
   })
   it('pays the difference each time a round has been settled, and never the same money twice', () => {
+    core.banks({ a: 4000 }, 2000)
     core.receive('a', JSON.stringify({ t: 'act', action: { a: 'start' } }), 2000)
     // the first word says what the account began the match with, so no other match can draw on it meanwhile
     expect(paid).toEqual([{ changes: [{ id: 'a', delta: 0, stake: 4000 }], match: 'ABCDE', final: false }])
