@@ -1,3 +1,4 @@
+import { missionsBlock } from './standing'
 import { ranksMoved } from '../ranks'
 import { LEVELS, stars } from '../../shared/campaign'
 import type { Player } from '../../shared/types'
@@ -61,12 +62,15 @@ export function overScreen(link: Link, leave: () => void, playLevel?: (level: nu
   const gained = gain > 0 ? h('div', { class: 'gain' }, h('strong', null, t('over.xp', { n: gain }))) : null
   // what it did to their rank: empty, and so not shown, until the server has said
   const ranking = ratedView(v) ? h('div', { class: 'gain rank-gain' }) : null
+  // the day's missions, as they stand once this match has been counted
+  const tasks = gained || ranking ? h('div', { class: 'gain missions-gain' }) : null
   if (gained || ranking) void meAfter(`${v.code}:${v.round}:${v.players.map(p => p.score).join(',')}`).then(me => {
     if (!me) return
     if (gained?.isConnected) {
       const up = levelOf(Math.max(0, me.xp - gain)).level < me.level
       gained.replaceChildren(h('strong', null, t('over.xp', { n: gain }) + (up ? `  ${t('over.levelUp', { n: me.level })}` : '')), levelBar(me))
     }
+    if (tasks?.isConnected && me.missions) tasks.replaceChildren(h('strong', null, td('mission.title')), missionsBlock(me.missions))
     const line = ranking?.isConnected ? rankLine(me.last, me.standing, Date.now(), true) : null
     if (!ranking || !line || !me.standing) return
     const rank = me.standing.rank, name = rankName(rank), shot = me.shooting
@@ -116,6 +120,7 @@ export function overScreen(link: Link, leave: () => void, playLevel?: (level: nu
       medals,
       gained,
       ranking,
+      tasks,
       level !== null && LEVELS[level] && h('p', { class: 'campaign' },
         h('strong', null, t('over.campaign.level', { n: level + 1, name: td(`level.${level}.name`) })),
         h('span', { class: 'stars', 'aria-label': t('stars.label', { n: earned }) }, '★'.repeat(earned) + '☆'.repeat(3 - earned)),

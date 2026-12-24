@@ -1,3 +1,4 @@
+import type { MissionView } from '../../shared/missions'
 import type { ProfileRank } from '../../shared/rated'
 import type { Shooting } from '../../shared/shooting'
 import { sparkPath } from '../../shared/spark'
@@ -48,6 +49,17 @@ function spark(values: number[]): HTMLElement {
 }
 
 /** How the player shoots: the grade their recent matches earn, the lifetime figures, and each shell they have fired. */
+/** The day's three missions: what each asks, how far along it is and what it pays. */
+export function missionsBlock(v: MissionView): HTMLElement {
+  return h('div', { class: 'missions' },
+    h('ul', null, v.list.map(m => h('li', { class: m.done ? 'done' : '' },
+      h('span', { class: 'ask' }, td(`mission.${m.metric}`)),
+      h('span', { class: 'count' }, m.done ? td('mission.done') : td('mission.progress', { n: m.progress, goal: m.goal })),
+      h('b', null, td('mission.xp', { n: m.xp })),
+      h('div', { class: 'bar' }, h('i', { style: `width:${Math.round((m.progress / m.goal) * 100)}%` }))))),
+    h('p', { class: 'small' + (v.allDone ? ' done' : '') }, td(v.allDone ? 'mission.bonus.done' : 'mission.bonus', { n: v.bonus })))
+}
+
 export function shootingBlock(v: ShootingView): HTMLElement {
   const s = v.total, f = v.figures
   if (!s.shots && !Object.keys(s.shells).length) return h('p', { class: 'note' }, t('shoot.none'))

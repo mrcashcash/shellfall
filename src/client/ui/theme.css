@@ -138,3 +138,18 @@ dialog.box { border-radius: var(--r-win); background: linear-gradient(180deg, #2
 .rank-badge.large { width: 58px; height: 67px; }
 .rank-badge svg { width: 100%; height: 100%; display: block; }
 .rank-badge.unplaced { filter: none; opacity: 0.8; }
+
+/* the day's missions: on the profile and on the results screen */
+.missions ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.missions li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: baseline; gap: 4px 12px; padding: 9px 12px; border-radius: var(--r-s, 9px); background: rgba(243, 234, 216, 0.05); }
+.missions .ask { font-weight: 600; }
+.missions .count { font-size: 13px; opacity: 0.75; font-variant-numeric: tabular-nums; }
+.missions b { font-size: 12px; color: var(--amber, #ffc857); }
+.missions .bar { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: rgba(243, 234, 216, 0.14); overflow: hidden; }
+.missions .bar i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, #ff8a3d, var(--amber, #ffc857)); }
+.missions li.done .bar i { background: #7df0c4; }
+.missions li.done .count { color: #7df0c4; opacity: 1; font-weight: 700; }
+.missions p { margin: 8px 0 0; opacity: 0.75; }
+.missions p.done { color: #7df0c4; opacity: 1; }
+.missions-gain:empty { display: none; }
+.missions-gain > strong { display: block; margin-bottom: 8px; }

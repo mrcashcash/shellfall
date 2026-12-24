@@ -1,8 +1,9 @@
+import { advance, cleanProgress, missionView, missionsFor } from '../shared/missions'
 import { REPLAY_CODE } from '../shared/replay'
 import { OOPS_KEPT, tidyOops } from '../shared/oops'
 import { gainsOf, levelOf, metIn, startXp } from '../shared/level'
 import { DurableObject } from 'cloudflare:workers'
-import { isChallenge } from '../shared/daily'
+import { dayOf, isChallenge } from '../shared/daily'
 import { START_RATING, weekOf, type MatchResult, SEASON_PLACES, seasonLabel, seasonOf } from '../shared/ranking'
 import { applyResult, migrate, profileRank, soften, type Book } from '../shared/rated'
 import { PLACEMENT, rankChange, rankOf } from '../shared/tiers'
@@ -72,6 +73,8 @@ export class Records extends DurableObject<Env> {
         this.sql.exec("INSERT INTO state (key, value) VALUES ('skill_v1', 1)")
       })
     }
+    // how far each player is with the day's missions
+    this.sql.exec('CREATE TABLE IF NOT EXISTS missions (day TEXT NOT NULL, id TEXT NOT NULL, progress TEXT NOT NULL, PRIMARY KEY (day, id))')
     // kept replays that are to be taken away and have not yet been confirmed gone
     this.sql.exec('CREATE TABLE IF NOT EXISTS drops (code TEXT PRIMARY KEY)')
     // the replay a match was kept under, for books begun before matches had one
@@ -142,6 +145,8 @@ export class Records extends DurableObject<Env> {
         standing: profileRank({ rating: me.rating as number, rd: me.rd as number, ranked: rated, tier: me.tier as string }, log.map(l => ({ at: l.at, points: l.points, delta: l.delta }))),
         last: log[0] ?? null,
         shooting: this.shootingOf(id),
+        // today's missions are the player's own business: shown on their own page only
+        ...(q.get('own') === '1' ? { missions: missionView(dayOf(Date.now()), cleanProgress(this.sql.exec('SELECT progress FROM missions WHERE day = ? AND id = ?', dayOf(Date.now()), id).toArray()[0]?.progress)) } : {}),
       })
     }
     // the rank of each player in a room, for the badge by their seat
@@ -248,7 +253,7 @@ export class Records extends DurableObject<Env> {
       const replays: string[] = []
       this.ctx.storage.transactionSync(() => {
         this.sql.exec("UPDATE honours SET id = '', name = 'A player' WHERE id = ?", id)
-        for (const table of ['players', 'weekly', 'season', 'daily', 'seats', 'progress', 'met', 'rating_log', 'shooting']) this.sql.exec(`DELETE FROM ${table} WHERE id = ?`, id)
+        for (const table of ['players', 'weekly', 'season', 'daily', 'seats', 'progress', 'met', 'rating_log', 'shooting', 'missions']) this.sql.exec(`DELETE FROM ${table} WHERE id = ?`, id)
         this.sql.exec('DELETE FROM pairs WHERE a = ? OR b = ?', id, id)
         // nor do the people they met keep them on their lists
         this.sql.exec('DELETE FROM met WHERE other = ?', id)
@@ -358,6 +363,14 @@ export class Records extends DurableObject<Env> {
     // shooting is kept from real matches: the range and the daily challenge are target practice
     if (counts) for (const p of people) {
       if (!p.shooting) continue
+      // the day's missions move on with what this match counted; walking out of a match earns nothing toward them
+      if (p.finished !== false) {
+        const day = dayOf(at), had = this.sql.exec('SELECT progress FROM missions WHERE day = ? AND id = ?', day, p.id).toArray()[0]
+        const step = advance(missionsFor(day), cleanProgress(had?.progress), cleanShooting(p.shooting))
+        this.sql.exec('INSERT INTO missions (day, id, progress) VALUES (?, ?, ?) ON CONFLICT (day, id) DO UPDATE SET progress = excluded.progress', day, p.id, JSON.stringify(step.progress))
+        // experience already held was pinned above, so this only ever adds to it
+        if (step.xp > 0) this.sql.exec('UPDATE progress SET xp = xp + ? WHERE id = ?', step.xp, p.id)
+      }
       const was = this.sql.exec('SELECT total, recent FROM shooting WHERE id = ?', p.id).toArray()[0]
       const kept = keepShooting(parse(was?.total), parse(was?.recent), p.shooting)
       this.sql.exec('INSERT INTO shooting (id, total, recent, shots, grade) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET total = excluded.total, recent = excluded.recent, shots = excluded.shots, grade = excluded.grade', p.id, JSON.stringify(kept.total), JSON.stringify(kept.recent), kept.recentShots, kept.grade)
@@ -366,6 +379,7 @@ export class Records extends DurableObject<Env> {
       this.sql.exec('DELETE FROM matches WHERE n <= ?', n - KEEP_MATCHES)
       this.sql.exec('DELETE FROM seats WHERE n <= ?', n - KEEP_MATCHES)
       this.sql.exec('DELETE FROM weekly WHERE week < ?', week - 8)
+      this.sql.exec('DELETE FROM missions WHERE day < ?', dayOf(at - 2 * 86_400_000))
       this.sql.exec('DELETE FROM pairs WHERE day < ?', new Date(at - 2 * 86_400_000).toISOString().slice(0, 10))
       this.sql.exec("DELETE FROM daily WHERE day < ? AND day NOT LIKE 'wk-%'", new Date(at - 60 * 86_400_000).toISOString().slice(0, 10))
       this.sql.exec("DELETE FROM daily WHERE day LIKE 'wk-%' AND at < ?", at - 60 * 86_400_000)

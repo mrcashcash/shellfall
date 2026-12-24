@@ -74,6 +74,8 @@ Every player has a rank that says how good they are at winning. Behind it is a s
 
 Shooting is kept apart from rank. Each player has lifetime figures (hit rate, direct hits, first-shot hits, long shots, hits in strong wind, damage per shot, and a line per shell) and a Marksman grade from 0 to 100 built from their last 200 aimed shots. The grade never moves the rank.
 
+Every day there are three missions, the same for everyone, drawn from those shooting counters: an easy one, a medium one and a hard one (land hits, deal damage, hit in a strong wind and so on). Finishing one pays experience (40, 70 or 120), and all three in one day pay 100 more. They move on in matches against other tanks that are played to the end, and change at midnight UTC. Progress is on the profile and on the results screen. The rules are in `src/shared/missions.ts`.
+
 Rank also shows and counts elsewhere:
 
 - A small badge sits beside each person's name in the room, in the match and in chat, and each recent match on the profile says what it did to the rank.

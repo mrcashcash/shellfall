@@ -1,3 +1,5 @@
+import { dayOf } from '../shared/daily'
+import { missionView } from '../shared/missions'
 import { roomLevel } from '../shared/quick'
 import { friendLists, mayAdd, shownName } from '../shared/friends'
 import { levelOf } from '../shared/level'
@@ -404,7 +406,7 @@ export default {
       // own=1: the links to replays they kept are for the player themselves, never on the page anyone can ask for
       const [profile, met] = await Promise.all([books.fetch(`https://records/profile?id=${id}&own=1`), books.fetch(`https://records/met?id=${id}`)])
       // someone who has not finished a match yet has no page in the books: they stand at the start
-      const me = profile.ok ? ((await profile.json()) as Record<string, unknown>) : { id, name: '', rating: null, played: 0, won: 0, rank: null, matches: [], xp: 0, ...levelOf(0) }
+      const me = profile.ok ? ((await profile.json()) as Record<string, unknown>) : { id, name: '', rating: null, played: 0, won: 0, rank: null, matches: [], xp: 0, ...levelOf(0), missions: missionView(dayOf(Date.now()), []) }
       return Response.json({ ...me, met: ((await met.json()) as { rows: unknown[] }).rows })
     }
 

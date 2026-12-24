@@ -1,3 +1,4 @@
+import type { MissionView } from '../../shared/missions'
 import { noteRank } from '../looks'
 import { confirmBox } from './dialog'
 import { MEDALS } from '../../shared/achievements'
@@ -11,7 +12,7 @@ import { auth } from '../net'
 import { medalsWon } from '../progress'
 import { art } from './art'
 import type { ProfileRank } from '../../shared/rated'
-import { rankBlock, shootingBlock, type ShootingView } from './standing'
+import { missionsBlock, rankBlock, shootingBlock, type ShootingView } from './standing'
 import './profile.css'
 
 /** What the server keeps about the one asking. */
@@ -26,6 +27,8 @@ export interface Me {
   /** the newest change to their rank points, and why it was smaller than usual if it was */
   last?: { at: number; points: number; delta: number; note: string; moved: string } | null
   shooting?: ShootingView
+  /** today's missions and how far along they are */
+  missions?: MissionView
 }
 
 interface Friends { account: boolean; friends: { id: string; name: string; /** the room they are waiting in, when it can be joined */ room?: string }[]; asked: { id: string; name: string }[]; asking: { id: string; name: string }[]; canAdd: string[] }
@@ -107,6 +110,7 @@ export function profileScreen(act: { back(): void; invite(): void }): HTMLElemen
         stat(t('profile.played'), String(me.played)), stat(t('profile.won'), String(me.won)), stat(t('profile.winRate'), me.played ? `${Math.round((me.won / me.played) * 100)}%` : '–')),
       h('h2', null, t('rank.title')),
       me.standing ? rankBlock(me.standing, me.rank, me.peak ?? 0) : h('p', { class: 'note' }, t('rank.placement.why', { n: 5 })),
+      ...(me.missions ? [h('h2', null, td('mission.title')), missionsBlock(me.missions), h('p', { class: 'note' }, td('mission.note'))] : []),
       h('h2', null, t('shoot.title')),
       me.shooting ? shootingBlock(me.shooting) : h('p', { class: 'note' }, t('shoot.none')),
       h('p', { class: 'note' }, nextLook() ?? t('profile.allOpen')),
