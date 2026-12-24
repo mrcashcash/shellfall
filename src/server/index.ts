@@ -163,8 +163,10 @@ async function admin(req: Request, env: Env, url: URL, parts: string[]): Promise
       }
       if (body.action === 'unmute') { const res = await ask('unmute', { id }); if (res.ok) await everyRoom(`mute?id=${id}&until=0`); return res }
       if (body.action === 'rating') {
-        if (!(await may(`set rating to ${Number(body.value)} for player ${id}`, 'admin'))) return denied()
-        return json({ ok: (await records.fetch(`https://records/admin/rating?id=${id}&rating=${Number(body.value)}`, { method: 'POST' })).ok })
+        // how sure the game is of the rating may be set with it: left out, it stays as it was
+        const rd = typeof body.rd === 'number' && body.rd >= 0 && body.rd <= 350 ? Math.round(body.rd) : null
+        if (!(await may(`set rating to ${Number(body.value)}${rd === null ? '' : ` (doubt ${rd})`} for player ${id}`, 'admin'))) return denied()
+        return json({ ok: (await records.fetch(`https://records/admin/rating?id=${id}&rating=${Number(body.value)}${rd === null ? '' : `&rd=${rd}`}`, { method: 'POST' })).ok })
       }
       if (body.action === 'xp') {
         if (!(await may(`set experience to ${Number(body.value)} for player ${id}`, 'admin'))) return denied()

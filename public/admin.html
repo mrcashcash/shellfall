@@ -340,7 +340,7 @@ const TABS = {
       td(menu('Actions', [
         ['On the tables', [
           it('Rename', async () => { const r = await ask('Name shown for ' + p.name, [{ name: 'value', label: 'Name on the tables', value: p.name, max: 24 }]); if (r) on(p, 'rename', r.value, 'Renamed on the tables.') }),
-          admIt('Set rating', async () => { const r = await ask('Rating of ' + p.name, [{ name: 'value', label: 'Rating (1000 is where everyone starts)', type: 'number', value: p.rating }]); if (r) on(p, 'rating', Number(r.value), 'Rating set.') }),
+          admIt('Set rating', async () => { const r = await ask('Rating of ' + p.name, [{ name: 'value', label: 'Rating (1000 is where everyone starts)', type: 'number', value: p.rating }, { name: 'rd', label: 'How unsure the game is of it, 60 to 350: lower is surer, 350 is a new player. Leave empty to keep it as it is.', type: 'number', required: false }]); if (r) act('players/' + p.id, r.rd === '' ? { action: 'rating', value: Number(r.value) } : { action: 'rating', value: Number(r.value), rd: Number(r.rd) }, 'Rating set.') }),
           admIt('Set experience', async () => { const r = await ask('Experience of ' + p.name + ' (level ' + p.level + ')', [{ name: 'value', label: 'Experience points. The level follows from them.', type: 'number', value: p.xp }]); if (r) on(p, 'xp', Number(r.value), 'Experience set.') }),
         ]],
         ['Keeping order', orderItems(p.id, p.name, p.banned, p.muted)],
