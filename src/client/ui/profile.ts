@@ -1,9 +1,10 @@
 import { confirmBox } from './dialog'
 import { MEDALS } from '../../shared/achievements'
 import { MAX_LEVEL, levelShare } from '../../shared/level'
+import { historyRows, whenText, type StoredMatch } from '../../shared/history'
 import { account } from '../account'
 import { h } from '../dom'
-import { nm, t, td } from '../i18n'
+import { has, nm, t, td } from '../i18n'
 import { LOOKS, type LookKind, lookName, lookRule, readCounters, unlocked } from '../looks'
 import { auth } from '../net'
 import { medalsWon } from '../progress'
@@ -15,6 +16,7 @@ export interface Me {
   id: string; name: string; rating: number | null; played: number; won: number; rank: number | null
   xp: number; level: number; into: number; need: number
   met: { id: string; name: string; games: number; last: number }[]
+  matches?: StoredMatch[]
 }
 
 interface Friends { account: boolean; friends: { id: string; name: string }[]; asked: { id: string; name: string }[]; asking: { id: string; name: string }[]; canAdd: string[] }
@@ -93,6 +95,8 @@ export function profileScreen(act: { back(): void; invite(): void }): HTMLElemen
       h('p', { class: 'note' }, nextLook() ?? t('profile.allOpen')),
       h('h2', null, t('home.medals', { won: got.filter(id => MEDALS.some(k => k.id === id)).length, total: MEDALS.length })),
       medalGrid(got),
+      h('h2', null, t('profile.history')),
+      historyList(me),
       friends,
       h('h2', null, t('profile.met')),
       metList,
@@ -103,6 +107,21 @@ export function profileScreen(act: { back(): void; invite(): void }): HTMLElemen
     h('p', { class: 'note' }, who ? t('profile.account', { name: who.username }) : t('profile.guest')),
     body,
   )
+}
+
+/** The last matches this player finished: how each went, on what, against whom, and how long ago. */
+function historyList(me: Me): HTMLElement {
+  const rows = historyRows(me.matches ?? [], me.id), now = Date.now()
+  if (!rows.length) return h('p', { class: 'note' }, t('profile.history.none'))
+  return h('ul', { class: 'history' }, rows.map(r => {
+    const ago = whenText(r.at, now)
+    return h('li', { class: r.won ? 'won' : '' },
+      h('strong', { class: 'place' }, r.won ? t('profile.history.won') : t('profile.history.place', { place: r.place, of: r.of })),
+      h('div', { class: 'what' },
+        h('span', null, `${has(`mode.${r.mode}.name`) ? td(`mode.${r.mode}.name`) : r.mode}, ${has(`map.${r.map}`) ? td(`map.${r.map}`) : t('profile.history.custom')}`, r.ranked && h('em', null, t('profile.history.ranked'))),
+        h('small', null, r.others.length ? t('profile.history.vs', { names: r.others.map(nm).join(', ') }) : t('profile.history.solo'))),
+      h('div', { class: 'tail' }, h('span', null, t('profile.history.pts', { n: r.score })), h('small', null, t(`when.${ago.unit}`, { n: ago.n }))))
+  }))
 }
 
 /** Every medal as a struck medal: the ones won in colour, the rest dim, each with how it is won. */
