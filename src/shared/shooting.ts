@@ -22,6 +22,8 @@ export interface Shooting {
 }
 
 /** a hit from at least this far away is a long shot */
+/** aimed shots, among the recent ones, before a grade is trusted and a player is listed among the marksmen */
+export const MARKSMAN_SHOTS = 50
 export const LONG_SHOT = 120
 /** wind at least this hard makes a shot a wind shot */
 export const STRONG_WIND = 5
@@ -205,4 +207,19 @@ export function cleanShooting(raw: unknown): Shooting {
   } catch {
     return emptyShooting()
   }
+}
+
+/** What the record books keep of one player's shooting: everything ever, the last few matches, and the grade those earn. */
+export interface KeptShooting { total: Shooting; recent: Shooting[]; recentShots: number; grade: number }
+
+/**
+ * A player's record with one more match in it. `total` and `recent` are whatever was stored (anything else counts as
+ * nothing); a match with no shooting in it changes neither.
+ */
+export function keepShooting(total: unknown, recent: unknown, match: unknown): KeptShooting {
+  const was = cleanShooting(total), list = Array.isArray(recent) ? recent.slice(-20).map(cleanShooting) : [], now = cleanShooting(match)
+  const shot = now.shots > 0 || Object.keys(now.shells).length > 0
+  const kept = shot ? trimRecent([...list, now]) : list
+  const sum = kept.reduce(addShooting, emptyShooting())
+  return { total: shot ? addShooting(was, now) : was, recent: kept, recentShots: sum.shots, grade: grade(sum).score }
 }

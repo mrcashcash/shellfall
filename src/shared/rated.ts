@@ -1,5 +1,5 @@
 import type { MatchResult } from './ranking'
-import { RD_MAX, RD_MIN, START, botSkill, rateMatch, rest, type Seat, type Skill } from './skill'
+import { BOT, RD_MAX, RD_MIN, START, botSkill, rateMatch, rest, type Seat, type Skill } from './skill'
 import { TIERS, rankOf, rankPoints, type Rank, type TierId } from './tiers'
 
 const DAY = 86_400_000
@@ -10,7 +10,8 @@ export const SURE_RD = 110
 export interface Book { skill: Skill; rated: number; last: number; tier: string }
 /** why a match moved a rating less than usual */
 export type RatedNote = 'repeat' | 'left' | 'bots' | null
-export interface Rated { skill: Skill; delta: number; before: Rank; after: Rank; note: RatedNote }
+/** `win` is a win worth a line on the weekly and season tables: first place with at least one other person beaten */
+export interface Rated { skill: Skill; delta: number; before: Rank; after: Rank; note: RatedNote; win: boolean }
 
 const fresh = (): Book => ({ skill: START, rated: 0, last: 0, tier: '' })
 
@@ -36,7 +37,8 @@ export function applyResult(r: MatchResult, books: Record<string, Book>, timesTo
     const before = rankOf(b.skill, b.rated, b.tier)
     out[me.id] = {
       skill, before, after: rankOf(skill, b.rated + 1, before.tier), delta: rankPoints(skill) - before.points,
-      note: foes.some(s => !s.bot && timesToday(me.id, s.id) >= 3) ? 'repeat' : foes.some(s => s.left) ? 'left' : foes.some(s => s.bot) ? 'bots' : null,
+      win: me.place === 1 && !me.left && foes.some(s => !s.bot),
+      note: foes.some(s => timesToday(me.id, s.bot ? BOT : s.id) >= 3) ? 'repeat' : foes.some(s => s.left) ? 'left' : foes.some(s => s.bot) ? 'bots' : null,
     }
   }
   return out

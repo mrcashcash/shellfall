@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  LONG_SHOT, STRONG_WIND, UNAIMED, addShooting, cleanShooting, emptyShooting, figures, grade, noteShot, trimRecent,
+  LONG_SHOT, STRONG_WIND, UNAIMED, addShooting, cleanShooting, emptyShooting, figures, grade, keepShooting, noteShot, trimRecent,
   type Shooting, type Shot,
 } from '../src/shared/shooting'
 
@@ -368,5 +368,38 @@ describe('cleanShooting', () => {
     expect(() => cleanShooting(trap)).not.toThrow()
     expect(cleanShooting(trap)).toEqual(emptyShooting())
     expect(() => cleanShooting({ get shots() { throw new Error('no') } })).not.toThrow()
+  })
+})
+
+describe('keeping a match in the record', () => {
+  const played = (shots: number, hits: number): Shooting => ({ ...emptyShooting(), shots, hits, dmg: hits * 10, shells: { slug: { shots, hits, dmg: hits * 10 } } })
+  it('adds it to the lifetime total and to the recent list, and grades the recent list', () => {
+    const one = keepShooting(null, null, played(60, 30))
+    expect(one.total.shots).toBe(60)
+    expect(one.recent.length).toBe(1)
+    expect(one.recentShots).toBe(60)
+    expect(one.grade).toBe(grade(played(60, 30)).score)
+    const two = keepShooting(one.total, one.recent, played(40, 40))
+    expect(two.total.shots).toBe(100)
+    expect(two.total.hits).toBe(70)
+    expect(two.recent.length).toBe(2)
+    expect(two.recentShots).toBe(100)
+  })
+  it('lets old matches fall out of the grade but never out of the total', () => {
+    let kept = keepShooting(null, null, played(150, 0))
+    kept = keepShooting(kept.total, kept.recent, played(150, 150))
+    expect(kept.total.shots).toBe(300)
+    expect(kept.recentShots).toBe(150)
+    expect(kept.grade).toBe(grade(played(150, 150)).score)
+  })
+  it('leaves the record as it was for a match with no shooting in it, and survives rubbish', () => {
+    const one = keepShooting(null, null, played(10, 5))
+    const same = keepShooting(one.total, one.recent, emptyShooting())
+    expect(same.total).toEqual(one.total)
+    expect(same.recent.length).toBe(1)
+    const junk = keepShooting('nonsense', { not: 'a list' }, 42)
+    expect(junk.total.shots).toBe(0)
+    expect(junk.recent).toEqual([])
+    expect(junk.grade).toBe(0)
   })
 })

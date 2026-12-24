@@ -1,3 +1,4 @@
+import type { Shooting } from './shooting'
 // y is up. The world is WORLD x WORLD units, centred on the origin.
 export type Vec3 = { x: number; y: number; z: number }
 
@@ -85,6 +86,10 @@ export interface Player {
   idle?: number
   /** whole-match totals, for the results screen */
   stats?: { shots: number; hits: number; dmg: number; best: number; crates: number }
+  /** the same match in more detail, for the player's lifetime shooting record */
+  shooting?: Shooting
+  /** this round: aimed shots since the last hit, and the enemies already found */
+  ranging?: { n: number; found: string[] }
   /** money held when the round began; used to work out roundEarned */
   roundBank?: number
   /** set for a logged-in player: the money their account holds, as the room last knew it */

@@ -1,10 +1,11 @@
 import type { Match } from './match'
+import type { Shooting } from './shooting'
 
 export const START_RATING = 1000
 
 export interface Placed { id: string; place: number }
 /** `finished` is false for a person who had left by the end; absent in results written before it was kept, which count as finished */
-export interface ResultPlayer extends Placed { name: string; score: number; bot: number; kills: number; finished?: boolean; /** which side, in a team match */ team?: number }
+export interface ResultPlayer extends Placed { name: string; score: number; bot: number; kills: number; finished?: boolean; /** which side, in a team match */ team?: number; /** a person's shooting in this match */ shooting?: Shooting }
 /** What a finished match leaves behind for the record books. */
 export interface MatchResult {
   at: number
@@ -30,7 +31,7 @@ export function resultOf(m: Match, now: number): MatchResult | null {
   const sorted = [...m.players].sort((a, b) => worth(b) - worth(a) || b.score - a.score)
   const sides = teams ? [...new Set(m.players.map(p => p.team))] : []
   const placeOf = (p: Match['players'][number]) => 1 + (teams ? sides.filter(t => total(t) > total(p.team)).length : sorted.filter(q => q.score > p.score).length)
-  const players = sorted.map(p => ({ id: p.id, name: p.name, score: p.score, bot: p.bot ?? 0, kills: p.kills ?? 0, finished: !!p.bot || p.connected !== false, place: placeOf(p), ...(teams && p.team !== undefined ? { team: p.team } : {}) }))
+  const players = sorted.map(p => ({ id: p.id, name: p.name, score: p.score, bot: p.bot ?? 0, kills: p.kills ?? 0, finished: !!p.bot || p.connected !== false, place: placeOf(p), ...(teams && p.team !== undefined ? { team: p.team } : {}), ...(!p.bot && p.shooting ? { shooting: p.shooting } : {}) }))
   const people = players.filter(p => !p.bot).length, mode = m.config.mode ?? 'classic'
   return {
     at: now, mode, map: m.config.custom ? 'custom' : m.config.map ?? 'hills', rounds: m.config.rounds,

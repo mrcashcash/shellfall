@@ -17,6 +17,9 @@ const Q = Math.LN10 / 400
 const g = (rd: number): number => 1 / Math.sqrt(1 + (3 * Q * Q * rd * rd) / (Math.PI * Math.PI))
 const tenth = (n: number): number => Math.round(n * 10) / 10
 
+/** the one name every bot goes by when counting how often a player has met them today */
+export const BOT = 'bot'
+
 /** a bot is a known quantity: its strength is fixed by its level and nothing about it is in doubt */
 export function botSkill(level: number): Skill {
   return { r: level <= 1 ? 800 : level === 2 ? 1000 : 1200, rd: 0 }
@@ -35,7 +38,7 @@ export function pairWeight(n: number, opp: { bot?: number; left?: boolean }, tim
 /**
  * Everyone's skill after a match. Each person is compared with every opponent: all others in a free-for-all, the
  * other side in a team match. Someone who left counts as below everyone who stayed. `timesToday(a, b)` is how many
- * rated matches that pair had already played today.
+ * rated matches that pair had already played today; every bot is asked about under the one name `BOT`.
  */
 export function rateMatch(seats: readonly Seat[], timesToday: (a: string, b: string) => number = () => 0): Record<string, Skill> {
   const last = Math.max(0, ...seats.map(s => s.place)) + 1
@@ -46,7 +49,7 @@ export function rateMatch(seats: readonly Seat[], timesToday: (a: string, b: str
     let A = 0, B = 0
     for (const opp of seats) {
       if (opp === me || (me.team !== undefined && me.team === opp.team)) continue
-      const w = pairWeight(seats.length, opp, opp.bot ? 0 : timesToday(me.id, opp.id))
+      const w = pairWeight(seats.length, opp, timesToday(me.id, opp.bot ? BOT : opp.id))
       const go = g(opp.skill.rd)
       const expected = 1 / (1 + 10 ** ((-go * (me.skill.r - opp.skill.r)) / 400))
       const mine = place(me), theirs = place(opp)

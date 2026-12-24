@@ -7,6 +7,7 @@ import {
   SURVIVE_BONUS, TANK_HP, WIND_MAX,
 } from './constants'
 import { makeRng } from './rng'
+import { UNAIMED, emptyShooting, noteShot, type Shot } from './shooting'
 import { blastAt, cellOf, driveTank, hurt, resolveShot, settleTanks, type World } from './sim'
 import { crater, flatten, generateTerrain, heightAt, mound, normalAt } from './terrain'
 import type { Aim, Crate, Field, GearId, ItemId, MapId, Mine, Pickup, Player, SimEvent, Struct, Tank, UpgradeId, Vec3, Weather, WeaponId } from './types'
@@ -300,6 +301,8 @@ function freshLoadout(p: Player, cash = START_MONEY): void {
   p.score = 0
   p.kills = 0
   p.stats = { shots: 0, hits: 0, dmg: 0, best: 0, crates: 0 }
+  delete p.shooting
+  delete p.ranging
   p.upgrades = {}
   p.ammo = Object.fromEntries(WEAPON_IDS.map(id => [id, 0])) as Record<WeaponId, number>
   Object.assign(p.ammo, STARTING_KIT)
@@ -321,6 +324,37 @@ const tankOf = (m: Match, id: string) => m.world?.tanks.find(t => t.id === id)
 const humansOn = (m: Match) => m.players.filter(p => !p.bot && p.connected)
 /** tanks still in the fight; dummies do not count */
 const living = (m: Match) => (m.world ? m.world.tanks.filter(t => t.alive && !t.decoy && !t.target) : [])
+/**
+ * What one shot was worth to the one who fired it, for their shooting record. `from` is where they stood and `wind`
+ * how hard it blew when they fired; `first` says it was their opening shot of the round. Keeps count, on the player,
+ * of the aimed shots it is taking them to find each enemy.
+ */
+export function shotFacts(m: Match, by: string, weapon: string, events: readonly SimEvent[], from: Vec3, wind: number, first: boolean): Shot {
+  const me = playerOf(m, by)
+  let dealt = 0, own = 0, kills = 0, distance = 0, direct = false
+  const struck: string[] = []
+  for (const e of events) {
+    if (e.k !== 'hit' && e.k !== 'death') continue
+    const tank = tankOf(m, e.tank)
+    if (!tank || tank.decoy) continue
+    const friend = allied(m, e.tank, by)
+    if (e.k === 'death') { if (!friend) kills++; continue }
+    if (friend) { own += e.dmg; continue }
+    dealt += e.dmg
+    if (e.direct) direct = true
+    distance = Math.max(distance, Math.round(Math.hypot(tank.pos.x - from.x, tank.pos.z - from.z)))
+    if (!tank.target && !struck.includes(e.tank)) struck.push(e.tank)
+  }
+  const ranged: number[] = []
+  if (me && !UNAIMED.has(weapon)) {
+    const r = (me.ranging ??= { n: 0, found: [] })
+    r.n++
+    for (const id of struck) if (!r.found.includes(id)) { ranged.push(r.n); r.found.push(id) }
+    if (dealt > 0) r.n = 0
+  }
+  return { weapon, dealt, direct, distance, wind, firstOfRound: first, kills, own, ranged }
+}
+
 /** the player a tank answers to: itself, or whoever set it up as a decoy */
 const ownerOf = (m: Match, tankId: string) => tankOf(m, tankId)?.decoy ?? tankId
 /** the same player, or two players on the same side of a team match */
@@ -499,7 +533,7 @@ function openGround(m: Match, x: unknown, z: unknown, except: string): { x: numb
 }
 
 function startRound(m: Match, now: number, fx: Effect[]): void {
-  for (const p of m.players) { p.roundDmg = 0; p.roundKills = 0; p.roundEarned = 0; p.roundBank = p.money }
+  for (const p of m.players) { p.roundDmg = 0; p.roundKills = 0; p.roundEarned = 0; p.roundBank = p.money; delete p.ranging }
   // banned shells are taken out of every kit, whenever the ban was set
   for (const p of m.players) for (const id of rulesOf(m.config).banned) p.ammo[id] = 0
   const rng = makeRng(m.rngState)
@@ -1108,6 +1142,7 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       me.idle = 0
       m.rangeShots = (m.rangeShots ?? 0) + 1
       const mine = tankOf(m, by)
+      const from = mine ? { ...mine.pos } : { x: 0, y: 0, z: 0 }, first = !mine?.shots, windNow = Math.hypot(m.world!.wind.x, m.world!.wind.z)
       if (mine) mine.shots = (mine.shots ?? 0) + 1
       const rng = makeRng(m.rngState)
       const events = resolveShot(m.world!, by, aim, rng)
@@ -1123,6 +1158,7 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       st.dmg += dealt
       st.best = Math.max(st.best, dealt)
       st.crates += pickups.length
+      noteShot((me.shooting ??= emptyShooting()), shotFacts(m, by, weapon, events, from, windNow, first))
       let end = 0
       for (const e of events) {
         end = Math.max(end, e.k === 'path' ? e.t + (e.pts.length / 3 - 1) * e.dt : e.t)

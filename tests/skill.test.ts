@@ -102,6 +102,15 @@ describe('teams, leavers and bots', () => {
   })
 })
 
+describe('bots met over and over', () => {
+  it('count for less as the day goes on, under the one name every bot shares', () => {
+    const play = (times: number) => rateMatch([seat('me', 1, 1000, 100), { id: 'bot7', place: 2, skill: botSkill(3), bot: 3 }], (a, b) => (a === 'me' && b === 'bot' ? times : 0)).me.r
+    expect(play(3)).toBeLessThan(play(0))
+    expect(play(7)).toBeLessThan(play(3))
+    expect(play(7)).toBeGreaterThan(1000)
+  })
+})
+
 describe('time away', () => {
   it('makes the system less sure, up to fully unsure after a year, and never changes the estimate', () => {
     expect(Math.abs(rest({ r: 1500, rd: 60 }, 365).rd - 350)).toBeLessThanOrEqual(1)

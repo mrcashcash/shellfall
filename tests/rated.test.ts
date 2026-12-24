@@ -65,6 +65,20 @@ describe('rating a finished match', () => {
     expect(out.a.after.points).toBeLessThan(800)
     expect(out.a.after.tier).toBe('captain')
   })
+  it('counts a win for the tables only when another person was beaten', () => {
+    const alone = applyResult(result([seat('a', 1), seat('bot1', 2, { bot: 1 })]), { a: book() }, never)
+    expect(alone.a.win).toBe(false)
+    const two = applyResult(result([seat('a', 1), seat('b', 2), seat('bot1', 3, { bot: 1 })]), { a: book(), b: book() }, never)
+    expect(two.a.win).toBe(true)
+    expect(two.b.win).toBe(false)
+    // sharing a side with the only other person is not beating anyone
+    const side = applyResult(result([seat('a', 1, { team: 0 }), seat('b', 1, { team: 0 }), seat('bot1', 2, { bot: 1, team: 1 })]), { a: book(), b: book() }, never)
+    expect(side.a.win).toBe(false)
+  })
+  it('says a match against bots counted for less once there have been a few today', () => {
+    const out = applyResult(result([seat('a', 1), seat('bot1', 2, { bot: 2 })]), { a: book() }, (_a, b) => (b === 'bot' ? 3 : 0))
+    expect(out.a.note).toBe('repeat')
+  })
   it('ignores ids that are not safe to use as keys', () => {
     const out = applyResult(result([seat('__proto__', 1), seat('b', 2)]), {}, never)
     expect(Object.keys(out).sort()).toEqual(['__proto__', 'b'])
