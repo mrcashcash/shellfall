@@ -24,6 +24,8 @@ export interface Stage {
   setMood(index: number): void
   /** Moves the sea to a new height (it eases there). */
   setWater(y: number): void
+  /** The ground changed shape: the sea needs to know where its shallows and its shoreline are. */
+  shoreline(ground: THREE.Object3D): void
   /** true while the current mood is dark enough for lamps to matter */
   night(): boolean
   /** called when lightning strikes */
@@ -63,6 +65,9 @@ const Grade = {
 }
 
 /** Renderer, physically based sky with clouds, sun, reflections, sea and the post-processing chain. */
+/** half the width of the square of ground the sea can see beneath itself */
+const GROUND_SPAN = 620
+
 export function createStage(canvas: HTMLCanvasElement): Stage {
   // the player's own choice wins; otherwise phones and small windows get the lighter picture
   const wish = localStorage.getItem('shellfall.quality')
@@ -193,6 +198,17 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     if (seaSun) { seaSun.dir.copy(sun.position).normalize(); seaSun.color.set(m.sun) }
   }
 
+  // a picture of the land's heights seen from straight above, for the sea to read
+  const groundMap = new THREE.WebGLRenderTarget(low ? 4 : 768, low ? 4 : 768, { type: THREE.HalfFloatType, depthBuffer: true })
+  const groundCam = new THREE.OrthographicCamera(-GROUND_SPAN, GROUND_SPAN, GROUND_SPAN, -GROUND_SPAN, 1, 2000)
+  groundCam.position.set(0, 900, 0)
+  groundCam.up.set(0, 0, -1)
+  groundCam.lookAt(0, 0, 0)
+  const heightMat = new THREE.ShaderMaterial({
+    vertexShader: 'varying float h; void main() { vec4 w = modelMatrix * vec4( position, 1.0 ); h = w.y; gl_Position = projectionMatrix * viewMatrix * w; }',
+    fragmentShader: 'varying float h; void main() { gl_FragColor = vec4( ( h + 40.0 ) / 100.0, 0.0, 0.0, 1.0 ); }',
+  })
+  const seaY = { value: WATER_Y }
   const ripples = normalTexture(tileNoise(256, 5, [[4, 1], [8, 0.7], [16, 0.5], [32, 0.3]]), 256, 3)
   let water: THREE.Mesh
   let waterTime: { value: number } | null = null
@@ -211,6 +227,24 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     seaSun = { dir: w.material.uniforms.sunDirection.value, color: w.material.uniforms.sunColor.value }
     waterTime = w.material.uniforms.time
     water = w
+    // The sea knows the ground beneath it from a picture of the land's heights taken from above:
+    // pale and green over the shallows, deep further out, and a line of foam breathing along the shore.
+    w.material.uniforms.tGround = { value: groundMap.texture }
+    w.material.uniforms.seaY = seaY
+    w.material.fragmentShader = w.material.fragmentShader
+      .replace('uniform float alpha;', 'uniform float alpha; uniform sampler2D tGround; uniform float seaY;')
+      .replace('gl_FragColor = vec4( outgoingLight, alpha );', `
+        vec2 guv = vec2( worldPosition.x, - worldPosition.z ) / ${(GROUND_SPAN * 2).toFixed(1)} + 0.5;
+        float onMap = step( 0.0, guv.x ) * step( guv.x, 1.0 ) * step( 0.0, guv.y ) * step( guv.y, 1.0 );
+        float depth = mix( 40.0, seaY - ( texture2D( tGround, guv ).r * 100.0 - 40.0 ), onMap );
+        float shallow = 1.0 - smoothstep( 0.0, 9.0, depth );
+        float lum = dot( outgoingLight, vec3( 0.3, 0.55, 0.15 ) );
+        vec3 sea = mix( outgoingLight, mix( outgoingLight, vec3( 0.2, 0.78, 0.7 ) * ( 0.35 + lum * 1.6 ), 0.75 ), shallow );
+        float chop = getNoise( worldPosition.xz * size * 9.0 ).x;
+        float swell = sin( depth * 2.6 - time * 1.4 + chop * 3.0 ) * 0.5 + 0.5;
+        float foam = ( 1.0 - smoothstep( 0.0, 0.45 + chop * 0.25, depth ) ) + ( 1.0 - smoothstep( 0.4, 2.6, depth ) ) * smoothstep( 0.72, 0.96, swell ) * 0.65;
+        sea = mix( sea, vec3( 0.92, 0.96, 0.97 ) * ( 0.45 + lum * 1.2 ), clamp( foam, 0.0, 1.0 ) * 0.85 * onMap );
+        gl_FragColor = vec4( sea, alpha );`)
   }
   setMood(0)
   water.rotation.x = -Math.PI / 2
@@ -256,6 +290,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     sky.position.copy(camera.position)
     stars.position.copy(camera.position)
     water.position.y += (seaLevel - water.position.y) * (1 - Math.exp(-dt * 0.9))
+    seaY.value = water.position.y
     if (rain.visible) {
       rainMat.uniforms.uTime.value = time
       rainMat.uniforms.uCam.value.copy(camera.position)
@@ -288,6 +323,21 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     flash: strength => { veilLevel = Math.max(veilLevel, strength) },
     setMood,
     setWater: y => { seaLevel = y },
+    shoreline: ground => {
+      if (low) return
+      const parent = ground.parent, was = renderer.getRenderTarget(), clear = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha()
+      // drawn alone, in a scene of its own, with every surface painted by its height
+      const only = new THREE.Scene()
+      only.overrideMaterial = heightMat
+      only.add(ground)
+      renderer.setRenderTarget(groundMap)
+      renderer.setClearColor(0x000000, 1)
+      renderer.clear()
+      renderer.render(only, groundCam)
+      renderer.setRenderTarget(was)
+      renderer.setClearColor(clear, alpha)
+      if (parent) parent.add(ground)
+    },
     night: () => !!MOODS[Math.max(0, mood)].night,
     onLightning: null,
     dispose: () => { alive = false; cancelAnimationFrame(raf); window.removeEventListener('resize', resize); renderer.dispose() },

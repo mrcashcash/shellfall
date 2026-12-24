@@ -85,6 +85,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   const ground = (x: number, z: number) => heightAt(terrain, x, z)
   const land = createTerrainMesh(demo)
   stage.scene.add(land.group)
+  stage.shoreline(land.group)
   // touch aiming goes on before the camera so it gets first look at each finger
   attachTouchAim(canvas, { camera: stage.camera, canAct: () => game.canAct() && !game.picking, tank: () => store.myTank()?.pos ?? null, aim: () => game.aim, setAim: c => game.setAim(c) })
   const rig = createCameraRig(stage.camera, canvas, ground)
@@ -368,7 +369,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       if (t) {
         mode = 'edit'
         terrain = t
-        land.rebuild(t)
+        ;(land.rebuild(t), stage.shoreline(land.group))
         trees.clearAround(0, 0, 500)
         seat([])
         fx.clear()
@@ -380,7 +381,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       } else sync()
     },
     groundAt: (x, y) => { const p = groundUnder(x, y); return p ? { x: p.x, z: p.z } : null },
-    patch: p => land.sync(p),
+    patch: p => { land.sync(p); stage.shoreline(land.group) },
     yaw: () => rig.yaw,
     busy: () => !!play,
     canAct: () => store.myTurn() && !fired && !play,
@@ -480,6 +481,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       if (e.k !== 'terrain' || !store.terrain) continue
       applyPatch(store.terrain, e)
       land.sync(e)
+      stage.shoreline(land.group)
       trees.onPatch(e, store.terrain, () => {})
     }
   }
@@ -637,6 +639,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         if (store.terrain) {
           applyPatch(store.terrain, e)
           land.sync(e)
+          stage.shoreline(land.group)
           trees.onPatch(e, store.terrain, splinter)
         }
         break
@@ -855,8 +858,8 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         mode = 'match'
         shownRev = store.terrainRev
         terrain = store.terrain!
-        land.rebuild(terrain)
-        trees.populate(terrain)
+        ;(land.rebuild(terrain), stage.shoreline(land.group))
+        trees.populate(terrain, land.shore())
         for (const t of v.tanks) trees.clearAround(t.pos.x, t.pos.z, 15)
         fx.clear()
         liveFires = []
@@ -950,7 +953,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         syncCrates([])
         syncMines()
         hasTrace = false
-        land.rebuild(demo)
+        ;(land.rebuild(demo), stage.shoreline(land.group))
         trees.populate(demo)
         trees.clearAround(0, 0, 30)
         fx.clear()

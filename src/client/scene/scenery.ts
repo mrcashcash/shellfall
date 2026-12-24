@@ -10,7 +10,7 @@ import { hash2, worldFbm } from './textures'
 
 export interface Scenery {
   /** Grow forests and scatter boulders for a new piece of ground. */
-  populate(t: Terrain): void
+  populate(t: Terrain, shore?: { x: number; y: number; z: number }[]): void
   /** Clear a circle, e.g. where a tank starts. */
   clearAround(x: number, z: number, r: number): void
   /** The ground changed here: trees whose footing moved are destroyed, rocks settle. */
@@ -104,6 +104,18 @@ export function createScenery(scene: THREE.Scene, low: boolean): Scenery {
     return m
   })
   let items: Item[] = []
+  // the land beyond the playable square has its own trees and rocks: nothing reaches them, so they are only ever placed
+  const OUTER = low ? [70, 50, 60] : [220, 160, 160]
+  const outer = meshes.map((m, k) => {
+    const o = new THREE.InstancedMesh(m.geometry, m.material, OUTER[k])
+    if (k < 2) o.customDepthMaterial = foliage.depth
+    o.castShadow = !low
+    o.receiveShadow = true
+    o.frustumCulled = false
+    o.count = 0
+    scene.add(o)
+    return o
+  })
   // what a blast leaves of a tree: a splintered, blackened stump
   const STUMPS = low ? 150 : 400
   const stumpGeo = new THREE.CylinderGeometry(0.16, 0.34, 1.5, 7, 2).translate(0, 0.75, 0)
@@ -157,7 +169,22 @@ export function createScenery(scene: THREE.Scene, low: boolean): Scenery {
       }
       return lit
     },
-    populate(t) {
+    populate(t, shore = []) {
+      const put = [0, 0, 0]
+      shore.forEach((p, k) => {
+        const roll = hash2(k, 11, 3), grove = worldFbm(p.x * 0.02 + 5, p.z * 0.02 - 8, 23)
+        const kind = roll < 0.07 ? 2 : grove > 0.52 && roll < 0.07 + (grove - 0.52) * 1.6 && p.y > WATER_Y + 2 ? (p.y > WATER_Y + 7 ? 0 : 1) : -1
+        if (kind < 0 || put[kind] >= OUTER[kind]) return
+        const r = hash2(k, 12, 3), s = kind === 2 ? 0.6 + r * r * 2.8 : 0.8 + r * 0.8, rot = hash2(k, 13, 3) * Math.PI * 2
+        dummy.position.set(p.x + (hash2(k, 14, 3) - 0.5) * 3, p.y - (kind === 2 ? s * 0.3 : 0.3), p.z + (hash2(k, 15, 3) - 0.5) * 3)
+        dummy.rotation.set(0, rot, 0)
+        dummy.scale.set(s, s * (0.8 + r * 0.5), s)
+        dummy.updateMatrix()
+        outer[kind].setMatrixAt(put[kind], dummy.matrix)
+        const shade = 0.75 + hash2(k, 16, 3) * 0.5
+        outer[kind].setColorAt(put[kind]++, kind === 2 ? color.setScalar(shade) : color.setRGB((0.95 + shade * 0.45) * (0.85 + r * 0.4), 0.95 + shade * 0.45, (0.95 + shade * 0.45) * 0.85))
+      })
+      outer.forEach((o, k) => { o.count = put[k]; o.instanceMatrix.needsUpdate = true; if (o.instanceColor) o.instanceColor.needsUpdate = true })
       items = []
       stumpNext = 0
       stumps.count = 0

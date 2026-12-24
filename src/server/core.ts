@@ -150,7 +150,8 @@ export class RoomCore {
     } catch { this.rec = null }
     if (m.phase === 'lobby') { this.rec = null; this.kept = null }
     // A kept replay shows how its match's dice stood. The next match in the room must not follow from them, so it gets new ones.
-    if (action?.a === 'rematch' && !m.config.daily) {
+    // Every rematch, the day's challenge included: its own start sets the day's dice again, and a room that drops the challenge must not keep them.
+    if (action?.a === 'rematch') {
       const [a, b] = crypto.getRandomValues(new Uint32Array(2))
       m.seed = a; m.rngState = a; m.crateRng = b
     }

@@ -11,6 +11,8 @@ export interface TerrainMesh {
   sync(p?: Patch): void
   /** Swap in a whole new terrain (a new round). */
   rebuild(t: Terrain): void
+  /** Dry points on the land beyond the playable square, for scenery to stand on. */
+  shore(): { x: number; y: number; z: number }[]
 }
 
 const SURFACES = ['grass', 'rock', 'dirt', 'sand', 'snow', 'char'] as const
@@ -210,7 +212,7 @@ export function createTerrainMesh(initial: Terrain): TerrainMesh {
         const px = ex + e.dx * reach, pz = ez + e.dz * reach
         // down the slope on an easy curve, with humps and ledges that fade out at both ends so the seams stay closed
         const g = Math.min(1, f), ease = g * g * (3 - 2 * g)
-        const lump = ((worldFbm(px * 0.06, pz * 0.06, 31) - 0.5) * 3 + Math.max(0, worldFbm(px * 0.018, pz * 0.018, 77) - 0.5) * 14) * Math.sin(Math.PI * g)
+        const lump = ((worldFbm(px * 0.06, pz * 0.06, 31) - 0.5) * 3 + Math.max(0, worldFbm(px * 0.018, pz * 0.018, 77) - 0.42) * 26) * Math.sin(Math.PI * g)
         const y = r === 0 ? ey : f <= 1 ? ey + (WATER_Y - 0.2 - ey) * ease + lump : WATER_Y - 0.2 + SEA[r]
         sPos[j * 3] = px; sPos[j * 3 + 1] = y; sPos[j * 3 + 2] = pz
         const under = Math.min(1, Math.max(0, (WATER_Y + 0.4 - y) / 2.5))
@@ -251,5 +253,13 @@ export function createTerrainMesh(initial: Terrain): TerrainMesh {
       paint(Math.max(0, p.x0 - 2), Math.max(0, p.z0 - 2), Math.min(n - 1, p.x0 + p.w + 1), Math.min(n - 1, p.z0 + p.d + 1))
     },
     rebuild: next => { t = next; all() },
+    shore: () => {
+      const out: { x: number; y: number; z: number }[] = []
+      for (let k = 0; k < E; k++) for (let r = 2; r < R; r++) {
+        const j = (k * R + r) * 3
+        if (RUN[r] < 0.95 && sPos[j + 1] > WATER_Y + 1.1) out.push({ x: sPos[j], y: sPos[j + 1], z: sPos[j + 2] })
+      }
+      return out
+    },
   }
 }
