@@ -8,7 +8,8 @@ step order); writing all of those now would only guess at code that earlier phas
 
 ## Progress
 
-Last updated 2026-12-24. Nothing deployed, nothing committed. The test count is in the latest report.
+Last updated 2026-12-24. Nothing deployed. Phases 0 to 5 are committed and pushed on the branch
+`roadmap-phases-1-5`. The second round of work is planned at the end of this file, under "Round two".
 
 | Item | State | Seen in the browser |
 |---|---|---|
@@ -231,3 +232,181 @@ Phase 0  ->  Phase 1  ->  Phase 2  ->  Phase 3 (deploy)  ->  Phase 4  ->  Phase 
 
 Voice, tournaments and the map editor are the most work for the fewest players. Buildings are the riskiest
 change to the core rules. Everything else is worth its cost.
+
+---
+
+# Round two
+
+Agreed on 2026-12-24: build everything on the second list. Before planning I checked the code, and four
+things on that list already exist, so they are improvements here and not new builds:
+
+| Proposed | What is already there | What this plan adds |
+|---|---|---|
+| Team matches | Two teams (Hawks, Wolves), shared round win, chosen in the lobby | A friendly-fire setting, team score on screen, team chat |
+| Public room list | Open rooms listed on the home screen with a join button | Mode and rules shown per room, and quick match on top of it |
+| Bot difficulty | Three skill levels for aiming | Bots that play each mode properly; the level shown and chosen when adding a bot |
+| Reconnect | The connection reopens by itself | A visible "reconnecting" state, and a test that the turn survives |
+
+Sizes: S is up to a day of work, M a few days, L a week or more. The rules of work are unchanged: a failing
+test first, the whole suite after, a look in the browser, and the 120-match balance run after any rule change.
+
+## Phase 6: Make the match itself better (M)
+
+Nothing here needs a deploy. It comes first because every later feature is judged by how a match feels.
+
+### 6.1 Balance (S)
+- **Problem:** 35 turns a round, 93% of rounds end in the rising sea, Crawler wins 44 of 120.
+- **Change:** Slug damage up about a third; Crawler hull 112 to 106. One change at a time, a balance run after each.
+- **Where:** `src/shared/weapons.ts` (shell table, body table).
+- **Done when:** under 60% of rounds reach the rising sea, about 20 to 25 turns a round, and no body wins more
+  than 36 of 120. The before and after numbers go in this file.
+- **Result, 2026-12-24: partly done.** Slug damage 26 to 34 and Crawler hull 112 to 106 are in.
+
+  | Run of 120 bot matches | Turns a round | Rounds reaching the sea | Crawler wins |
+  |---|---|---|---|
+  | Before | 34.7 | 93% | 44 |
+  | Slug 34, Crawler 106 | 34.2 | 90% | 38 |
+  | The same with a wider Slug blast (tried, not kept) | 33.2 | 89% | 38 |
+
+  The Crawler is closer to the others. Round length did not move: the Slug still averages 10 damage a shot
+  because bots miss most shots, so length is set by bot aim, not by shell numbers. That moves to 6.2. Whether
+  rounds are too long for people is not something this simulation can say.
+
+### 6.2 Bots that play the mode (M)
+- **Change:** bots stand on the hill and return to it, carry the crate home and shoot the carrier, use magnets
+  and smoke, and stop shooting team-mates. The skill level (easy, normal, hard) is shown in the lobby and chosen
+  when adding a bot.
+- **Where:** `src/shared/bot.ts`, `src/client/ui/lobby.ts`, `match.ts` (`addBot` takes a level).
+- **Tests:** in a bot-only match of each mode, bots score mode points (hill seconds, captures) above a floor.
+
+### 6.3 Teams, finished (S)
+- **Change:** a friendly-fire setting (on, half, off) in custom rules; team totals in the score list; a team-only
+  chat channel.
+- **Where:** `match.ts` (damage step, `Rules`), `core.ts` (chat routing), `ui/hud.ts`, `ui/chat.ts`.
+- **Tests:** a hit on a team-mate does full, half or no damage by setting; team chat reaches only the team.
+
+### 6.4 Reconnect you can see (S)
+- **Change:** a "reconnecting" banner while the connection is down; the turn clock and the player's turn survive
+  a drop of up to the turn length.
+- **Where:** `src/client/net.ts`, `store.ts`, `ui/hud.ts`; `core.ts` already marks players away.
+- **Tests:** a room test that drops and restores a player mid-turn and finds the same turn and kit.
+
+## Phase 7: Finding a game and learning it (M)
+
+### 7.1 Quick match (S)
+- **Change:** one button on the home screen. It joins the fullest open room that has started no match and has a
+  free seat, or opens a new public room and waits. Rooms get a "listed" setting, on for quick-match rooms.
+- **Where:** `src/server/directory.ts` (a `/pick` route), `index.ts` (`POST /api/quick`), `ui/home.ts`.
+- **Tests:** picks the fullest room with space; never a tournament, daily or private room; opens one when none fit.
+- **Limit:** the choice and the join are two steps, so a room can fill in between; the client then asks again.
+
+### 7.2 Room list with detail (S)
+- **Change:** each listed room shows its mode, round count and any custom rules, in both languages.
+- **Where:** `Listing` in `core.ts`, `ui/home.ts`.
+
+### 7.3 Tutorial (M)
+- **Change:** a guided first match on a fixed small map against one still target: turn, raise, set power, fire,
+  read the wind, buy one shell, move. Each step waits for the player to do it. Offered once on first visit and
+  kept on the home screen as "How to play". Uses the target-range mode already built.
+- **Where:** new `src/shared/tutorial.ts` (the steps and what completes each), new `src/client/ui/tutorial.ts`.
+- **Tests:** each step completes on the right action and not on a wrong one; skipping is always possible.
+
+### 7.4 Phone layout (M)
+- **Change:** every screen at 360 to 430 pixels wide, portrait and landscape, in English and Hebrew: controls
+  reachable by thumb, panels that scroll, text that fits.
+- **Where:** `src/client/style.css`, small changes in `ui/*.ts`.
+- **Checked by:** the browser window resized to phone sizes for every screen. Real touch still needs a phone.
+
+### 7.5 Sound and music (M)
+- **Change:** a sound for each thing added since the first round (crate pick-up, capture, emote, medal, lightning
+  warning, building collapse, bracket advance), and two more music tracks chosen by map mood.
+- **Where:** `src/client/audio.ts` (sounds are made in code, so nothing is downloaded).
+- **Limit:** I cannot hear. I can check that each sound plays at the right moment and at a sane level; whether it
+  sounds good needs your ears.
+
+## Phase 8: Reasons to come back (M)
+
+### 8.1 Seasons (S)
+- **Change:** a monthly table next to the weekly one. At the month's end the top places get a season paint
+  scheme, and ratings move a third of the way back to 1000.
+- **Where:** `src/server/records.ts` (a `season` table and an alarm), `shared/ranking.ts`, `ui/tables.ts`, `looks.ts`.
+- **Tests:** the month rolls over once, rewards go to the right ids, ratings regress.
+- **Honest limit:** until accounts exist, a season reward belongs to a browser, not a person.
+
+### 8.2 Weekly rule twist (S)
+- **Change:** each week has one modifier (low gravity, wild wind, crates everywhere, no shop) drawn from the
+  week number, offered as a "This week" button and with its own table.
+- **Where:** `src/shared/daily.ts` grows a `weeklySetup(week)`; the server enforces it the way it enforces the daily.
+- **Tests:** same week gives the same setup everywhere; the tamper tests of the daily repeated for the weekly.
+
+### 8.3 Tank parts (M)
+- **Change:** turret and tread styles as separate choices beside body and paint, three of each, earned by play.
+  Looks only: no effect on the rules.
+- **Where:** `src/client/game.ts` (models), `looks.ts`, `match.ts` (two more fields in setup, validated).
+- **Tests:** a locked part is refused by the server-side check of the kind already used for paint.
+
+### 8.4 Spectator predictions (S)
+- **Change:** before each round, watchers pick who will win it; right picks earn points shown in a watcher list.
+  Points are worth nothing and buy nothing. No money, real or play, is staked.
+- **Where:** `match.ts` (a `pick` action for non-players, settled at round end), `ui/hud.ts`.
+- **Tests:** only watchers may pick, once, before the first shot; points settle correctly.
+
+## Phase 9: Replays and shared maps (M)
+
+### 9.1 Kill cam (S)
+- **Change:** when you are knocked out, the shot that did it plays back once from the shooter's side.
+- **Where:** `src/client/game.ts`, using the recorded shot the replay system already keeps.
+
+### 9.2 Full-match replays (M)
+- **Change:** a whole match kept as its seed, setup and list of actions, and played back by running the rules
+  again. A match is a few kilobytes this way. Speed control and jump to a round.
+- **Where:** `src/shared/replay.ts`, `server/replays.ts`, `client/replayPage.ts`.
+- **Tests:** a recorded match replays to exactly the same final state; a replay from an older rules version is
+  refused with a clear message, not played wrongly.
+- **Risk:** any rule change breaks old replays. Each replay carries a rules version and old ones expire.
+
+### 9.3 Community maps page (M)
+- **Change:** browse shared maps with a small picture, play count and thumbs-up; sort by new and by liked.
+  A "report" button hides a map after several reports until looked at.
+- **Where:** `server/replays.ts` (map index gains name, plays, likes, reports), new `ui/maps.ts`.
+- **Tests:** one like per person per map; reports hide a map at the threshold; names are filtered.
+- **Needs you:** map names are text from strangers shown to everyone, so someone has to look at reports once the
+  game is public.
+
+## Phase 10: Going live, then accounts (L, needs your word)
+
+### 10.1 Before deploy (S)
+- One whole review of room admission and public uploads (four review rounds each found gaps in the last).
+- A privacy notice and a terms page; the "erase my records" route already exists.
+- Cloudflare's own rate limiting and bot protection in front of the public routes.
+- Cost figures for the database and replay storage.
+
+### 10.2 Deploy (S)
+- Waits for you to say so. Then a first deploy, and the checks that only a live site allows: two real networks,
+  a real phone, a real tournament.
+
+### 10.3 Accounts and friends (L)
+- Sign in by a link sent to an email address; progress moves from the browser to the account.
+- Friends list, invite a friend to your room, see who is online.
+- Needs an email sender set up, which is a service choice and may cost money: I will bring figures first.
+
+## Order
+
+```
+Phase 6 match  ->  Phase 7 finding and learning  ->  Phase 8 coming back  ->  Phase 9 replays, maps  ->  Phase 10 live
+6.1 balance        7.1 quick match                   8.1 seasons              9.1 kill cam               10.1 before deploy
+6.2 bots           7.2 room detail                   8.2 weekly twist         9.2 full replays           10.2 deploy
+6.3 teams          7.3 tutorial                      8.3 tank parts           9.3 community maps         10.3 accounts
+6.4 reconnect      7.4 phone, 7.5 sound              8.4 predictions
+```
+
+- Balance comes before bots and the tutorial, because both are tuned against the numbers it sets.
+- Full replays (9.2) come after every rule change in phases 6 and 8, so the recorded format is not broken twice.
+- Phases 7.4, 7.5, 8.3 and 9.1 touch only the client and can go to helpers in parallel with rule work.
+- Seasons and community maps work before accounts but are worth more after them.
+
+## What I would cut
+
+Spectator predictions and tank parts are the least needed. Community maps carry a standing moderation duty.
+Everything in phases 6 and 7 is worth its cost.
+

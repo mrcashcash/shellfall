@@ -20,7 +20,7 @@ const w = (id: WeaponId, name: string, price: number, pack: number, blast: numbe
   ({ id, name, price, pack, blast, dmg, dig, desc })
 
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
-  slug: w('slug', 'Slug', 0, Infinity, 7, 26, 4, 'Standard shell. Never runs out.'),
+  slug: w('slug', 'Slug', 0, Infinity, 7, 34, 4, 'Standard shell. Never runs out.'),
   heavy: w('heavy', 'Heavy Slug', 400, 3, 12, 44, 7, 'A bigger shell with a bigger bang.'),
   scatter: w('scatter', 'Scatter Pack', 700, 2, 6, 22, 3, 'Splits into five at the top of its arc.'),
   burrower: w('burrower', 'Burrower', 500, 3, 5, 30, 12, 'Drills a narrow, deep shaft.'),
@@ -43,7 +43,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
 /** What each of the four tank bodies brings to a round, in the order the lobby lists them. */
 export const BODIES = [
   { name: 'Wedge', hp: 100, fuel: 0, chutes: 0, desc: 'All-rounder. 100 hull.' },
-  { name: 'Crawler', hp: 112, fuel: 0, chutes: 0, desc: 'Heavy armour. 112 hull.' },
+  { name: 'Crawler', hp: 106, fuel: 0, chutes: 0, desc: 'Heavy armour. 106 hull.' },
   { name: 'Hover', hp: 95, fuel: 25, chutes: 0, desc: 'Free fuel every round. 95 hull.' },
   { name: 'Walker', hp: 96, fuel: 0, chutes: 1, desc: 'Sure-footed: one fall each round costs nothing. 96 hull.' },
 ] as const

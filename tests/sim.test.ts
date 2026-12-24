@@ -68,8 +68,8 @@ describe('resolveShot', () => {
     w.tanks.push(flatWorld(['b', x, 0]).tanks[0])
     const evs = resolveShot(w, 'a', aim('slug', 50), makeRng(1))
     const hit = of(evs, 'hit').find(h => h.tank === 'b' )!
-    expect(hit.dmg).toBeGreaterThanOrEqual(24)
-    expect(hit.dmg).toBeLessThanOrEqual(30)
+    expect(hit.dmg).toBeGreaterThanOrEqual(31)
+    expect(hit.dmg).toBeLessThanOrEqual(36)
     expect(hit.by).toBe('a')
     const blast = of(evs, 'blast')[0], dig = of(evs, 'terrain')[0]
     expect(dig.t).toBe(blast.t)
@@ -91,8 +91,8 @@ describe('resolveShot', () => {
     w.tanks[1].chutes = 1
     resolveShot(w, 'a', aim('slug', 50), makeRng(1))
     expect(w.tanks[1].hp).toBe(100)
-    expect(w.tanks[1].shield).toBeGreaterThanOrEqual(30)
-    expect(w.tanks[1].shield).toBeLessThanOrEqual(32)
+    expect(w.tanks[1].shield).toBeGreaterThanOrEqual(21)
+    expect(w.tanks[1].shield).toBeLessThanOrEqual(26)
   })
   it('splits a scatter pack into five fragments', () => {
     const w = flatWorld(['a', 0, 0])

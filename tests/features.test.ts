@@ -395,7 +395,7 @@ describe('tank bodies', () => {
   it('gives each body its own strengths', () => {
     const plain = roundWith(0)
     expect(plain).toMatchObject({ hp: 100, max: 100, fuel: 0 })
-    expect(roundWith(1)).toMatchObject({ hp: 112, max: 112, fuel: 0 })
+    expect(roundWith(1)).toMatchObject({ hp: 106, max: 106, fuel: 0 })
     expect(roundWith(2)).toMatchObject({ hp: 95, max: 95, fuel: 25 })
     expect(roundWith(3)).toMatchObject({ hp: 96, max: 96, chutes: plain.chutes + 1 })
     expect(roundWith(2, { fuel: 30 }).fuel).toBe(55)
@@ -407,10 +407,10 @@ describe('tank bodies', () => {
     apply(m, 'a', { a: 'start' }, T0)
     arena(m, 'b', { a: [0, 0], b: [100, 0] })
     player(m, 'a').items.repair = 1
-    tank(m, 'a').hp = 70
+    tank(m, 'a').hp = 60
     apply(m, SYSTEM, { a: 'timeout' }, T0)
     expect(m.order[m.turn]).toBe('a')
-    expect(tank(m, 'a').hp).toBe(110)
+    expect(tank(m, 'a').hp).toBe(100)
   })
 })
 

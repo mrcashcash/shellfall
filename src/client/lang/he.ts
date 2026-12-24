@@ -76,7 +76,7 @@ export const he: Record<keyof typeof en, string> = {
   'body.0.name': 'טריז',
   'body.0.desc': 'מאוזן. שלדה 100.',
   'body.1.name': 'זחלן',
-  'body.1.desc': 'שריון כבד. שלדה 112.',
+  'body.1.desc': 'שריון כבד. שלדה 106.',
   'body.2.name': 'רחפת',
   'body.2.desc': 'דלק חינם בכל סיבוב. שלדה 95.',
   'body.3.name': 'הלכן',
