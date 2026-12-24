@@ -284,7 +284,8 @@ describe('scoring and round end', () => {
     expect(m.phase).toBe('shop')
     expect(m.lastSurvivor).toBe('a')
     const a = m.players.find(p => p.id === 'a')!
-    expect(a.money).toBe(START_MONEY + dealt * MONEY_PER_DMG + KILL_BONUS + SURVIVE_BONUS + ROUND_STIPEND)
+    // the shell landed on the tank itself, which pays a little on top
+    expect(a.money).toBe(START_MONEY + dealt * MONEY_PER_DMG + 150 + KILL_BONUS + SURVIVE_BONUS + ROUND_STIPEND)
     expect(a.kills).toBe(1)
     expect(a.score).toBeGreaterThan(100)
     // everyone is paid something, and whoever is behind gets a little more to catch up with
@@ -364,7 +365,7 @@ describe('shop and match end', () => {
     const heavy = b.ammo.heavy, had = b.money
     apply(m, 'b', { a: 'buy', item: 'heavy' }, T0)
     expect(b.ammo.heavy).toBe(heavy + 3)
-    expect(b.money).toBe(had - 400)
+    expect(b.money).toBe(had - 500)
     apply(m, 'b', { a: 'buy', item: 'chute' }, T0)
     expect(b.items.chute).toBeGreaterThanOrEqual(2)
     const before = JSON.stringify(b)

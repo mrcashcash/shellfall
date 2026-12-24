@@ -1,10 +1,11 @@
 import type { ItemId, WeaponId } from '../../shared/types'
-import { FUEL_UNITS, ITEMS, ITEM_IDS, UPGRADES, UPGRADE_IDS, WEAPONS, WEAPON_IDS, shellPrice } from '../../shared/weapons'
+import { FUEL_UNITS, ITEMS, ITEM_IDS, UPGRADES, UPGRADE_IDS, WEAPONS } from '../../shared/weapons'
 import { audio } from '../audio'
 import { css, h } from '../dom'
 import { nm, t } from '../i18n'
 import type { Link } from '../net'
 import { replayLinkButton } from '../replayPage'
+import { SHELF, shellFacts } from './shelf'
 import { store } from '../store'
 
 export function shopScreen(link: Link): HTMLElement {
@@ -13,12 +14,14 @@ export function shopScreen(link: Link): HTMLElement {
   const ready = v.ready.includes(store.you)
   const survivor = v.lastSurvivor && store.player(v.lastSurvivor)
 
-  const loader = me?.upgrades?.loader ?? 0
   const buy = (price: number, pack: number, fuel = false) => (fuel ? t('shop.buy.fuel', { n: FUEL_UNITS, price }) : pack === 1 ? t('shop.buy.one', { price }) : t('shop.buy.many', { n: pack, price }))
-  const card = (id: WeaponId | ItemId, name: string, desc: string, price: number, label: string, owned: number) =>
-    h('li', null,
+  const last = me?.bought?.[me.bought.length - 1]
+  const nameOf = (id: string) => t(`${id in WEAPONS ? 'weapon' : id in ITEMS ? 'item' : 'upgrade'}.${id}.name` as Parameters<typeof t>[0])
+  const card = (id: WeaponId | ItemId, name: string, desc: string, price: number, label: string, owned: number, facts: [string, string][] = []) =>
+    h('li', { class: me && me.money < price ? 'dear' : '' },
       h('div', { class: 'top' }, h('strong', null, name), h('span', { class: 'own' }, owned > 0 ? t('shop.have', { n: owned }) : '')),
       h('p', null, desc),
+      facts.length ? h('dl', { class: 'stats' }, facts.map(([k, v]) => h('div', null, h('dt', null, t(`shop.stat.${k}` as Parameters<typeof t>[0])), h('dd', null, v)))) : null,
       h('button', {
         type: 'button', disabled: !me || ready || me.money < price,
         onclick: () => { audio.buy(); link.act({ a: 'buy', item: id }) },
@@ -48,10 +51,16 @@ export function shopScreen(link: Link): HTMLElement {
     me
       ? [
           h('h3', null, t('shop.shells')),
-          h('ul', { class: 'goods' }, WEAPON_IDS.filter(id => id !== 'slug' && !(v.config.rules?.banned ?? []).includes(id)).map(id => {
-            const w = WEAPONS[id]
-            return card(id, t(`weapon.${id}.name`), t(`weapon.${id}.desc`), shellPrice(id, loader), buy(shellPrice(id, loader), w.pack), me.ammo[id])
-          })),
+          ...SHELF.flatMap(([group, ids]) => {
+            const open = ids.filter(id => !(v.config.rules?.banned ?? []).includes(id))
+            return open.length ? [
+              h('h4', null, t(`shop.group.${group}` as Parameters<typeof t>[0])),
+              h('ul', { class: 'goods' }, open.map(id => {
+                const w = WEAPONS[id]
+                return card(id, t(`weapon.${id}.name`), t(`weapon.${id}.desc`), w.price, buy(w.price, w.pack), me.ammo[id], shellFacts(id))
+              })),
+            ] : []
+          }),
           h('h3', null, t('shop.upgrades'), h('span', { class: 'note' }, t('shop.upgrades.note'))),
           h('ul', { class: 'goods' }, UPGRADE_IDS.map(id => {
             const up = UPGRADES[id], level = me.upgrades?.[id] ?? 0, price = up.prices[level]
@@ -71,6 +80,8 @@ export function shopScreen(link: Link): HTMLElement {
       : h('p', { class: 'note' }, t('shop.watching')),
     h('footer', null,
       h('span', { class: 'clock', 'data-clock': '' }, t('unit.secs', { n: store.secondsLeft() })),
+      me && h('button', { type: 'button', class: 'undo', disabled: ready || !last, onclick: () => link.act({ a: 'undo' }) },
+        last ? t('shop.undo', { name: nameOf(last.item), price: last.price }) : t('shop.undo.none')),
       me && h('button', { type: 'button', class: 'primary big', disabled: ready, onclick: () => link.act({ a: 'ready' }) },
         ready ? t('shop.ready.done') : t('shop.ready')),
     ),

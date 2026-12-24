@@ -10,7 +10,7 @@ import { makeRng } from './rng'
 import { blastAt, cellOf, driveTank, hurt, resolveShot, settleTanks, type World } from './sim'
 import { crater, flatten, generateTerrain, heightAt, mound, normalAt } from './terrain'
 import type { Aim, Crate, Field, GearId, ItemId, MapId, Mine, Pickup, Player, SimEvent, Struct, Tank, UpgradeId, Vec3, Weather, WeaponId } from './types'
-import { BODIES, FIRE_DAMAGE, FUEL_UNITS, ITEMS, REPAIR_POINTS, SHIELD_POINTS, UPGRADES, WEAPONS, WEAPON_IDS, shellPrice } from './weapons'
+import { BODIES, FIRE_DAMAGE, FUEL_UNITS, ITEMS, REPAIR_POINTS, SHIELD_POINTS, UPGRADES, WEAPONS, WEAPON_IDS, DIRECT_CASH, TRACK_FUEL } from './weapons'
 import { botShop } from './bot'
 
 /** The `by` value for actions that only the room itself may issue. */
@@ -189,7 +189,7 @@ export type Action =
   | { a: 'pick'; target: string; name?: string }
   | { a: 'config'; config: Partial<Config> } | { a: 'addBot'; skill: 1 | 2 | 3 } | { a: 'kick'; target: string }
   | { a: 'start' } | { a: 'aim'; aim: Aim } | { a: 'drive'; dx: number; dz: number } | { a: 'fire'; aim: Aim }
-  | { a: 'buy'; item: WeaponId | ItemId | UpgradeId } | { a: 'ready' } | { a: 'timeout' } | { a: 'resolved' } | { a: 'rematch' }
+  | { a: 'buy'; item: WeaponId | ItemId | UpgradeId } | { a: 'undo' } | { a: 'ready' } | { a: 'timeout' } | { a: 'resolved' } | { a: 'rematch' }
 
 export type Effect =
   | { e: 'state'; terrain?: boolean }
@@ -335,10 +335,11 @@ function validAim(p: Player, aim: Aim): boolean {
 export function purchase(p: Player, item: string, banned: readonly string[] = []): boolean {
   if (typeof item !== 'string' || banned.includes(item)) return false
   if (Object.hasOwn(WEAPONS, item)) {
-    const def = WEAPONS[item as WeaponId], price = shellPrice(def.id, p.upgrades?.loader)
+    const def = WEAPONS[item as WeaponId], price = def.price
     if (def.price <= 0 || p.money < price) return false
     p.money -= price
     p.ammo[def.id] += def.pack
+    ;(p.bought ??= []).push({ item, price })
     return true
   }
   if (Object.hasOwn(ITEMS, item)) {
@@ -346,6 +347,7 @@ export function purchase(p: Player, item: string, banned: readonly string[] = []
     if (p.money < def.price) return false
     p.money -= def.price
     p.items[def.id] = (p.items[def.id] ?? 0) + (def.id === 'fuel' ? FUEL_UNITS : def.pack)
+    ;(p.bought ??= []).push({ item, price: def.price })
     return true
   }
   if (Object.hasOwn(UPGRADES, item)) {
@@ -353,9 +355,22 @@ export function purchase(p: Player, item: string, banned: readonly string[] = []
     if (level >= def.prices.length || p.money < def.prices[level]) return false
     p.money -= def.prices[level]
     p.upgrades = { ...p.upgrades, [def.id]: level + 1 }
+    ;(p.bought ??= []).push({ item, price: def.prices[level] })
     return true
   }
   return false
+}
+
+/** Takes back the last thing a player bought at this supply stop, for the price paid. False when there is nothing to take back. */
+export function refund(p: Player): boolean {
+  const last = p.bought?.pop()
+  if (!last) return false
+  const { item, price } = last
+  if (Object.hasOwn(WEAPONS, item)) p.ammo[item as WeaponId] -= WEAPONS[item as WeaponId].pack
+  else if (Object.hasOwn(ITEMS, item)) p.items[item as ItemId] = (p.items[item as ItemId] ?? 0) - (item === 'fuel' ? FUEL_UNITS : ITEMS[item as ItemId].pack)
+  else p.upgrades = { ...p.upgrades, [item]: (p.upgrades?.[item as UpgradeId] ?? 1) - 1 }
+  p.money += price
+  return true
 }
 
 /** Pays out money and score for what a batch of events did. */
@@ -371,7 +386,7 @@ function award(m: Match, events: SimEvent[]): void {
         p.money = Math.max(0, p.money - e.dmg * SELF_DMG_PENALTY)
         p.score -= e.dmg
       } else {
-        p.money += e.dmg * MONEY_PER_DMG
+        p.money += e.dmg * MONEY_PER_DMG + (e.direct ? DIRECT_CASH : 0)
         p.score += e.dmg
         p.roundDmg = (p.roundDmg ?? 0) + e.dmg
       }
@@ -486,12 +501,15 @@ function startRound(m: Match, now: number, fx: Effect[]): void {
     if (low > 0) mound(terrain, x, z, 16, low)
     flatten(terrain, x, z, 5)
     const p = playerOf(m, id)!
-    const shield = p.items.shield > 0 ? SHIELD_POINTS : 0
+    const up = p.upgrades ?? {}
+    const shield = p.items.shield > 0 ? SHIELD_POINTS + UPGRADES.ward.step * (up.ward ?? 0) : 0
     if (shield) p.items.shield--
+    p.ammo.heavy += UPGRADES.loader.step * (up.loader ?? 0)
+    p.bought = []
     const body = BODIES[p.body] ?? BODIES[0]
-    const up = p.upgrades ?? {}, hp = body.hp + UPGRADES.armour.step * (up.armour ?? 0)
+    const hp = body.hp + UPGRADES.armour.step * (up.armour ?? 0)
     return {
-      id, pos: { x, y: heightAt(terrain, x, z), z }, hp, max: hp, ...(up.barrel ? { barrel: 1 + UPGRADES.barrel.step * up.barrel } : {}), ...(up.tracks ? { tracks: up.tracks } : {}), shield, chutes: p.items.chute + body.chutes, fuel: p.items.fuel + body.fuel + (m.config.mode === 'hill' || m.config.mode === 'flag' ? HILL_FUEL : 0), alive: true,
+      id, pos: { x, y: heightAt(terrain, x, z), z }, hp, max: hp, ...(up.barrel ? { barrel: 1 + UPGRADES.barrel.step * up.barrel } : {}), ...(up.tracks ? { tracks: up.tracks } : {}), shield, chutes: p.items.chute + body.chutes, fuel: p.items.fuel + body.fuel + TRACK_FUEL * (up.tracks ?? 0) + (m.config.mode === 'hill' || m.config.mode === 'flag' ? HILL_FUEL : 0), alive: true,
       heading: a + Math.PI, elevation: 45, power: 50, weapon: 'slug', shots: 0,
     }
   })
@@ -644,6 +662,7 @@ function endRound(m: Match, now: number, fx: Effect[]): void {
   }
   m.phase = 'shop'
   m.turnEndsAt = now + SHOP_SECS * 1000
+  for (const p of m.players) p.bought = []
   for (const p of m.players) if (p.bot) for (const item of botShop(m, p.id)) purchase(p, item, rulesOf(m.config).banned)
   fx.push({ e: 'state' })
 }
@@ -720,6 +739,7 @@ function advance(m: Match, now: number, fx: Effect[]): void {
       player.score += HILL_POINTS
       player.money += HILL_POINTS
     }
+    if (player.upgrades?.mender) tank.hp = Math.max(tank.hp, Math.min(tank.max ?? TANK_HP, tank.hp + UPGRADES.mender.step * player.upgrades.mender))
     if (player.items.repair > 0 && tank.hp <= (tank.max ?? TANK_HP) - REPAIR_POINTS) {
       player.items.repair--
       tank.hp += REPAIR_POINTS
@@ -1092,6 +1112,12 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
     case 'buy': {
       if (!me || m.phase !== 'shop') return 'the shop is closed'
       if (!purchase(me, action.item, rulesOf(m.config).banned)) return 'cannot buy that'
+      fx.push({ e: 'state' })
+      return null
+    }
+    case 'undo': {
+      if (!me || m.phase !== 'shop' || m.ready.includes(by)) return 'the shop is closed'
+      if (!refund(me)) return 'nothing to take back'
       fx.push({ e: 'state' })
       return null
     }

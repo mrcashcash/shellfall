@@ -5,7 +5,7 @@ import { SYSTEM, apply, createMatch, currentPlayerId } from '../src/shared/match
 import { makeRng } from '../src/shared/rng'
 import { predictLanding } from '../src/shared/sim'
 import { flatTerrain } from '../src/shared/terrain'
-import { ITEMS, WEAPONS } from '../src/shared/weapons'
+import { ITEMS, UPGRADE_IDS, WEAPONS } from '../src/shared/weapons'
 
 function duel(windX = 0) {
   const m = createMatch('ABCDE', 5)
@@ -110,12 +110,44 @@ describe('bots', () => {
     expect(seen.has('smoke')).toBe(true)
     expect(seen.has('magnet')).toBe(true)
   })
+  it('buys a quake and every kind of upgrade somewhere along a long match', () => {
+    const { m, bot } = duel()
+    m.config.mode = 'hill'
+    const seen = new Set<string>()
+    for (let round = 1; round <= 14; round++) { m.round = round; bot.money = 9000; bot.upgrades = {}; for (const id of botShop(m, bot.id)) seen.add(id) }
+    for (const id of ['quake', 'mud', ...UPGRADE_IDS]) expect(seen.has(id), id).toBe(true)
+  })
+  it('does not always fire its dearest shell at a healthy target', () => {
+    const { m, bot } = duel()
+    bot.ammo.sunfall = 9; bot.ammo.heavy = 9; bot.ammo.lance = 9
+    const fired = new Set<string>()
+    for (let s = 1; s <= 80; s++) fired.add(botAim(m, bot.id, makeRng(s)).weapon)
+    expect(fired.has('sunfall')).toBe(true)
+    expect(fired.size).toBeGreaterThanOrEqual(3)
+  })
+  it('throws up a wall of mud toward its enemy when hurt, well clear of itself', () => {
+    const d = duel()
+    d.bot.ammo.mud = 2
+    d.me.hp = 35
+    const out: { x: number; z: number }[] = []
+    for (let s = 1; s <= 120; s++) {
+      const aim = botAim(d.m, d.bot.id, makeRng(s))
+      if (aim.weapon === 'mud') out.push(predictLanding(d.m.world!, d.me, aim)!)
+    }
+    expect(out.length).toBeGreaterThan(8)
+    for (const p of out) {
+      expect(p.x - d.me.pos.x).toBeGreaterThan(8)
+      expect(p.x - d.me.pos.x).toBeLessThan(24)
+    }
+    d.me.hp = 100
+    for (let s = 1; s <= 60; s++) expect(botAim(d.m, d.bot.id, makeRng(s)).weapon).not.toBe('mud')
+  })
   it('shops within its budget', () => {
     const { m, bot } = duel()
     bot.money = 2000
     const list = botShop(m, bot.id)
     expect(list.length).toBeGreaterThan(0)
-    const cost = list.reduce((s, id) => s + (id in WEAPONS ? WEAPONS[id as keyof typeof WEAPONS].price : ITEMS[id as keyof typeof ITEMS].price), 0)
+    const cost = list.reduce((s, id) => s + (id in WEAPONS ? WEAPONS[id as keyof typeof WEAPONS].price : id in ITEMS ? ITEMS[id as keyof typeof ITEMS].price : 0), 0)
     expect(cost).toBeLessThanOrEqual(2000)
     bot.money = 0
     expect(botShop(m, bot.id)).toEqual([])

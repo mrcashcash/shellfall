@@ -4,7 +4,7 @@ export type Vec3 = { x: number; y: number; z: number }
 export type WeaponId =
   | 'slug' | 'heavy' | 'scatter' | 'burrower' | 'mud' | 'skipper'
   | 'ember' | 'roller' | 'airburst' | 'lance' | 'quake' | 'sunfall' | 'seeker' | 'trident' | 'napalm' | 'mole' | 'smoke' | 'magnet'
-export type UpgradeId = 'armour' | 'barrel' | 'tracks' | 'loader'
+export type UpgradeId = 'armour' | 'barrel' | 'tracks' | 'loader' | 'ward' | 'mender' | 'sight'
 export type ItemId = 'shield' | 'chute' | 'fuel' | 'repair' | 'teleport' | 'calm' | 'decoy' | 'mine'
 /** gear that is used by hand during a turn */
 export type GearId = 'teleport' | 'calm' | 'decoy' | 'mine'
@@ -74,6 +74,8 @@ export interface Player {
   items: Record<ItemId, number>
   /** levels bought, kept for the whole match */
   upgrades?: Partial<Record<UpgradeId, number>>
+  /** what was bought at this supply stop, oldest first, with the price paid: what can still be taken back */
+  bought?: { item: string; price: number }[]
   /** this round so far: damage dealt to others, kills, and money gained (set when the round ends) */
   roundDmg?: number
   roundKills?: number
@@ -104,7 +106,7 @@ export type SimEvent =
   | { k: 'struct'; t: number; id: number; hp: number }
   | { k: 'collapse'; t: number; id: number }
   | { k: 'field'; t: number; kind: FieldKind; pos: Vec3; r: number }
-  | { k: 'hit'; t: number; tank: string; dmg: number; hp: number; shield: number; by: string }
+  | { k: 'hit'; t: number; tank: string; dmg: number; hp: number; shield: number; by: string; /** the shell landed on the tank itself */ direct?: boolean }
   | { k: 'fall'; t: number; tank: string; to: Vec3; chute: boolean }
   | { k: 'death'; t: number; tank: string; by: string }
   | { k: 'miss'; t: number }

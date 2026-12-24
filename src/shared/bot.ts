@@ -4,7 +4,7 @@ import type { Rng } from './rng'
 import { inStruct, predictLanding, type World } from './sim'
 import { heightAt } from './terrain'
 import type { Aim, ItemId, SimEvent, Tank, UpgradeId, WeaponId } from './types'
-import { ITEMS, UPGRADES, WEAPONS, WEAPON_IDS, shellPrice } from './weapons'
+import { ITEMS, UPGRADES, UPGRADE_IDS, WEAPONS, WEAPON_IDS } from './weapons'
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v)
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
@@ -81,6 +81,15 @@ export function botAim(m: Match, botId: string, rng: Rng): Aim {
     const hide = cover(m, w, me, p.ammo.smoke > 0, p.ammo.magnet > 0, rng)
     if (hide) return hide
   }
+  // or a wall of mud thrown up on the way to whoever is nearest, when hurt and they are not close to finished
+  if (skill >= 2 && p.ammo.mud > 0 && me.hp < 50 && !foes.some(t => !t.decoy && t.hp + t.shield <= 30) && rng.next() < 0.35) {
+    const near = foes.reduce((a, b) => (dist(b) < dist(a) ? b : a)), gap = dist(near)
+    if (gap > 30) {
+      const far = 15, at = { x: me.pos.x + ((near.pos.x - me.pos.x) / gap) * far, z: me.pos.z + ((near.pos.z - me.pos.z) / gap) * far }
+      const wall = solve(w, me, at, 'mud', [75, 65, 55])
+      if (wall.miss < 5) return wall.aim
+    }
+  }
 
   // smoke and magnets do no harm, so they are never fired at anyone
   const owned = WEAPON_IDS.filter(id => id !== 'slug' && id !== 'mud' && id !== 'smoke' && id !== 'magnet' && p.ammo[id] > 0 && !(range < 45 && WEAPONS[id].blast > 25))
@@ -90,7 +99,7 @@ export function botAim(m: Match, botId: string, rng: Rng): Aim {
     // the big shells are kept for targets that can take them
     const pricey = owned.reduce((a, b) => (WEAPONS[b].price > WEAPONS[a].price ? b : a))
     const modest = owned.filter(id => WEAPONS[id].price < 1000)
-    weapon = skill >= 2 && toughness > 60 ? pricey : modest.length ? modest[rng.int(0, modest.length - 1)] : 'slug'
+    weapon = skill >= 2 && toughness > 60 && rng.next() < 0.5 ? pricey : modest.length ? modest[rng.int(0, modest.length - 1)] : 'slug'
   }
 
   const best = solve(w, me, target.pos, weapon, skill === 1 ? [45] : skill === 2 ? [70, 55, 40, 30] : [70, 60, 50, 40, 30]).aim
@@ -196,7 +205,7 @@ export function botShop(m: Match, botId: string): (WeaponId | ItemId | UpgradeId
   const buy = (id: WeaponId | ItemId | UpgradeId) => {
     const up = id in UPGRADES ? UPGRADES[id as UpgradeId] : null
     if (up && (levels[up.id] ?? 0) >= up.prices.length) return false
-    const price = up ? up.prices[levels[up.id] ?? 0] : id in WEAPONS ? shellPrice(id as WeaponId, levels.loader) : ITEMS[id as ItemId].price
+    const price = up ? up.prices[levels[up.id] ?? 0] : id in WEAPONS ? WEAPONS[id as WeaponId].price : ITEMS[id as ItemId].price
     if (up && price <= money) levels[up.id] = (levels[up.id] ?? 0) + 1
     if (price > money) return false
     money -= price
@@ -209,7 +218,11 @@ export function botShop(m: Match, botId: string): (WeaponId | ItemId | UpgradeId
   // a little gear, chosen by which bot it is, so they do not all carry the same things
   const quirk = (m.round * 3 + botId.charCodeAt(botId.length - 1)) % 4
   // one upgrade a round when there is money to spare: each bot favours a different one
-  if (p.bot >= 2 && money > 1800) buy((['armour', 'barrel', 'armour', 'loader'] as const)[quirk])
+  if (p.bot >= 2 && money > 1800) {
+    // tracks are for the modes with driving in them, and a capacitor for those who carry a shield
+    const useful = UPGRADE_IDS.filter(id => (id !== 'tracks' || m.config.mode === 'hill' || m.config.mode === 'flag') && (levels[id] ?? 0) < UPGRADES[id].prices.length)
+    if (useful.length) buy(useful[(m.round + botId.charCodeAt(botId.length - 1)) % useful.length])
+  }
   // a little fuel now and then, for getting clear of the rising sea
   if (p.bot >= 2 && money > 1200 && (p.items.fuel ?? 0) === 0 && quirk % 2 === 0) buy('fuel')
   if (p.bot >= 2 && money > 1500) buy((['mine', 'decoy', 'calm', 'teleport'] as const)[quirk])
@@ -219,7 +232,9 @@ export function botShop(m: Match, botId: string): (WeaponId | ItemId | UpgradeId
     const guard = quirk === 1 ? 'smoke' : 'magnet'
     if (p.ammo[guard] === 0) buy(guard)
   }
-  const wish: WeaponId[] = ['sunfall', 'heavy', 'scatter', 'skipper', 'airburst', 'roller', 'seeker', 'burrower', 'mole', 'lance', 'trident', 'napalm', 'ember', 'heavy']
+  // and mud for a wall, in the rounds between
+  if (p.bot >= 2 && money > 1200 && quirk % 2 === 0 && p.ammo.mud === 0) buy('mud')
+  const wish: WeaponId[] = ['sunfall', 'heavy', 'quake', 'scatter', 'skipper', 'airburst', 'roller', 'seeker', 'burrower', 'mole', 'lance', 'trident', 'napalm', 'ember', 'heavy']
   const offset = (m.round + botId.length + botId.charCodeAt(botId.length - 1)) % wish.length
   for (let i = 0; i < wish.length; i++) {
     const id = wish[(i + offset) % wish.length]

@@ -23,7 +23,7 @@ function landingX(w: ReturnType<typeof flatWorld>, power: number, speedMul = 1, 
 describe('weapon table', () => {
   it('has the prices and packs the design gives', () => {
     expect(WEAPONS.slug.price).toBe(0)
-    expect(WEAPONS.heavy).toMatchObject({ price: 400, pack: 3, blast: 12, dmg: 44 })
+    expect(WEAPONS.heavy).toMatchObject({ price: 500, pack: 3, blast: 12, dmg: 44 })
     expect(WEAPONS.sunfall).toMatchObject({ price: 2500, pack: 1, blast: 32, dmg: 95 })
     expect(Object.keys(WEAPONS)).toHaveLength(18)
     expect(ITEMS.shield.price).toBe(500)
@@ -62,14 +62,15 @@ describe('resolveShot', () => {
     const b1 = of(resolveShot(windy, 'a', aim('lance', 15, 20), makeRng(1)), 'blast')[0]
     expect(b1.pos).toEqual(b0.pos)
   })
-  it('deals full damage on a direct hit and digs a crater at the same moment', () => {
+  it('deals more than full damage on a direct hit and digs a crater at the same moment', () => {
     const w = flatWorld(['a', 0, 0])
     const x = landingX(w, 50)
     w.tanks.push(flatWorld(['b', x, 0]).tanks[0])
     const evs = resolveShot(w, 'a', aim('slug', 50), makeRng(1))
     const hit = of(evs, 'hit').find(h => h.tank === 'b' )!
-    expect(hit.dmg).toBeGreaterThanOrEqual(31)
-    expect(hit.dmg).toBeLessThanOrEqual(36)
+    expect(hit.direct).toBe(true)
+    expect(hit.dmg).toBeGreaterThanOrEqual(40)
+    expect(hit.dmg).toBeLessThanOrEqual(47)
     expect(hit.by).toBe('a')
     const blast = of(evs, 'blast')[0], dig = of(evs, 'terrain')[0]
     expect(dig.t).toBe(blast.t)
@@ -91,8 +92,8 @@ describe('resolveShot', () => {
     w.tanks[1].chutes = 1
     resolveShot(w, 'a', aim('slug', 50), makeRng(1))
     expect(w.tanks[1].hp).toBe(100)
-    expect(w.tanks[1].shield).toBeGreaterThanOrEqual(21)
-    expect(w.tanks[1].shield).toBeLessThanOrEqual(26)
+    expect(w.tanks[1].shield).toBeGreaterThanOrEqual(13)
+    expect(w.tanks[1].shield).toBeLessThanOrEqual(20)
   })
   it('splits a scatter pack into five fragments', () => {
     const w = flatWorld(['a', 0, 0])

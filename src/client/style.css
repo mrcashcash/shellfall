@@ -90,6 +90,13 @@ label { font-size: 14px; color: rgba(243, 234, 216, 0.8); }
 .goods strong { font: 700 21px/1.1 var(--display); letter-spacing: 0.03em; }
 .goods .own { font-size: 13px; color: var(--mint); white-space: nowrap; }
 .goods p { font-size: 14px; color: rgba(243, 234, 216, 0.75); flex: 1; }
+.goods .stats { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0; font-size: 13px; }
+.goods .stats div { display: flex; gap: 5px; align-items: baseline; }
+.goods .stats dt { color: rgba(243, 234, 216, 0.6); }
+.goods .stats dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--gold, #ffc857); }
+.goods li.dear { opacity: 0.55; }
+.shop h4 { margin: 14px 0 6px; font-size: 14px; font-weight: 600; color: rgba(243, 234, 216, 0.72); }
+.shop footer .undo { margin-inline-start: auto; }
 .shop footer { display: flex; align-items: center; gap: 16px; position: sticky; bottom: calc(-1 * var(--pad)); background: linear-gradient(transparent, var(--ink) 35%); padding: 18px 0 var(--pad); margin-bottom: calc(-1 * var(--pad)); }
 .clock { font: 700 24px/1 var(--display); min-width: 3.2em; font-variant-numeric: tabular-nums; }
 .clock.low { color: var(--coral); }
@@ -474,10 +481,10 @@ aside.side tr.you td { color: var(--sun, #ffc857); font-weight: 600; }
   /* supply stop: one item to a line, its price button beside it: half the scrolling of a card each */
   .goods { grid-template-columns: 1fr; gap: 6px; }
   .goods li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 10px; padding: 8px 10px; }
-  .goods .top, .goods p { grid-column: 1; }
+  .goods .top, .goods p, .goods .stats { grid-column: 1; }
   .goods p { font-size: 13px; }
   .goods strong { font-size: 18px; }
-  .goods li > button { grid-column: 2; grid-row: 1 / span 2; max-width: 118px; padding: 6px 10px; font-size: 14px; line-height: 1.2; }
+  .goods li > button { grid-column: 2; grid-row: 1 / span 3; max-width: 118px; padding: 6px 10px; font-size: 14px; line-height: 1.2; }
   /* six columns of last round's figures in 320 pixels */
   .recap th, .recap td { padding: 4px 3px; }
   .recap thead th { font-size: 11px; }

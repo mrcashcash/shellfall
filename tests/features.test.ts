@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CAPTURE_POINTS, RANGE_SHOTS, RANGE_SHOT_BONUS, RANGE_TARGETS, RANGE_TARGET_POINTS, HILL_FUEL, HILL_POINTS, IDLE_TURN_SECS, SEAT_HOLD_MS, GRAVITY, KILL_BONUS, MAX_SPEED, SEA_RISE, START_MONEY, SUDDEN_DEATH_CYCLES, SURVIVE_BONUS, WATER_LEVEL, WIND_MAX } from '../src/shared/constants'
+import { CAPTURE_POINTS, RANGE_SHOTS, RANGE_SHOT_BONUS, RANGE_TARGETS, RANGE_TARGET_POINTS, HILL_FUEL, HILL_POINTS, IDLE_TURN_SECS, SEAT_HOLD_MS, GRAVITY, KILL_BONUS, MAX_SPEED, MONEY_PER_DMG, SEA_RISE, START_MONEY, SUDDEN_DEATH_CYCLES, SURVIVE_BONUS, WATER_LEVEL, WIND_MAX } from '../src/shared/constants'
 import { botAim, botBanter, botDrive, botGear } from '../src/shared/bot'
 import { LEVELS, levelActions, stars } from '../src/shared/campaign'
 import { currentPlayerId, MAPS, SYSTEM, apply, createMatch, publicView, settlePicks, type Effect, type Match } from '../src/shared/match'
@@ -7,7 +7,7 @@ import { makeRng } from '../src/shared/rng'
 import { muzzle, resolveShot, type World } from '../src/shared/sim'
 import { flatTerrain, generateTerrain, heightAt } from '../src/shared/terrain'
 import type { Aim, SimEvent, Struct } from '../src/shared/types'
-import { BODIES, UPGRADES, WEAPONS } from '../src/shared/weapons'
+import { BODIES, DIRECT_CASH, DIRECT_DAMAGE, SHIELD_POINTS, TRACK_FUEL, UPGRADES, WEAPONS, arcShare } from '../src/shared/weapons'
 import { aim, flatWorld } from './helpers'
 
 /** where a plain 45-degree, power 50 shot from the first tank comes down */
@@ -684,12 +684,81 @@ describe('tank upgrades', () => {
     }
     expect(burnt(2)).toBeLessThan(burnt(0) * 0.7)
   })
-  it('makes shells cheaper with a loader', () => {
+  it('hands a free Heavy Slug each round for every loader level, at full shop prices', () => {
     const m = shopping()
     apply(m, 'a', { a: 'buy', item: 'loader' }, T0)
-    const before = player(m, 'a').money
+    apply(m, 'a', { a: 'buy', item: 'loader' }, T0)
+    const before = player(m, 'a').money, had = player(m, 'a').ammo.heavy
     apply(m, 'a', { a: 'buy', item: 'heavy' }, T0)
-    expect(before - player(m, 'a').money).toBe(Math.round(WEAPONS.heavy.price * 0.9))
+    expect(before - player(m, 'a').money).toBe(WEAPONS.heavy.price)
+    nextRound(m)
+    expect(player(m, 'a').ammo.heavy).toBe(had + WEAPONS.heavy.pack + 2)
+    expect(player(m, 'b').ammo.heavy).toBe(had)
+  })
+  it('puts a little fuel in the tank each round for every level of tracks', () => {
+    const m = shopping()
+    apply(m, 'a', { a: 'buy', item: 'tracks' }, T0)
+    apply(m, 'a', { a: 'buy', item: 'tracks' }, T0)
+    nextRound(m)
+    expect(tank(m, 'a').fuel - tank(m, 'b').fuel).toBe(2 * TRACK_FUEL)
+  })
+  it('makes a shield soak up more with a capacitor', () => {
+    const m = shopping()
+    apply(m, 'a', { a: 'buy', item: 'ward' }, T0)
+    apply(m, 'a', { a: 'buy', item: 'ward' }, T0)
+    apply(m, 'a', { a: 'buy', item: 'shield' }, T0)
+    apply(m, 'b', { a: 'buy', item: 'shield' }, T0)
+    nextRound(m)
+    expect(tank(m, 'b').shield).toBe(SHIELD_POINTS)
+    expect(tank(m, 'a').shield).toBe(SHIELD_POINTS + 2 * UPGRADES.ward.step)
+  })
+  it('mends a few hull points at the start of each of your turns, never past full', () => {
+    const m = shopping()
+    apply(m, 'a', { a: 'buy', item: 'mender' }, T0)
+    apply(m, 'a', { a: 'buy', item: 'mender' }, T0)
+    nextRound(m)
+    arena(m, 'b', { a: [0, 0], b: [100, 0] })
+    const full = tank(m, 'a').max!
+    tank(m, 'a').hp = 50
+    apply(m, SYSTEM, { a: 'timeout' }, T0 + 600_000)
+    expect(m.order[m.turn]).toBe('a')
+    expect(tank(m, 'a').hp).toBe(50 + 2 * UPGRADES.mender.step)
+    tank(m, 'a').hp = full - 1
+    apply(m, SYSTEM, { a: 'timeout' }, T0 + 700_000)
+    apply(m, SYSTEM, { a: 'timeout' }, T0 + 800_000)
+    expect(tank(m, 'a').hp).toBe(full)
+  })
+  it('shows more of the arc with a rangefinder', () => {
+    expect(arcShare(0)).toBeCloseTo(0.15)
+    expect(arcShare(3)).toBeGreaterThan(0.4)
+    expect(arcShare(3)).toBeLessThan(0.6)
+  })
+  it('takes back the last thing bought, in turn, until you are ready', () => {
+    const m = shopping()
+    const start = player(m, 'a').money, heavy = player(m, 'a').ammo.heavy
+    apply(m, 'a', { a: 'buy', item: 'heavy' }, T0)
+    apply(m, 'a', { a: 'buy', item: 'armour' }, T0)
+    apply(m, 'a', { a: 'buy', item: 'fuel' }, T0)
+    expect(rejects(apply(m, 'a', { a: 'undo' }, T0))).toBe(0)
+    expect(player(m, 'a').items.fuel ?? 0).toBe(0)
+    expect(rejects(apply(m, 'a', { a: 'undo' }, T0))).toBe(0)
+    expect(player(m, 'a').upgrades?.armour ?? 0).toBe(0)
+    expect(rejects(apply(m, 'a', { a: 'undo' }, T0))).toBe(0)
+    expect(player(m, 'a').ammo.heavy).toBe(heavy)
+    expect(player(m, 'a').money).toBe(start)
+    expect(rejects(apply(m, 'a', { a: 'undo' }, T0))).toBe(1)
+    apply(m, 'a', { a: 'buy', item: 'heavy' }, T0)
+    apply(m, 'a', { a: 'ready' }, T0)
+    expect(rejects(apply(m, 'a', { a: 'undo' }, T0))).toBe(1)
+  })
+  it('does not take back what was bought at an earlier stop', () => {
+    const m = shopping()
+    apply(m, 'a', { a: 'buy', item: 'armour' }, T0)
+    nextRound(m)
+    m.phase = 'shop'
+    m.ready = []
+    expect(player(m, 'a').bought ?? []).toEqual([])
+    expect(rejects(apply(m, 'a', { a: 'undo' }, T0))).toBe(1)
   })
   it('keeps upgrades for the match and clears them for a rematch', () => {
     const m = shopping()
@@ -699,6 +768,42 @@ describe('tank upgrades', () => {
     m.phase = 'over'
     apply(m, 'a', { a: 'rematch' }, T0)
     expect(player(m, 'a').upgrades?.armour ?? 0).toBe(0)
+  })
+})
+
+describe('direct hits', () => {
+  const shotAt = (offset: number) => {
+    const m = started('a', 'b')
+    arena(m, 'a', { a: [0, 0], b: [0, 100] })
+    tank(m, 'b').pos.x = landingX(m, 'a', 50) + offset
+    tank(m, 'b').pos.z = 0
+    const before = player(m, 'a').money
+    const fx = apply(m, 'a', { a: 'fire', aim: slug(50) }, T0)
+    const shot = fx.find(e => e.e === 'shot') as Extract<Effect, { e: 'shot' }>
+    const hit = shot.events.find(e => e.k === 'hit') as Extract<SimEvent, { k: 'hit' }>
+    // the crater it leaves can drop the tank a little, which pays at the plain rate
+    const all = (shot.events.filter(e => e.k === 'hit') as Extract<SimEvent, { k: 'hit' }>[]).reduce((s, e) => s + e.dmg, 0)
+    return { hit, all, earned: player(m, 'a').money - before }
+  }
+  it('hurts more and pays a bonus when the shell lands on the tank itself', () => {
+    const { hit, all, earned } = shotAt(0)
+    expect(hit.direct).toBe(true)
+    expect(hit.dmg).toBe(Math.round(WEAPONS.slug.dmg * DIRECT_DAMAGE))
+    expect(earned).toBe(all * MONEY_PER_DMG + DIRECT_CASH)
+  })
+  it('pays the plain rate for a near miss', () => {
+    const { hit, all, earned } = shotAt(4.5)
+    expect(hit.direct).toBeUndefined()
+    expect(hit.dmg).toBeLessThan(WEAPONS.slug.dmg)
+    expect(earned).toBe(all * MONEY_PER_DMG)
+  })
+  it('gives fragments no such bonus', () => {
+    const w = flatWorld(['a', 0, 0], ['b', 0, 100])
+    const top = resolveShot(flatWorld(['a', 0, 0], ['b', 0, 100]), 'a', aim('airburst', 50), makeRng(1)).filter(e => e.k === 'blast')
+    w.tanks[1].pos = { x: top[top.length - 1].k === 'blast' ? (top[top.length - 1] as Extract<SimEvent, { k: 'blast' }>).pos.x : 0, y: 10, z: (top[top.length - 1] as Extract<SimEvent, { k: 'blast' }>).pos.z }
+    const hits = resolveShot(w, 'a', aim('airburst', 50), makeRng(1)).filter(e => e.k === 'hit') as Extract<SimEvent, { k: 'hit' }>[]
+    expect(hits.length).toBeGreaterThan(0)
+    expect(hits.some(h => h.direct)).toBe(false)
   })
 })
 

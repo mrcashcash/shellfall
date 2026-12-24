@@ -66,7 +66,7 @@ export function admitReplay(order: readonly string[], code: string, max = MAX_RE
  * ground, the weapons and their numbers, what a bot buys) makes older records play out differently. Raise this with every
  * such change: records made under another number are refused, never played wrongly. tests/matchReplay.test.ts trips when one is missed.
  */
-export const RULES_VERSION = 3
+export const RULES_VERSION = 4
 /** how many whole matches are kept; the oldest goes when a new one would make more */
 export const MAX_MATCH_REPLAYS = 200
 /** one whole match, as JSON text, may be no longer than this */
@@ -119,6 +119,7 @@ function plain(a: Action): Action | null | 'no' {
     case 'drive': return num(a.dx) && num(a.dz) ? { a: 'drive', dx: a.dx, dz: a.dz } : 'no'
     case 'use': return typeof a.item === 'string' ? { a: 'use', item: a.item, ...(num(a.x) && num(a.z) ? { x: a.x, z: a.z } : {}) } : 'no'
     case 'buy': return typeof a.item === 'string' ? { a: 'buy', item: a.item } : 'no'
+    case 'undo': return { a: 'undo' }
     // someone already in the match coming back: the name they give is not used
     case 'join': return typeof a.id === 'string' ? { a: 'join', id: a.id, name: '' } : 'no'
     case 'leave': return typeof a.id === 'string' ? { a: 'leave', id: a.id } : 'no'

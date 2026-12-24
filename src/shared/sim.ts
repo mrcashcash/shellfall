@@ -4,7 +4,7 @@ import {
 import type { Rng } from './rng'
 import { crater, heightAt, inBounds, mound, normalAt } from './terrain'
 import type { Aim, FieldKind, ShellKind, Struct, SimEvent, Tank, Terrain, Vec3 } from './types'
-import { FIRE_CELLS, FIRE_DAMAGE, WEAPONS, type WeaponDef } from './weapons'
+import { DIRECT_DAMAGE, FIRE_CELLS, FIRE_DAMAGE, WEAPONS, type WeaponDef } from './weapons'
 
 export interface World { /** which side each player is on, in a team match */ sides?: Record<string, number>; /** how much of a blast a team-mate takes: 1 unless the rules say less */ friendly?: number; terrain: Terrain; tanks: Tank[]; wind: Vec3; /** height of the sea, once it has started to rise */ water?: number; /** pull on shells, when the host has changed it */ gravity?: number; /** magnets in the ground, which pull at shells */ magnets?: { x: number; y: number; z: number }[]; /** rain: slopes are harder to climb */ wet?: boolean; structs?: Struct[] }
 
@@ -40,12 +40,12 @@ function blastOn(w: World, tank: Tank, by: string, amount: number): number {
   return mates ? Math.round(amount * (w.friendly ?? 1)) : amount
 }
 
-function damage(tank: Tank, amount: number, by: string, t: number, out: SimEvent[]): void {
+function damage(tank: Tank, amount: number, by: string, t: number, out: SimEvent[], direct = false): void {
   if (!tank.alive || amount <= 0) return
   const soaked = Math.min(tank.shield, amount)
   tank.shield -= soaked
   tank.hp = Math.max(0, tank.hp - (amount - soaked))
-  out.push({ k: 'hit', t, tank: tank.id, dmg: amount, hp: tank.hp, shield: tank.shield, by })
+  out.push({ k: 'hit', t, tank: tank.id, dmg: amount, hp: tank.hp, shield: tank.shield, by, ...(direct ? { direct } : {}) })
   if (tank.hp <= 0) {
     tank.alive = false
     out.push({ k: 'death', t, tank: tank.id, by })
@@ -178,7 +178,7 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
     out.push({ k: 'path', t: s.t0, id: s.id, kind: s.kind, dt: SIM_DT * PATH_EVERY, pts: s.pts })
   }
 
-  const explode = (s: Shell, at: Vec3) => {
+  const explode = (s: Shell, at: Vec3, struck?: Tank) => {
     landed = true
     const d = s.def
     out.push({ k: 'blast', t, pos: { x: r2(at.x), y: r2(at.y), z: r2(at.z) }, r: d.blast, kind: s.kind })
@@ -188,7 +188,8 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
       for (const tank of w.tanks) {
         if (!tank.alive) continue
         const dist = Math.hypot(tank.pos.x - at.x, tank.pos.y + 1 - at.y, tank.pos.z - at.z)
-        if (dist < d.blast) damage(tank, blastOn(w, tank, shooterId, Math.round(d.dmg * (1 - dist / d.blast))), shooterId, t, out)
+        const on = tank === struck && s.kind !== 'frag'
+        if (dist < d.blast) damage(tank, blastOn(w, tank, shooterId, Math.round(d.dmg * (1 - dist / d.blast) * (on ? DIRECT_DAMAGE : 1))), shooterId, t, out, on)
       }
     }
     if (d.dmg > 0) {
@@ -359,7 +360,7 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
     const direct = tankHit(s, TANK_RADIUS)
     if (direct && (s.kind === 'smoke' || s.kind === 'magnet')) { settle(s, direct.pos); return false }
     if (direct) {
-      explode(s, { x: direct.pos.x, y: direct.pos.y + 1, z: direct.pos.z })
+      explode(s, { x: direct.pos.x, y: direct.pos.y + 1, z: direct.pos.z }, direct)
       return false
     }
     if (s.pos.y > ground) return true

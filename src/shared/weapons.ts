@@ -21,7 +21,7 @@ const w = (id: WeaponId, name: string, price: number, pack: number, blast: numbe
 
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
   slug: w('slug', 'Slug', 0, Infinity, 7, 34, 4, 'Standard shell. Never runs out.'),
-  heavy: w('heavy', 'Heavy Slug', 400, 3, 12, 44, 7, 'A bigger shell with a bigger bang.'),
+  heavy: w('heavy', 'Heavy Slug', 500, 3, 12, 44, 7, 'A bigger shell with a bigger bang.'),
   scatter: w('scatter', 'Scatter Pack', 700, 2, 6, 22, 3, 'Splits into five at the top of its arc.'),
   burrower: w('burrower', 'Burrower', 500, 3, 5, 30, 12, 'Drills a narrow, deep shaft.'),
   mud: w('mud', 'Mudslinger', 300, 3, 11, 0, -9, 'Throws up a hill. Build cover or wall off a rival.'),
@@ -30,11 +30,11 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   roller: w('roller', 'Roller', 600, 3, 9, 40, 5, 'Rolls downhill until it finds something.'),
   airburst: w('airburst', 'Airburst', 900, 2, 6, 16, 3, 'Bursts overhead and rains seven fragments.'),
   trident: w('trident', 'Trident', 650, 2, 6, 24, 3, 'Three shells side by side. Hard to dodge, easy to waste.'),
-  seeker: w('seeker', 'Seeker', 900, 2, 6, 34, 3, 'Steers toward the nearest tank as it comes down.'),
+  seeker: w('seeker', 'Seeker', 900, 2, 6, 40, 3, 'Steers toward the nearest tank as it comes down.'),
   lance: w('lance', 'Lance', 700, 3, 5, 45, 3, 'Fast and flat. Ignores the wind.'),
-  quake: w('quake', 'Quake', 1000, 1, 30, 20, 13, 'Drops the ground across a wide area.'),
+  quake: w('quake', 'Quake', 700, 1, 30, 20, 13, 'Drops the ground across a wide area.'),
   napalm: w('napalm', 'Napalm Strip', 850, 2, 4, 8, 0, 'A line of fire along the way the shell was flying.'),
-  mole: w('mole', 'Mole', 900, 2, 6, 30, 4, 'Digs in where it lands and comes up under the nearest tank.'),
+  mole: w('mole', 'Mole', 900, 2, 6, 40, 4, 'Digs in where it lands and comes up under the nearest tank.'),
   smoke: w('smoke', 'Smoke', 300, 2, 12, 0, 0, 'A cloud that hides whoever stands in it. Bots aim badly into it.'),
   magnet: w('magnet', 'Magnet', 500, 1, 30, 0, 0, 'Stuck in the ground, it drags passing shells off course. Everyone\'s.'),
   sunfall: w('sunfall', 'Sunfall', 2500, 1, 32, 95, 18, 'Ends arguments. Stand well back.'),
@@ -77,9 +77,17 @@ export interface UpgradeDef { id: UpgradeId; name: string; desc: string; /** pri
 export const UPGRADES: Record<UpgradeId, UpgradeDef> = {
   armour: { id: 'armour', name: 'Armour plate', desc: '12 more hull each round, per level.', prices: [400, 700, 1100], step: 12 },
   barrel: { id: 'barrel', name: 'Long barrel', desc: 'Shells leave 7% faster per level, so the same power reaches further.', prices: [350, 600, 950], step: 0.07 },
-  tracks: { id: 'tracks', name: 'Wide tracks', desc: 'Driving burns a quarter less fuel per level and climbs steeper ground.', prices: [250, 450, 700], step: 0.25 },
-  loader: { id: 'loader', name: 'Loader', desc: 'Every shell pack costs 10% less per level.', prices: [450, 800, 1200], step: 0.1 },
+  tracks: { id: 'tracks', name: 'Wide tracks', desc: '8 fuel every round per level. Driving burns a quarter less of it and climbs steeper ground.', prices: [250, 450, 700], step: 0.25 },
+  loader: { id: 'loader', name: 'Loader', desc: 'One free Heavy Slug every round, per level.', prices: [350, 600, 900], step: 1 },
+  ward: { id: 'ward', name: 'Shield capacitor', desc: 'Every shield you raise absorbs 20 more damage, per level.', prices: [300, 500, 800], step: 20 },
+  mender: { id: 'mender', name: 'Field repairs', desc: 'Mends 4 hull at the start of each of your turns, per level.', prices: [450, 800, 1200], step: 4 },
+  sight: { id: 'sight', name: 'Rangefinder', desc: 'Shows more of the arc your shell will fly, per level.', prices: [300, 550, 850], step: 0.1 },
 }
 export const UPGRADE_IDS = Object.keys(UPGRADES) as UpgradeId[]
-/** what a shell pack costs a player with this many loader levels */
-export const shellPrice = (id: WeaponId, loader = 0): number => Math.round(WEAPONS[id].price * (1 - UPGRADES.loader.step * loader))
+/** fuel that each level of wide tracks puts in the tank every round */
+export const TRACK_FUEL = 8
+/** how much of a shell's flight the aiming arc shows, for this many rangefinder levels */
+export const arcShare = (sight = 0): number => 0.15 + UPGRADES.sight.step * sight
+/** a shell that lands on a tank itself does this much more to it, and pays its gunner this much on top; fragments do not count */
+export const DIRECT_DAMAGE = 1.3
+export const DIRECT_CASH = 150

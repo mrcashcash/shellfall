@@ -6,7 +6,7 @@ import { makeRng } from '../shared/rng'
 import { aimDir, muzzle, pull } from '../shared/sim'
 import { applyPatch, flatten, generateTerrain, heightAt, type Patch } from '../shared/terrain'
 import type { Aim, Field, GearId, Pickup, SimEvent, Tank, Terrain, WeaponId } from '../shared/types'
-import { WEAPONS } from '../shared/weapons'
+import { DIRECT_CASH, WEAPONS, arcShare } from '../shared/weapons'
 import { audio } from './audio'
 // many things here are called `t` (a tank), so the dictionary lookup goes by another name
 import { crateText, nm, t as say, td } from './i18n'
@@ -695,6 +695,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         if (u) {
           const p = u.model.group.position
           fx.number({ x: p.x, y: p.y, z: p.z }, `-${e.dmg}`, e.tank === store.you ? '#ff6b4a' : '#ffc857')
+          if (e.direct) fx.number({ x: p.x, y: p.y + 3, z: p.z }, say('hud.direct', { cash: DIRECT_CASH }), '#fff3d6')
           u.model.setShield(e.shield > 0)
           u.model.setDamage(1 - e.hp / (t?.max ?? 100))
           u.model.hit(lastBlast, e.dmg, e.shield > 0)
@@ -1024,7 +1025,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     const sp = (a.power / 100) * MAX_SPEED * (me.barrel ?? 1) * (lance ? 2.2 : 1), g = GRAVITY * GRAVITY_MULT[store.view?.config.rules?.gravity ?? 'normal'] * (lance ? 0.25 : 1)
     const wind = store.view?.wind ?? { x: 0, y: 0, z: 0 }
     // only the first stretch of the arc is drawn: enough to read the angle, not enough to aim for you
-    const span = 0.15 * ((2 * Math.max(4, d.y * sp)) / g) + 0.2
+    const span = arcShare(store.me()?.upgrades?.sight) * ((2 * Math.max(4, d.y * sp)) / g) + 0.2
     const v = { x: d.x * sp, y: d.y * sp, z: d.z * sp }, p = { ...start }
     const steps = Math.max(1, Math.round(span / SIM_DT / guide.count))
     for (let i = 0; i < guide.count; i++) {
