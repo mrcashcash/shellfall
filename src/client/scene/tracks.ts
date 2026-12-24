@@ -1,11 +1,12 @@
 import * as THREE from 'three'
 import { heightAt, normalAt } from '../../shared/terrain'
 import type { Terrain } from '../../shared/types'
+import { driveOf } from '../../shared/weapons'
 import { groundField } from './ground/field'
 import { normalTexture, tileNoise } from './textures'
 
 export interface Tracks {
-  /** `body` is the kind of vehicle: 0 tracks, 1 wheels, 2 hover (leaves only a brushed streak), 3 feet */
+  /** `body` is which tank body; what it leaves depends on how it gets about: tracks, wheels, a brushed streak under a hover, or feet */
   add(t: Terrain, x: number, z: number, heading: number, body?: number): void
   /** the ground changed shape: marks are laid on it again, and those that were dug away go */
   refit(t: Terrain): void
@@ -100,7 +101,7 @@ export function createTracks(scene: THREE.Scene): Tracks {
   }
   return {
     add(t, x, z, heading, body = 0) {
-      const kind = ((body % 4) + 4) % 4, g = GAUGE[kind], k = layer(kind)
+      const kind = driveOf(body), g = GAUGE[kind], k = layer(kind)
       for (const side of [-g.side, g.side]) for (const fore of g.fore) {
         const px = x - Math.sin(heading) * side + Math.cos(heading) * fore, pz = z + Math.cos(heading) * side + Math.sin(heading) * fore
         const i = k.next % CAP, mark = { x: px, y: heightAt(t, px, pz), z: pz, heading }

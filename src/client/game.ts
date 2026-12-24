@@ -1017,7 +1017,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       rig.spin = 0.07
       rig.target(0, heightAt(demo, 0, 0) + 3, 0)
       rig.frame(v ? 34 + v.players.length * 2 : 40, 0.3)
-      seat(showcase(v ? v.players : BODY_NAMES.map((_, i) => ({ id: 'demo' + i, name: td(`body.${i}.name`), color: PALETTE[[0, 1, 2, 4][i]], body: i }))))
+      seat(showcase(v ? v.players : BODY_NAMES.map((_, i) => ({ id: 'demo' + i, name: td(`body.${i}.name`), color: PALETTE[[0, 1, 2, 4, 3, 5, 6, 7][i] % PALETTE.length], body: i }))))
     }
   }
 

@@ -177,7 +177,7 @@ export interface Match {
   /** turns begun in this round; the sea rises once it has gone on long enough */
   turnsThisRound: number
   /** lobby seats of players who dropped out a moment ago, so a page reload does not cost them their setup */
-  held?: Record<string, { color: number; body: 0 | 1 | 2 | 3; team?: 0 | 1; host: boolean; at: number }>
+  held?: Record<string, { color: number; body: number; team?: 0 | 1; host: boolean; at: number }>
 }
 
 export type Action =
@@ -288,7 +288,7 @@ function freshLoadout(p: Player, cash = START_MONEY): void {
 function newPlayer(m: Match, id: string, name: string, bot: 0 | 1 | 2 | 3): Player {
   const used = new Set(m.players.map(p => p.color))
   const color = PALETTE.find(c => !used.has(c)) ?? PALETTE[0]
-  const p = { id, name, color, body: (m.players.length % 4) as 0 | 1 | 2 | 3, bot, connected: true } as Player
+  const p = { id, name, color, body: m.players.length % 4, bot, connected: true } as Player
   if (m.config.teams) p.team = m.players.filter(k => k.team === 0).length <= m.players.filter(k => k.team === 1).length ? 0 : 1
   freshLoadout(p, m.config.cash)
   return p
@@ -503,11 +503,11 @@ function startRound(m: Match, now: number, fx: Effect[]): void {
     flatten(terrain, x, z, 5)
     const p = playerOf(m, id)!
     const up = p.upgrades ?? {}
-    const shield = p.items.shield > 0 ? SHIELD_POINTS + UPGRADES.ward.step * (up.ward ?? 0) : 0
-    if (shield) p.items.shield--
+    const bought = p.items.shield > 0 ? SHIELD_POINTS + UPGRADES.ward.step * (up.ward ?? 0) : 0
+    if (bought) p.items.shield--
     if (!rulesOf(m.config).banned.includes('heavy')) p.ammo.heavy += UPGRADES.loader.step * (up.loader ?? 0)
     p.bought = []
-    const body = BODIES[p.body] ?? BODIES[0]
+    const body = BODIES[p.body] ?? BODIES[0], shield = bought + body.shield
     const hp = body.hp + UPGRADES.armour.step * (up.armour ?? 0)
     return {
       id, pos: { x, y: heightAt(terrain, x, z), z }, hp, max: hp, ...(up.barrel ? { barrel: 1 + UPGRADES.barrel.step * up.barrel } : {}), ...(up.tracks ? { tracks: up.tracks } : {}), shield, chutes: p.items.chute + body.chutes, fuel: p.items.fuel + body.fuel + TRACK_FUEL * (up.tracks ?? 0) + (m.config.mode === 'hill' || m.config.mode === 'flag' ? HILL_FUEL : 0), alive: true,
@@ -740,7 +740,8 @@ function advance(m: Match, now: number, fx: Effect[]): void {
       player.score += HILL_POINTS
       player.money += HILL_POINTS
     }
-    if (player.upgrades?.mender) tank.hp = Math.max(tank.hp, Math.min(tank.max ?? TANK_HP, tank.hp + UPGRADES.mender.step * player.upgrades.mender))
+    const mend = UPGRADES.mender.step * (player.upgrades?.mender ?? 0) + (BODIES[player.body] ?? BODIES[0]).mend
+    if (mend) tank.hp = Math.max(tank.hp, Math.min(tank.max ?? TANK_HP, tank.hp + mend))
     if (player.items.repair > 0 && tank.hp <= (tank.max ?? TANK_HP) - REPAIR_POINTS) {
       player.items.repair--
       tank.hp += REPAIR_POINTS
@@ -895,12 +896,12 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       if (action.color !== undefined) {
         if (!PALETTE.includes(action.color) || m.players.some(p => p !== me && p.color === action.color)) return 'colour not available'
       }
-      if (action.body !== undefined && ![0, 1, 2, 3].includes(action.body)) return 'no such tank'
+      if (action.body !== undefined && !(Number.isInteger(action.body) && action.body >= 0 && action.body < BODIES.length)) return 'no such tank'
       if (action.team !== undefined && (!m.config.teams || ![0, 1].includes(action.team))) return 'no such side'
       if (action.team !== undefined) me.team = action.team as 0 | 1
       if (action.name !== undefined) me.name = cleanName(action.name) || me.name
       if (action.color !== undefined) me.color = action.color
-      if (action.body !== undefined) me.body = action.body as 0 | 1 | 2 | 3
+      if (action.body !== undefined) me.body = action.body
       // Paint is looks only. Which schemes a player has earned is kept in their browser, so it cannot be
       // checked here and is not: anything that is not a whole number 0..5 is simply ignored.
       if (Number.isInteger(action.paint) && action.paint! >= 0 && action.paint! <= 5) me.paint = action.paint

@@ -30,7 +30,7 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 // tests/i18n.test.ts checks that nothing in the tables is missing from these lists.
 export const MEDAL_IDS = ['first-win', 'sharpshooter', 'heavy-hitter', 'clean-sweep', 'crate-hunter', 'giant-killer', 'full-house', 'king', 'courier', 'bare-hands', 'marksman', 'storm-rider', 'halfway', 'veteran'] as const
 const LEVEL_NUMS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const
-const BODY_NUMS = [0, 1, 2, 3] as const
+const BODY_NUMS = [0, 1, 2, 3, 4, 5, 6, 7] as const
 const TEAM_NUMS = [0, 1] as const
 
 /**

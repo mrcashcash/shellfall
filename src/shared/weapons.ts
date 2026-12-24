@@ -40,13 +40,19 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   sunfall: w('sunfall', 'Sunfall', 2500, 1, 32, 95, 18, 'Ends arguments. Stand well back.'),
 }
 
-/** What each of the four tank bodies brings to a round, in the order the lobby lists them. */
+/** What each of the eight tank bodies brings to a round, in the order the lobby lists them. */
 export const BODIES = [
-  { name: 'Wedge', hp: 100, fuel: 0, chutes: 0, desc: 'All-rounder. 100 hull.' },
-  { name: 'Crawler', hp: 106, fuel: 0, chutes: 0, desc: 'Heavy armour. 106 hull.' },
-  { name: 'Hover', hp: 95, fuel: 25, chutes: 0, desc: 'Free fuel every round. 95 hull.' },
-  { name: 'Walker', hp: 96, fuel: 0, chutes: 1, desc: 'Sure-footed: one fall each round costs nothing. 96 hull.' },
+  { name: 'Wedge', hp: 100, fuel: 0, chutes: 0, shield: 0, mend: 0, drive: 0, desc: 'All-rounder. 100 hull.' },
+  { name: 'Crawler', hp: 106, fuel: 0, chutes: 0, shield: 0, mend: 0, drive: 1, desc: 'Heavy armour. 106 hull.' },
+  { name: 'Hover', hp: 95, fuel: 25, chutes: 0, shield: 0, mend: 0, drive: 2, desc: 'Free fuel every round. 95 hull.' },
+  { name: 'Walker', hp: 96, fuel: 0, chutes: 1, shield: 0, mend: 0, drive: 3, desc: 'Sure-footed: one fall each round costs nothing. 96 hull.' },
+  { name: 'Bulwark', hp: 92, fuel: 0, chutes: 0, shield: 25, mend: 0, drive: 0, desc: 'Raises a 25-point shield every round. 92 hull.' },
+  { name: 'Rover', hp: 90, fuel: 15, chutes: 1, shield: 0, mend: 0, drive: 1, desc: 'A little fuel and one free fall every round. 90 hull.' },
+  { name: 'Manta', hp: 88, fuel: 45, chutes: 0, shield: 0, mend: 0, drive: 2, desc: 'The most free fuel of any tank. 88 hull.' },
+  { name: 'Strider', hp: 94, fuel: 0, chutes: 0, shield: 0, mend: 2, drive: 3, desc: 'Mends 2 hull at the start of each of its turns. 94 hull.' },
 ] as const
+/** how a body gets about: 0 tracks, 1 wheels, 2 a cushion of air, 3 legs */
+export const driveOf = (body: number): 0 | 1 | 2 | 3 => (BODIES[body] ?? BODIES[0]).drive
 
 export const WEAPON_IDS = Object.keys(WEAPONS) as WeaponId[]
 

@@ -3,11 +3,12 @@ import type { ShellKind } from '../../shared/types'
 import { Builder, box, rbox, rod, torus, turning, type Mat } from './build'
 import { paintTextures, tileNoise } from './textures'
 import { VEHICLES } from './vehicles'
+import { BODIES, driveOf } from '../../shared/weapons'
 import { gearPart, topPart, type Space } from './parts'
 import { damageStage, easeAngle, reverseOrForward, tossPath } from './wear'
 
 const DEG = Math.PI / 180
-export const BODY_NAMES = ['Wedge', 'Crawler', 'Hover', 'Walker'] as const
+export const BODY_NAMES = BODIES.map(b => b.name)
 /** drawn a little larger than the simulated tank so it reads from across the map */
 const SCALE = 1.35
 
@@ -442,17 +443,18 @@ function embersTexture(): THREE.CanvasTexture {
   return embersTex
 }
 
-const RING_TOP = [1.285, 1.79, 1.2, 1.7]
+/** how high the turret ring sits on each body */
+const RING_TOP = [1.285, 1.79, 1.2, 1.7, 1.48, 1.4, 1.44, 1.7]
 const UP = new THREE.Vector3(0, 1, 0)
 
 /** Builds one of the four vehicles in a player's colour and paint scheme. All geometry is made here; nothing is loaded. */
 export function buildTank(body: number, color: number, paintScheme = 0, world: TankWorld = {}, parts: { top?: number; gear?: number } = {}): TankModel {
   const scheme = Number.isInteger(paintScheme) && paintScheme >= 0 && paintScheme <= 5 ? paintScheme : 0
-  const kind = body % 4, low = !!world.low, calm = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches
+  const which = VEHICLES[body] ? body : 0, kind = driveOf(which), low = !!world.low, calm = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches
   const { mats, dials } = kit(color, scheme, low)
   const paint = mats.paint as THREE.MeshStandardMaterial, duct = mats.duct as THREE.MeshStandardMaterial, lampMat = mats.lamp as THREE.MeshStandardMaterial, beacon = mats.beacon as THREE.MeshStandardMaterial
   const tint = new THREE.Color(color), group = new THREE.Group()
-  const v = VEHICLES[kind]()
+  const v = VEHICLES[which]()
   // the hull gets materials of its own where it has wheels, so that each tank turns only its own
   const roll = { value: 0 }
   const hullMats = { ...mats, steel: mats.steel.clone(), rubber: mats.rubber.clone(), bright: mats.bright.clone() }
@@ -540,7 +542,7 @@ export function buildTank(body: number, color: number, paintScheme = 0, world: T
 
   // the hole the turret leaves, still hot
   const pit = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.72, 0.1, 20), new THREE.MeshStandardMaterial({ color: 0x050404, roughness: 1, emissive: 0xff6a1c, emissiveIntensity: 0, emissiveMap: embersTexture() }))
-  pit.position.y = RING_TOP[kind]
+  pit.position.y = RING_TOP[which]
   pit.visible = false
   hull.add(pit)
 
@@ -728,7 +730,7 @@ export function buildTank(body: number, color: number, paintScheme = 0, world: T
       if (puffIn > 0 || rate === 0) return null
       puffIn = 0.6 + Math.random() * 0.8
       const at = v.vents[wreck ? 2 : Math.floor(Math.random() * (stage === 3 ? 2 : 1))]
-      if (wreck) a3.set((Math.random() - 0.5) * 1.3, RING_TOP[kind], (Math.random() - 0.5) * 1.3)
+      if (wreck) a3.set((Math.random() - 0.5) * 1.3, RING_TOP[which], (Math.random() - 0.5) * 1.3)
       else a3.set(...at)
       rock.localToWorld(a3)
       return { x: a3.x, y: a3.y, z: a3.z, flame: Math.random() < (wreck ? (early ? 0.8 : 0.35) : stage === 3 ? 0.4 : 0) }

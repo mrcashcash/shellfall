@@ -399,7 +399,7 @@ describe('tank bodies', () => {
     expect(roundWith(2)).toMatchObject({ hp: 95, max: 95, fuel: 25 })
     expect(roundWith(3)).toMatchObject({ hp: 96, max: 96, chutes: plain.chutes + 1 })
     expect(roundWith(2, { fuel: 30 }).fuel).toBe(55)
-    expect(BODIES).toHaveLength(4)
+    expect(BODIES).toHaveLength(8)
   })
   it('repairs a heavy tank up to its own full hull, not past it', () => {
     const m = lobby('a', 'b')

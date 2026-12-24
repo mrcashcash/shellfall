@@ -425,4 +425,302 @@ export function walker(): Vehicle {
   return v
 }
 
-export const VEHICLES = [wedge, crawler, hover, walker]
+// ---------- 5. Bulwark: a tracked siege gun behind a dozer blade ----------
+
+export function bulwark(): Vehicle {
+  const v = fresh(), h = v.hull, t = v.turret, g = v.gun
+  v.vents = [[-2.1, 1.75, 0.6], [-2.1, 1.75, -0.6], [0.2, 2.3, 0.2]]
+  for (const s of [-1, 1]) {
+    trackSet(h, s * 1.36, s, -2.2, 2.1, 5)
+    // deep skirts in three slabs, with a step cut into the middle one
+    for (let i = 0; i < 3; i++) {
+      const x = -1.45 + i * 1.45
+      h.add(rbox(1.38, 0.62, 0.07, 0.02), 'paint', x, 0.86, s * 1.74)
+      boltRow(h, [x - 0.55, 1.1, s * 1.785], [x + 0.55, 1.1, s * 1.785], 4, 'z')
+    }
+    h.add(rbox(4.5, 0.06, 0.78, 0.02), 'paint', -0.05, 1.2, s * 1.36)
+    headlight(h, 2.2, 1.3, s * 0.8, 0.12)
+    // arms that carry the blade
+    h.limb([1.6, 0.75, s * 1.05], [2.75, 0.55, s * 1.05], 0.14, 0.16, 'steel', false)
+    h.add(rod(0.1, 0.1, 0.24, 'z', 10), 'bright', 1.6, 0.75, s * 1.05)
+    // upright exhaust stacks with rain caps
+    h.add(rod(0.1, 0.1, 0.9, 'y', 12), 'steel', -2.1, 1.75, s * 0.6)
+    h.add(rod(0.13, 0.13, 0.3, 'y', 12), 'steel', -2.1, 1.6, s * 0.6)
+    h.add(rbox(0.26, 0.02, 0.2, 0.005), 'steel', -2.14, 2.24, s * 0.6, 0, 0, 0.35)
+    grille(h, -1.5, 1.5, s * 0.5, 0.9, 0.7)
+  }
+  // hull: a tall box with a short steep nose
+  h.add(slab([[-2.4, 0.42], [2.0, 0.42], [2.45, 0.85], [2.2, 1.46], [-2.4, 1.46]], 2.0, 0.05), 'paint')
+  boltRow(h, [2.0, 1.48, -0.9], [2.0, 1.48, 0.9], 8, 'y')
+  hatch(h, 1.5, 1.47, -0.5, 0.25)
+  for (const z of [-0.7, -0.5, -0.3]) h.add(rbox(0.07, 0.07, 0.15, 0.01), 'glass', 2.12, 1.42, z, 0, 0, -0.2)
+  // the blade: a curved plate with a cutting edge and ribs behind it
+  for (let i = 0; i < 4; i++) h.add(rbox(0.1, 0.3, 3.5, 0.02), 'paint', 2.92 + Math.abs(i - 1.5) * 0.07 - 0.1, 0.25 + i * 0.27, 0, 0, 0, (i - 1.5) * 0.16)
+  h.add(rbox(0.12, 0.1, 3.56, 0.01), 'steel', 2.98, 0.08, 0)
+  for (const z of [-1.4, -0.47, 0.47, 1.4]) h.add(rbox(0.22, 0.9, 0.06, 0.01), 'steel', 2.74, 0.62, z)
+  // tools and kit along the engine deck
+  shovel(h, -0.8, 1.5, -0.85)
+  crate(h, -0.7, 1.47, 0.7, 0.7, 0.2, 0.4)
+  for (const z of [-0.3, 0.3]) jerryCan(h, -2.25, 1.47, z, Math.PI / 2)
+  h.add(torus(0.1, 0.035, 'z'), 'steel', -2.48, 0.7, 0)
+  h.add(box(0.04, 0.1, 1.5), 'beacon', -2.42, 1.3, 0)
+
+  // turret: a slab-sided box with spaced plates hung off it
+  t.add(rod(1.0, 1.0, 0.1, 'y', 28), 'steel', 0, 1.5, 0)
+  t.add(plan([[1.35, 0.8], [1.35, -0.8], [0.9, -1.05], [-1.5, -1.05], [-1.75, -0.7], [-1.75, 0.7], [-1.5, 1.05], [0.9, 1.05]], 0.72, 0.05), 'paint', 0, 1.55, 0)
+  t.add(rbox(2.2, 0.06, 1.7, 0.02), 'paint', -0.3, 2.3, 0)
+  for (const s of [-1, 1]) {
+    for (let i = 0; i < 3; i++) {
+      t.add(rbox(0.72, 0.56, 0.05, 0.02), 'paint', -1.1 + i * 0.78, 1.92, s * 1.2)
+      for (const y of [1.74, 2.1]) t.add(rod(0.03, 0.03, 0.14, 'z', 6), 'steel', -1.1 + i * 0.78, y, s * 1.12)
+    }
+    smokeBank(t, 1.0, 2.36, s * 0.75, s, 3)
+    t.add(torus(0.07, 0.02, 'x'), 'steel', -1.0, 2.35, s * 0.8)
+  }
+  // a square commander's box, periscope head and a searchlight
+  t.add(rbox(0.6, 0.22, 0.6, 0.04), 'paint', -0.6, 2.44, -0.4)
+  for (const a of [0, 1, 2, 3]) t.add(rbox(0.04, 0.08, 0.3, 0.005), 'glass', -0.6 + Math.cos(a * Math.PI / 2) * 0.31, 2.46, -0.4 + Math.sin(a * Math.PI / 2) * 0.31, 0, -a * Math.PI / 2, 0)
+  hatch(t, -0.6, 2.55, -0.4, 0.22)
+  hatch(t, -0.5, 2.33, 0.45, 0.25)
+  t.add(rod(0.05, 0.05, 0.3, 'y', 8), 'steel', 0.6, 2.45, 0.55)
+  t.add(rod(0.17, 0.14, 0.2, 'x', 14), 'steel', 0.62, 2.68, 0.55)
+  t.add(rod(0.14, 0.14, 0.02, 'x', 14), 'lamp', 0.73, 2.68, 0.55)
+  antenna(t, -1.55, 2.33, 0.8, 1.6, 0.06)
+  // rear bustle: a rack of shell cases
+  t.add(rbox(0.5, 0.5, 1.5, 0.03), 'steel', -2.0, 1.85, 0)
+  for (let i = 0; i < 5; i++) t.add(rod(0.11, 0.11, 0.06, 'x', 12), 'bright', -2.27, 1.85, -0.56 + i * 0.28)
+  // gun: a short fat howitzer with a slotted brake
+  g.add(rbox(0.7, 0.8, 1.1, 0.1), 'paint', 1.35, 0, 0)
+  g.add(rbox(0.3, 0.6, 0.8, 0.14), 'canvas', 1.75, 0, 0)
+  barrel(g, [[1.6, 2.2, 0.27], [2.2, 2.7, 0.23], [2.7, 3.2, 0.3, 'steel']], 0.17, 3.2)
+  for (const x of [2.82, 2.95, 3.08]) g.add(rbox(0.06, 0.2, 0.64, 0.01), 'rubber', x, 0, 0)
+  g.add(torus(0.28, 0.025, 'x'), 'steel', 2.2, 0, 0)
+  for (const s of [-1, 1]) g.add(rod(0.07, 0.07, 0.8, 'x', 10), 'bright', 2.0, 0.32, s * 0.2)
+  return v
+}
+
+// ---------- 6. Rover: a six-wheeled scout car under a roll cage ----------
+
+export function rover(): Vehicle {
+  const v = fresh(), h = v.hull, t = v.turret, g = v.gun
+  const xs = [-1.6, 0, 1.6]
+  v.vents = [[-2.15, 1.25, 0.55], [-2.15, 1.25, -0.55], [0.1, 2.1, 0.2]]
+  for (const s of [-1, 1]) {
+    for (const x of xs) {
+      wheel(h, x, 0.5, s * 1.3, 0.5, 0.42, true, s)
+      h.add(rod(0.06, 0.06, 0.5, 'z', 8), 'steel', x, 0.5, s * 0.92)
+      // a long-travel wishbone and a coil over it
+      h.limb([x, 0.5, s * 1.02], [x - 0.1, 0.85, s * 0.72], 0.07, 0.06, 'steel')
+      for (let i = 0; i < 5; i++) h.add(torus(0.07, 0.015, 'y'), 'bright', x + 0.12, 0.62 + i * 0.07, s * 0.95)
+      // cycle guards over each wheel
+      for (let i = 0; i < 5; i++) {
+        const a = (i - 2) * 0.42
+        h.add(rbox(0.25, 0.03, 0.46, 0.01), 'paint', x + Math.sin(a) * 0.6, 0.5 + Math.cos(a) * 0.6, s * 1.3, 0, 0, -a)
+      }
+    }
+    // the cage: hoops over the crew and a rail down each side
+    h.limb([1.1, 1.3, s * 0.8], [0.7, 1.75, s * 0.7], 0.05, 0.05, 'steel')
+    h.limb([-1.3, 1.3, s * 0.8], [-1.1, 1.75, s * 0.7], 0.05, 0.05, 'steel')
+    h.limb([0.7, 1.75, s * 0.7], [-1.1, 1.75, s * 0.7], 0.05, 0.05, 'steel')
+    h.limb([1.1, 1.3, s * 0.8], [2.05, 1.0, s * 0.72], 0.04, 0.04, 'steel')
+    // low side panel with a step and number plate
+    h.add(rbox(2.6, 0.36, 0.05, 0.02), 'paint', -0.1, 1.05, s * 0.87)
+    h.add(rbox(0.5, 0.26, 0.02, 0.01), 'beacon', -0.9, 1.06, s * 0.9)
+    h.add(rbox(0.9, 0.04, 0.2, 0.01), 'steel', 0.8, 0.72, s * 0.95)
+    headlight(h, 2.2, 1.02, s * 0.5, 0.12)
+    h.add(rod(0.08, 0.08, 0.5, 'x', 10), 'steel', -2.15, 1.2, s * 0.55)
+    h.add(rod(0.05, 0.05, 0.02, 'x', 10), 'rubber', -2.41, 1.2, s * 0.55)
+    jerryCan(h, -1.75, 1.3, s * 0.62)
+  }
+  // hull: a narrow tub, long bonnet, flat rear deck
+  h.add(slab([[-2.2, 0.62], [1.9, 0.62], [2.35, 0.85], [2.25, 1.08], [1.0, 1.32], [-2.2, 1.32]], 1.66, 0.05), 'paint')
+  grille(h, 1.6, 1.24, 0, 0.7, 0.9)
+  h.add(rbox(0.06, 0.3, 1.3, 0.01), 'steel', 2.42, 0.75, 0)
+  h.add(torus(0.09, 0.03, 'z'), 'steel', 2.5, 0.7, 0)
+  // a folded-down screen and the crossbars of the cage
+  h.add(rbox(0.03, 0.26, 1.3, 0.005), 'glass', 1.02, 1.46, 0, 0, 0, -0.35)
+  for (const x of [0.7, -1.1]) h.limb([x, 1.75, -0.7], [x, 1.75, 0.7], 0.05, 0.05, 'steel')
+  // spare wheel lying on the rear deck, strapped down
+  h.add(rod(0.46, 0.46, 0.3, 'y', 20), 'rubber', -1.55, 1.48, 0)
+  h.add(rod(0.26, 0.26, 0.32, 'y', 14), 'steel', -1.55, 1.48, 0)
+  h.add(box(1.0, 0.03, 0.06), 'canvas', -1.55, 1.64, 0)
+  bedroll(h, -0.75, 1.46, 0, 1.2, 'z')
+  antenna(h, -2.0, 1.32, 0.7, 2.1, 0.14)
+
+  // turret: an open ring mount with a gun shield
+  t.add(rod(0.7, 0.76, 0.14, 'y', 24), 'steel', 0, 1.43, 0)
+  t.add(rod(0.6, 0.66, 0.36, 'y', 10), 'paint', 0, 1.66, 0)
+  t.add(plan([[0.95, 0.75], [0.95, -0.75], [0.6, -0.95], [0.4, -0.95], [0.4, 0.95], [0.6, 0.95]], 0.75, 0.03), 'paint', 0, 1.5, 0)
+  for (const s of [-1, 1]) {
+    t.add(rbox(0.03, 0.14, 0.3, 0.005), 'glass', 0.97, 2.05, s * 0.4)
+    // a three-tube launcher on each side
+    t.add(rbox(0.7, 0.2, 0.36, 0.03), 'paint', -0.1, 1.95, s * 0.95)
+    for (let i = 0; i < 3; i++) {
+      t.add(rod(0.07, 0.07, 0.72, 'x', 10), 'steel', -0.1, 2.0, s * 0.95 + (i - 1) * 0.11)
+      t.add(rod(0.045, 0.045, 0.02, 'x', 8), 'red', 0.27, 2.0, s * 0.95 + (i - 1) * 0.11)
+    }
+  }
+  t.add(rbox(0.5, 0.3, 0.5, 0.05), 'canvas', -0.55, 1.95, 0)
+  t.add(rod(0.03, 0.03, 0.5, 'y', 6), 'steel', -0.75, 2.15, 0.3)
+  t.add(new THREE.SphereGeometry(0.08, 10, 8), 'glass', -0.75, 2.43, 0.3)
+  // gun: a long slim cannon in a perforated jacket
+  g.add(rbox(0.5, 0.36, 0.4, 0.06), 'paint', 0.95, 0, 0)
+  g.add(rbox(0.7, 0.2, 0.26, 0.03), 'steel', 0.6, 0.02, 0)
+  barrel(g, [[1.15, 2.3, 0.1, 'steel'], [2.3, 3.1, 0.07, 'steel'], [3.1, 3.2, 0.1, 'steel']], 0.05, 3.2)
+  for (let i = 0; i < 7; i++) g.add(torus(0.105, 0.016, 'x'), 'rubber', 1.3 + i * 0.15, 0, 0)
+  g.add(rbox(0.3, 0.26, 0.2, 0.03), 'paint', 0.9, -0.05, 0.3)
+  g.add(rod(0.05, 0.05, 0.4, 'x', 10), 'glass', 1.0, 0.24, 0)
+  return v
+}
+
+// ---------- 7. Manta: a delta-winged skimmer with one great fan ----------
+
+export function manta(): Vehicle {
+  const v = fresh(), h = v.hull, t = v.turret, g = v.gun
+  v.hover = true
+  v.vents = [[0.6, 1.3, 1.0], [0.6, 1.3, -1.0], [-0.8, 1.3, 0]]
+  // a blunt arrowhead, widest at the stern
+  const delta = (k: number): [number, number][] => [[2.7, 0.25], [2.7, -0.25], [1.3, -1.05], [-1.7, -1.95], [-2.3, -1.7], [-2.3, 1.7], [-1.7, 1.95], [1.3, 1.05]].map(([x, z]) => [x * k, z * k] as [number, number])
+  // skirt in rubber segments along each edge, then rail and deck
+  const rim = delta(1.03)
+  rim.forEach(([x, z], i) => {
+    const [nx, nz] = rim[(i + 1) % rim.length], n = Math.max(1, Math.round(Math.hypot(nx - x, nz - z) / 0.42)), a = Math.atan2(nz - z, nx - x)
+    for (let j = 0; j < n; j++) h.add(new THREE.SphereGeometry(0.3, 8, 8).scale(0.75, 1.15, 1), 'rubber', x + ((nx - x) * (j + 0.5)) / n, 0.42, z + ((nz - z) * (j + 0.5)) / n, 0, -a, 0)
+  })
+  h.add(plan(delta(1), 0.3, 0.05), 'rubber', 0, 0.45, 0)
+  h.add(plan(delta(1.06), 0.1, 0.03), 'steel', 0, 0.75, 0)
+  h.add(plan(delta(1), 0.26, 0.1), 'paint', 0, 0.84, 0)
+  h.add(plan(delta(1.005), 0.05, 0.01), 'beacon', 0, 0.94, 0)
+  // a raised spine from bow to fan
+  h.add(slab([[-1.2, 1.08], [2.0, 1.08], [1.6, 1.3], [0.9, 1.42], [-1.2, 1.42]], 1.1, 0.08), 'paint')
+  h.add(rbox(0.04, 0.2, 0.8, 0.01), 'glass', 1.78, 1.24, 0, 0, 0, -0.5)
+  hatch(h, 1.15, 1.42, 0, 0.22)
+  for (const s of [-1, 1]) {
+    headlight(h, 2.45, 1.02, s * 0.3, 0.1)
+    // lift intakes set into the wings
+    for (const [x, z, r] of [[0.6, 1.0, 0.34], [-0.9, 1.25, 0.42]] as const) {
+      h.add(rod(r, r, 0.12, 'y', 20), 'steel', x, 1.12, s * z)
+      grille(h, x, 1.19, s * z, r * 1.5, r * 1.5)
+    }
+    // swept tail fins with a light at the tip
+    h.add(slab([[-2.3, 1.08], [-1.2, 1.08], [-1.9, 2.3], [-2.4, 2.3]], 0.06, 0.01), 'paint', 0, 0, s * 1.55)
+    h.add(new THREE.SphereGeometry(0.06, 8, 6), s < 0 ? 'red' : 'green', -2.15, 2.33, s * 1.55)
+    h.limb([-1.5, 1.2, s * 0.95], [-1.75, 1.95, s * 0.5], 0.06, 0.1, 'steel')
+    boltRow(h, [1.0, 1.1, s * 1.05], [-1.5, 1.1, s * 1.75], 7, 'y')
+  }
+  // the fan: one wide duct at the stern, with a rudder vane behind it
+  h.add(torus(0.74, 0.08, 'x'), 'paint', -1.8, 1.98, 0)
+  h.add(new THREE.CylinderGeometry(0.77, 0.74, 0.55, 28, 1, true).rotateZ(-Math.PI / 2), 'duct', -1.8, 1.98, 0)
+  h.add(rod(0.14, 0.09, 0.45, 'x', 12), 'steel', -1.75, 1.98, 0)
+  h.add(rbox(0.4, 0.5, 0.16, 0.03), 'paint', -1.75, 1.32, 0)
+  for (const z of [-0.3, 0.3]) h.add(rbox(0.45, 1.3, 0.04, 0.01), 'paint', -2.4, 1.98, z)
+  const fan = new Builder()
+  fan.add(rod(0.12, 0.12, 0.14, 'x', 10), 'steel')
+  for (let i = 0; i < 6; i++) fan.add(rbox(0.03, 0.62, 0.18, 0.01), 'steel', 0, Math.cos(i * 1.0472) * 0.36, Math.sin(i * 1.0472) * 0.36, i * 1.0472, 0.45, 0)
+  v.fans.push({ b: fan, at: [-1.6, 1.98, 0] })
+  antenna(h, -1.0, 1.42, -0.4, 1.5, 0.12)
+
+  // turret: a flat eight-sided drum
+  t.add(rod(0.86, 0.92, 0.12, 'y', 28), 'steel', 0, 1.46, 0)
+  t.add(rod(0.8, 0.92, 0.5, 'y', 8), 'paint', 0, 1.76, 0)
+  t.add(rod(0.55, 0.8, 0.12, 'y', 8), 'paint', 0, 2.06, 0)
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + 0.39
+    t.add(rod(0.03, 0.03, 0.04, 'y', 6), 'bright', Math.cos(a) * 0.72, 2.03, Math.sin(a) * 0.72)
+  }
+  hatch(t, -0.2, 2.13, 0, 0.24)
+  t.add(rbox(0.22, 0.16, 0.5, 0.03), 'steel', 0.35, 2.18, 0)
+  for (const z of [-0.14, 0.14]) t.add(new THREE.SphereGeometry(0.07, 10, 8), 'glass', 0.46, 2.19, z)
+  // gun: two barrels side by side under a shared cowl
+  g.add(rbox(0.6, 0.4, 0.9, 0.08), 'paint', 1.0, 0, 0)
+  g.add(rbox(0.9, 0.12, 0.7, 0.03), 'paint', 1.6, 0.14, 0)
+  for (const s of [-1, 1]) {
+    g.add(rod(0.1, 0.1, 1.2, 'x', 12), 'paint', 1.8, 0, s * 0.2)
+    g.add(rod(0.075, 0.075, 1.0, 'x', 12), 'steel', 2.7, 0, s * 0.2)
+    g.add(rod(0.1, 0.1, 0.14, 'x', 12), 'steel', 3.13, 0, s * 0.2)
+    g.add(rod(0.05, 0.05, 0.02, 'x', 10), 'rubber', 3.205, 0, s * 0.2)
+    g.add(torus(0.1, 0.014, 'x'), 'beacon', 2.4, 0, s * 0.2)
+  }
+  g.add(rbox(0.08, 0.1, 0.5, 0.01), 'steel', 2.6, 0, 0)
+  return v
+}
+
+// ---------- 8. Strider: a six-legged pod that picks its way over anything ----------
+
+export function strider(): Vehicle {
+  const v = fresh(), h = v.hull, t = v.turret, g = v.gun
+  v.vents = [[-1.25, 1.75, 0.35], [-1.25, 1.75, -0.35], [0.2, 1.75, 0.3]]
+  // body: a flattened pod with a belt of rivets and a belly plate
+  h.add(new THREE.SphereGeometry(1.2, 28, 16).scale(1.2, 0.56, 0.95), 'paint', 0, 1.08, 0)
+  h.add(rod(1.0, 0.8, 0.14, 'y', 24), 'steel', 0, 0.5, 0)
+  for (let i = 0; i < 20; i++) {
+    const a = (i / 20) * Math.PI * 2
+    h.add(rod(0.03, 0.03, 0.05, 'y', 6), 'bright', Math.cos(a) * 1.44, 1.1, Math.sin(a) * 1.14)
+  }
+  // a cluster of eyes at the bow and a feeler either side
+  for (const [y, z, r] of [[1.2, 0, 0.16], [1.02, 0.28, 0.1], [1.02, -0.28, 0.1], [1.32, 0.3, 0.07], [1.32, -0.3, 0.07]] as const) {
+    h.add(rod(r + 0.03, r + 0.03, 0.1, 'x', 12), 'steel', 1.36 - Math.abs(z) * 0.3, y, z)
+    h.add(new THREE.SphereGeometry(r, 12, 8), z === 0 ? 'lamp' : 'glass', 1.42 - Math.abs(z) * 0.3, y, z)
+  }
+  for (const s of [-1, 1]) {
+    headlight(h, 1.2, 0.8, s * 0.55, 0.09)
+    h.limb([1.2, 1.35, s * 0.5], [2.0, 1.7, s * 0.75], 0.02, 0.02, 'steel', false)
+    // twin exhaust stubs on the back
+    h.add(rod(0.07, 0.07, 0.4, 'y', 10), 'steel', -1.25, 1.55, s * 0.35)
+    h.add(rod(0.09, 0.09, 0.12, 'y', 10), 'steel', -1.25, 1.7, s * 0.35)
+    // a pannier slung on each flank
+    h.add(rbox(0.7, 0.3, 0.2, 0.04), 'canvas', -0.5, 0.82, s * 1.08)
+    h.add(box(0.05, 0.32, 0.22), 'steel', -0.5, 0.82, s * 1.08)
+  }
+  h.add(box(0.04, 0.1, 0.9), 'beacon', -1.42, 1.1, 0)
+  grille(h, -1.0, 1.52, 0, 0.5, 0.5)
+  // legs: pushed in this order so that they step as two tripods
+  const order: [number, number][] = [[-1, 38], [-1, 90], [1, 38], [-1, 142], [1, 90], [1, 142]]
+  for (const [s, deg] of order) {
+    const a = (deg * Math.PI) / 180, c = Math.cos(a), n = Math.sin(a) * s
+    const hip: [number, number, number] = [c * 1.15, 1.0, n * 0.92]
+    const knee: [number, number, number] = [c * 1.75, 1.95, n * 1.55]
+    const ankle: [number, number, number] = [c * 2.35, 0.3, n * 2.2]
+    h.add(new THREE.SphereGeometry(0.26, 14, 10), 'steel', hip[0], hip[1], hip[2])
+    h.add(torus(0.2, 0.04, 'y'), 'bright', hip[0], hip[1] + 0.2, hip[2])
+    const leg = new Builder()
+    v.legs.push({ b: leg, hip, foot: ankle })
+    leg.limb(hip, knee, 0.2, 0.17, 'paint')
+    leg.add(new THREE.SphereGeometry(0.19, 12, 8), 'steel', knee[0], knee[1], knee[2])
+    leg.add(rod(0.1, 0.1, 0.3, 'y', 8), 'bright', knee[0], knee[1] + 0.12, knee[2])
+    leg.limb(knee, ankle, 0.14, 0.11, 'paint')
+    // a tendon cable down the back of the shin
+    leg.limb([knee[0] - c * 0.12, knee[1] - 0.1, knee[2] - n * 0.12], [ankle[0] - c * 0.1, ankle[1] + 0.25, ankle[2] - n * 0.1], 0.03, 0.03, 'rubber', false)
+    leg.add(new THREE.SphereGeometry(0.12, 10, 8), 'steel', ankle[0], ankle[1], ankle[2])
+    // a spike of a foot on a broad rubber pad
+    leg.add(rod(0.12, 0.2, 0.26, 'y', 10), 'steel', ankle[0], 0.16, ankle[2])
+    leg.add(rod(0.3, 0.34, 0.07, 'y', 14), 'rubber', ankle[0], 0.04, ankle[2])
+    for (let i = 0; i < 2; i++) leg.add(rbox(0.3, 0.07, 0.12, 0.02), 'steel', ankle[0] + Math.cos(a * s + (i - 0.5)) * 0.3, 0.05, ankle[2] + Math.sin(a * s + (i - 0.5)) * 0.3, 0, -(a * s + (i - 0.5)), 0)
+  }
+
+  // turret: a small dome with a ring of lenses
+  t.add(rod(0.66, 0.72, 0.12, 'y', 24), 'steel', 0, 1.72, 0)
+  t.add(new THREE.SphereGeometry(0.7, 22, 12, 0, Math.PI * 2, 0, Math.PI / 2).scale(1.08, 0.8, 1), 'paint', 0, 1.76, 0)
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + 0.5
+    t.add(rbox(0.05, 0.08, 0.2, 0.01), 'glass', Math.cos(a) * 0.72, 1.9, Math.sin(a) * 0.67, 0, -a, 0)
+  }
+  hatch(t, -0.2, 2.3, 0, 0.22)
+  t.add(rod(0.03, 0.03, 0.34, 'y', 6), 'steel', -0.5, 2.3, -0.3)
+  t.add(rbox(0.36, 0.14, 0.04, 0.01), 'steel', -0.5, 2.5, -0.3, 0, 0.6, 0)
+  antenna(t, -0.55, 2.1, 0.35, 1.5, 0.12)
+  // gun: three thin barrels bound in a triangle
+  g.add(rbox(0.5, 0.44, 0.5, 0.08), 'paint', 0.8, 0, 0)
+  g.add(rod(0.2, 0.17, 0.5, 'x', 14), 'paint', 1.25, 0, 0)
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2 + Math.PI / 2, y = Math.sin(a) * 0.085, z = Math.cos(a) * 0.085
+    g.add(rod(0.05, 0.05, 1.75, 'x', 10), 'steel', 2.32, y, z)
+    g.add(rod(0.03, 0.03, 0.02, 'x', 8), 'rubber', 3.205, y, z)
+  }
+  for (const x of [1.7, 2.3, 2.9]) g.add(rod(0.15, 0.15, 0.07, 'x', 14), 'steel', x, 0, 0)
+  g.add(rod(0.16, 0.16, 0.1, 'x', 14), 'bright', 3.12, 0, 0)
+  g.add(rbox(0.3, 0.2, 0.16, 0.03), 'paint', 0.95, -0.02, 0.32)
+  return v
+}
+
+export const VEHICLES = [wedge, crawler, hover, walker, bulwark, rover, manta, strider]
