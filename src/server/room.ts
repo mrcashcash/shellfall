@@ -141,8 +141,12 @@ export class Room extends DurableObject<Env> {
       // a tournament makes its rooms with the two players and the duel already written in
       const preset = req.method === 'POST' ? ((await req.json().catch(() => null)) as { allow?: string[]; tournament?: { code: string; round: number; slot: number } } | null) : null
       if (preset?.allow && preset.tournament) apply(saved.match, SYSTEM, { a: 'seed', allow: preset.allow, tournament: preset.tournament }, now)
-      // an ordinary room starts on the money the operator has set; the host can still change it
-      else { const cash = await this.accounts().startCash().catch(() => 0); if (CASH_CHOICES.includes(cash)) saved.match.config.cash = cash }
+      // an ordinary room starts on the money the operator has set (the host can still change it) and with the shop at the operator's prices
+      else {
+        const set = await this.accounts().economy().catch(() => null)
+        if (set && CASH_CHOICES.includes(set.cash)) saved.match.config.cash = set.cash
+        if (set && set.prices !== 100) saved.match.config.prices = set.prices
+      }
       // a quick-match room is on the public list from the start
       if (url.searchParams.get('open') === '1') saved.match.config.open = true
       await this.ctx.storage.put(KEY, saved)

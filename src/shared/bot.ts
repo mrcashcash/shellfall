@@ -1,5 +1,5 @@
 import { FOG_SIGHT, FUEL_PER_UNIT, MAX_SLOPE_DRIVE, DECOY_RANGE, ELEV_MAX, ELEV_MIN, GRAVITY, HALF, MAX_SPEED, POWER_MAX, POWER_MIN, TANK_RADIUS, WATER_LEVEL } from './constants'
-import type { Action, Match } from './match'
+import { priced, type Action, type Match } from './match'
 import type { Rng } from './rng'
 import { inStruct, predictLanding, type World } from './sim'
 import { heightAt } from './terrain'
@@ -205,7 +205,7 @@ export function botShop(m: Match, botId: string): (WeaponId | ItemId | UpgradeId
   const buy = (id: WeaponId | ItemId | UpgradeId) => {
     const up = id in UPGRADES ? UPGRADES[id as UpgradeId] : null
     if (up && (levels[up.id] ?? 0) >= up.prices.length) return false
-    const price = up ? up.prices[levels[up.id] ?? 0] : id in WEAPONS ? WEAPONS[id as WeaponId].price : ITEMS[id as ItemId].price
+    const price = priced(m.config, up ? up.prices[levels[up.id] ?? 0] : id in WEAPONS ? WEAPONS[id as WeaponId].price : ITEMS[id as ItemId].price)
     if (up && price <= money) levels[up.id] = (levels[up.id] ?? 0) + 1
     if (price > money) return false
     money -= price

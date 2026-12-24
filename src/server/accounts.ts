@@ -26,8 +26,8 @@ export class Accounts extends DurableObject<Env> {
   }
 
   status(): Status { return this.book.getStatus(Date.now()) }
-  /** the money a new room starts everyone on */
-  startCash(): number { return this.book.settings().cash }
+  /** what a new room is made with: the money everyone starts on, and what the shop charges in percent */
+  economy(): { cash: number; prices: number } { const s = this.book.settings(); return { cash: s.cash, prices: s.prices } }
   login(username: unknown, password: unknown, net: string): Promise<LoginResult> { return this.book.login(username, password, Date.now(), this.env.ADMIN_PASSWORD, net) }
   logout(session: unknown): Promise<void> { return this.book.logout(session) }
   async me(session: unknown): Promise<AccountView | null> { const a = await this.book.who(session, Date.now()); return a ? view(a) : null }

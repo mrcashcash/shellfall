@@ -1,4 +1,4 @@
-import { ADMIN_PASSWORD_MIN, CASH_CHOICES, DEFAULT_SETTINGS, MAX_BANK, PASSWORD_MAX, PASSWORD_MIN, SESSION_MS, USERNAME, cleanProgress, isRole, type AccountView, type Progress, type Refusal, type ReportIn, type Role, type Settings, type Status } from '../shared/account'
+import { ADMIN_PASSWORD_MIN, CASH_CHOICES, DEFAULT_SETTINGS, MAX_BANK, PRICE_PCT, PASSWORD_MAX, PASSWORD_MIN, SESSION_MS, USERNAME, cleanProgress, isRole, type AccountView, type Progress, type Refusal, type ReportIn, type Role, type Settings, type Status } from '../shared/account'
 
 /** One account as it is stored. `key` is the username in lower case: what it is looked up by. */
 export interface Account {
@@ -598,6 +598,7 @@ export class AccountBook {
     const moment = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= now + 5 * 366 * 86_400_000 ? Math.round(v) : null)
     for (const key of ['noticeFrom', 'noticeUntil', 'closingAt'] as const) { const at = moment(r[key]); if (at !== null) this.status[key] = at }
     if (typeof r.cash === 'number' && CASH_CHOICES.includes(r.cash)) this.status.cash = r.cash
+    if (typeof r.prices === 'number' && Number.isFinite(r.prices)) this.status.prices = Math.min(PRICE_PCT.max, Math.max(PRICE_PCT.min, Math.round(r.prices)))
     const cap = money(r.bankCap)
     if (cap !== null) this.status.bankCap = cap
     if (typeof r.notice === 'string') this.status.notice = r.notice.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200)
@@ -605,7 +606,7 @@ export class AccountBook {
     if (typeof r.rooms === 'boolean') this.status.rooms = r.rooms
     this.store.put('settings', this.status)
     const s = this.status, at = (t: number) => new Date(t).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
-    this.note(by.username, `settings: guests ${s.guests ? 'on' : 'off'}, new rooms ${s.rooms ? 'on' : 'off'}, notice ${s.notice ? `"${s.notice}"` : 'none'}${s.closingAt ? `, maintenance from ${at(s.closingAt)}` : ''}, start cash ${s.cash}, bank cap ${s.bankCap}`, now)
+    this.note(by.username, `settings: guests ${s.guests ? 'on' : 'off'}, new rooms ${s.rooms ? 'on' : 'off'}, notice ${s.notice ? `"${s.notice}"` : 'none'}${s.closingAt ? `, maintenance from ${at(s.closingAt)}` : ''}, start cash ${s.cash}, shop prices ${s.prices}%, bank cap ${s.bankCap}`, now)
     return this.settings()
   }
 

@@ -311,7 +311,8 @@ const TABS = {
     const from = time(status.noticeFrom), until = time(status.noticeUntil), closing = time(status.closingAt)
     const cashPick = el('select', {}, [800, 1500, 4000].map(n => el('option', { value: n, textContent: cash(n), selected: n === status.cash })))
     const cap = el('input', { type: 'number', min: 0, max: 9999999, value: status.bankCap })
-    return [el('form', { className: 'set', onsubmit: e => { e.preventDefault(); act('settings', { notice: notice.value, noticeFrom: fromLocal(from.value), noticeUntil: fromLocal(until.value), guests: guests.checked, rooms: rooms.checked, closingAt: fromLocal(closing.value), cash: Number(cashPick.value), bankCap: Number(cap.value) }, 'Settings saved.') } },
+    const prices = el('input', { type: 'number', min: 25, max: 400, step: 5, value: status.prices })
+    return [el('form', { className: 'set', onsubmit: e => { e.preventDefault(); act('settings', { notice: notice.value, noticeFrom: fromLocal(from.value), noticeUntil: fromLocal(until.value), guests: guests.checked, rooms: rooms.checked, closingAt: fromLocal(closing.value), cash: Number(cashPick.value), bankCap: Number(cap.value), prices: Number(prices.value) }, 'Settings saved.') } },
       el('h3', { textContent: 'Notice' }),
       el('label', {}, 'Notice on the first screen (up to 200 characters; leave empty for none)', notice),
       el('div', { className: 'bar' }, el('label', {}, 'Show from (empty: at once)', from), el('label', {}, 'Show until (empty: until removed)', until)),
@@ -321,7 +322,8 @@ const TABS = {
       el('h3', { textContent: 'Maintenance' }),
       el('div', { className: 'bar' }, el('label', {}, 'Starts at (empty: none planned). Players are told beforehand; from then no new room is made, and matches under way finish. Clear it to open the game again.', closing)),
       el('h3', { textContent: 'Money' }),
-      el('div', { className: 'bar' }, el('label', {}, 'A new room starts everyone on', cashPick), el('label', {}, 'The most a bank can hold', cap)),
+      el('div', { className: 'bar' }, el('label', {}, 'A new room starts everyone on', cashPick), el('label', {}, 'The most a bank can hold', cap), el('label', {}, 'Shop prices, in percent (100 is normal; 25 to 400)', prices)),
+      el('p', { className: 'empty', style: 'padding:0', textContent: 'Start money and prices apply to rooms made from now on. Rooms already open keep what they started with, and the daily challenge, the campaign and tournaments always use the normal prices.' }),
       el('div', {}, el('button', { className: 'go', textContent: 'Save settings' })))]
   },
 

@@ -288,6 +288,9 @@ describe('what an admin can do', () => {
     const id = book.list('dana')[0].id
     expect(book.setStatus(boss, { bankCap: 5000, cash: 4000 }, now)).toMatchObject({ bankCap: 5000, cash: 4000 })
     expect(book.setStatus(boss, { cash: 123 }, now).cash).toBe(4000)
+    expect(book.setStatus(boss, { prices: 150 }, now).prices).toBe(150)
+    expect(book.setStatus(boss, { prices: 5 }, now).prices).toBe(25)
+    expect(reopen().settings().prices).toBe(25)
     expect(await book.change(boss, id, 'bank', 6000, now)).toEqual({ ok: false, why: 'over the cap' })
     await book.change(boss, id, 'bank', 4800, now)
     book.pay([{ id, delta: 900 }], 'ROOMA', true, now)

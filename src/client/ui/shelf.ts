@@ -12,11 +12,11 @@ export const SHELF: [string, WeaponId[]][] = [
 const PIECES: Partial<Record<WeaponId, number>> = { trident: 3, scatter: 5, airburst: 7 }
 
 /** The figures printed on a shell's card: label and value, in order. */
-export function shellFacts(id: WeaponId): [string, string][] {
+export function shellFacts(id: WeaponId, cost: (base: number) => number = n => n): [string, string][] {
   const w = WEAPONS[id], n = PIECES[id], fire = id === 'ember' || id === 'napalm', out: [string, string][] = []
   if (fire) out.push(['fire', String(FIRE_DAMAGE)])
   else if (w.dmg > 0) out.push(['dmg', n ? `${n} × ${w.dmg}` : String(w.dmg)])
   out.push([w.dmg > 0 && !fire ? 'blast' : 'reach', String(w.blast)])
-  out.push(['shot', `$${Math.round(w.price / w.pack)}`])
+  out.push(['shot', `$${Math.round(cost(w.price) / w.pack)}`])
   return out
 }

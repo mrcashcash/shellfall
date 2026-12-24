@@ -26,7 +26,16 @@ export const MAPS: MapId[] = ['hills', 'islands', 'canyon', 'plains', 'peaks']
 export const MAP_NAMES: Record<MapId, string> = { hills: 'Rolling hills', islands: 'Islands', canyon: 'Canyon', plains: 'Open plains', peaks: 'High peaks' }
 export const TEAM_NAMES = ['Hawks', 'Wolves']
 export const GEAR: GearId[] = ['teleport', 'calm', 'decoy', 'mine']
-export interface Config { rounds: number; turnSecs: number; teams: boolean; map: MapId; size?: 'full' | 'compact'; cash?: number; /** shown in the public list while in the lobby */ open?: boolean; rules?: Rules; mode?: Mode; /** which campaign level this room is playing, if any */ campaign?: number | null; /** the day this room is playing as its daily challenge, if any */ daily?: string | null; /** true when the host has put their own drawn map on */ custom?: boolean; /** set when this room is one duel of a tournament */ tournament?: { code: string; round: number; slot: number }; /** false when the host wants everyone on the room's starting money, whatever their accounts hold */ bank?: boolean }
+export interface Config { rounds: number; turnSecs: number; teams: boolean; map: MapId; size?: 'full' | 'compact'; cash?: number; /** shown in the public list while in the lobby */ open?: boolean; rules?: Rules; mode?: Mode; /** which campaign level this room is playing, if any */ campaign?: number | null; /** the day this room is playing as its daily challenge, if any */ daily?: string | null; /** true when the host has put their own drawn map on */ custom?: boolean; /** set when this room is one duel of a tournament */ tournament?: { code: string; round: number; slot: number }; /** false when the host wants everyone on the room's starting money, whatever their accounts hold */ bank?: boolean; /** what the shop charges, as a percentage of the listed prices: set by the operator when the room is made, never by the host */ prices?: number }
+
+/**
+ * What something costs in this room. The operator can make the whole shop dearer or cheaper; a match played for a public
+ * table, a campaign level or a cup always pays the listed price.
+ */
+export function priced(c: Config, base: number): number {
+  const pct = c.daily || c.tournament || c.campaign != null ? 100 : c.prices ?? 100
+  return pct === 100 || base <= 0 ? base : Math.max(1, Math.round((base * pct) / 100))
+}
 /** classic: last side standing. hill: points for holding the marked ground. bare: no shop, the same kit every round. */
 export type Mode = 'classic' | 'hill' | 'flag' | 'bare' | 'range'
 export const MODES: Mode[] = ['classic', 'hill', 'flag', 'bare', 'range']
@@ -344,11 +353,11 @@ function validAim(p: Player, aim: Aim): boolean {
 }
 
 /** Buys one pack if the player can pay for it. */
-export function purchase(p: Player, item: string, banned: readonly string[] = []): boolean {
+export function purchase(p: Player, item: string, banned: readonly string[] = [], cost: (base: number) => number = n => n): boolean {
   // a loader is a way to get Heavy Slugs, so a ban on those takes it off the shelf too
   if (typeof item !== 'string' || banned.includes(item) || (item === 'loader' && banned.includes('heavy'))) return false
   if (Object.hasOwn(WEAPONS, item)) {
-    const def = WEAPONS[item as WeaponId], price = def.price
+    const def = WEAPONS[item as WeaponId], price = cost(def.price)
     if (def.price <= 0 || p.money < price) return false
     p.money -= price
     p.ammo[def.id] += def.pack
@@ -356,19 +365,21 @@ export function purchase(p: Player, item: string, banned: readonly string[] = []
     return true
   }
   if (Object.hasOwn(ITEMS, item)) {
-    const def = ITEMS[item as ItemId]
-    if (p.money < def.price) return false
-    p.money -= def.price
+    const def = ITEMS[item as ItemId], price = cost(def.price)
+    if (p.money < price) return false
+    p.money -= price
     p.items[def.id] = (p.items[def.id] ?? 0) + (def.id === 'fuel' ? FUEL_UNITS : def.pack)
-    ;(p.bought ??= []).push({ item, price: def.price })
+    ;(p.bought ??= []).push({ item, price })
     return true
   }
   if (Object.hasOwn(UPGRADES, item)) {
     const def = UPGRADES[item as UpgradeId], level = p.upgrades?.[def.id] ?? 0
-    if (level >= def.prices.length || p.money < def.prices[level]) return false
-    p.money -= def.prices[level]
+    if (level >= def.prices.length) return false
+    const price = cost(def.prices[level])
+    if (p.money < price) return false
+    p.money -= price
     p.upgrades = { ...p.upgrades, [def.id]: level + 1 }
-    ;(p.bought ??= []).push({ item, price: def.prices[level] })
+    ;(p.bought ??= []).push({ item, price })
     return true
   }
   return false
@@ -676,7 +687,7 @@ function endRound(m: Match, now: number, fx: Effect[]): void {
   m.phase = 'shop'
   m.turnEndsAt = now + SHOP_SECS * 1000
   for (const p of m.players) p.bought = []
-  for (const p of m.players) if (p.bot) for (const item of botShop(m, p.id)) purchase(p, item, rulesOf(m.config).banned)
+  for (const p of m.players) if (p.bot) for (const item of botShop(m, p.id)) purchase(p, item, rulesOf(m.config).banned, n => priced(m.config, n))
   fx.push({ e: 'state' })
 }
 
@@ -1145,7 +1156,7 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
     }
     case 'buy': {
       if (!me || m.phase !== 'shop') return 'the shop is closed'
-      if (!purchase(me, action.item, rulesOf(m.config).banned)) return 'cannot buy that'
+      if (!purchase(me, action.item, rulesOf(m.config).banned, n => priced(m.config, n))) return 'cannot buy that'
       fx.push({ e: 'state' })
       return null
     }

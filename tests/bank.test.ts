@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { SYSTEM, apply, bankOn, createMatch, publicView, type Match } from '../src/shared/match'
+import { SYSTEM, apply, bankOn, createMatch, priced, publicView, purchase, type Match } from '../src/shared/match'
+import { WEAPONS } from '../src/shared/weapons'
 import { resultOf } from '../src/shared/ranking'
 import { RoomCore, type Live, type Saved } from '../src/server/core'
 import { mergeProgress } from '../src/client/sync'
@@ -61,6 +62,29 @@ describe('a bank in a match', () => {
     ok(m, 'a', { a: 'rematch' })
     expect(m.players[0]).toMatchObject({ bank: 5600, money: 1500 })
     expect(m.players[0].stake).toBeUndefined()
+  })
+})
+
+describe('what the shop charges', () => {
+  it('follows the percentage the room was made with, and never in a match for a public table or a cup', () => {
+    const base = createMatch('ABCDE', 1).config
+    expect(priced(base, 700)).toBe(700)
+    expect(priced({ ...base, prices: 150 }, 700)).toBe(1050)
+    expect(priced({ ...base, prices: 50 }, 5)).toBe(3)
+    expect(priced({ ...base, prices: 150 }, 0)).toBe(0)
+    expect(priced({ ...base, prices: 150, daily: '2026-12-24' }, 700)).toBe(700)
+    expect(priced({ ...base, prices: 150, campaign: 0 }, 700)).toBe(700)
+    expect(priced({ ...base, prices: 150, tournament: { code: 'X', round: 0, slot: 0 } }, 700)).toBe(700)
+  })
+  it('takes the room\'s price when something is bought, and gives the same back', () => {
+    const m = createMatch('ABCDE', 1)
+    apply(m, SYSTEM, { a: 'join', id: 'a', name: 'Ann' }, 0)
+    const p = m.players[0], full = WEAPONS.heavy.price, before = p.money
+    expect(purchase(p, 'heavy', [], n => priced({ ...m.config, prices: 200 }, n))).toBe(true)
+    expect(p.money).toBe(before - full * 2)
+    expect(p.bought![p.bought!.length - 1]).toEqual({ item: 'heavy', price: full * 2 })
+    p.money = full * 2 - 1
+    expect(purchase(p, 'heavy', [], n => priced({ ...m.config, prices: 200 }, n))).toBe(false)
   })
 })
 
