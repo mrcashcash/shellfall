@@ -6,19 +6,40 @@
 <meta name="robots" content="noindex">
 <title>Admin | Shellfall</title>
 <style>
-  :root { --ink: #12151b; --panel: #1b2029; --well: #0e1116; --line: #2e3643; --text: #e7e3d8; --soft: #9aa3b0; --amber: #e8b04a; --red: #e2694f; --green: #6fcf97; }
+  :root { --ink: #12151b; --panel: #1b2029; --raise: #232a35; --well: #0e1116; --line: #2e3643; --text: #e7e3d8; --soft: #9aa3b0; --amber: #e8b04a; --red: #e2694f; --green: #6fcf97;
+    /* the narrow engineering face Windows ships, for headings and figures; plain text stays in the system face */
+    --head: Bahnschrift, 'DIN Alternate', 'Roboto Condensed', system-ui, 'Segoe UI', Arial, sans-serif; }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--ink); color: var(--text); font: 15px/1.45 system-ui, 'Segoe UI', Arial, sans-serif; }
-  header.top { display: flex; align-items: center; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 2; }
-  header.top h1 { font-size: 17px; margin: 0; letter-spacing: 0.08em; text-transform: uppercase; }
-  header.top h1 span { color: var(--amber); }
-  header.top .who { margin-inline-start: auto; color: var(--soft); font-size: 14px; }
-  nav { display: flex; flex-wrap: wrap; gap: 2px; padding: 0 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
-  nav button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--soft); padding: 10px 14px; }
-  nav button[aria-selected='true'] { color: var(--text); border-bottom-color: var(--amber); }
-  main { padding: 20px; max-width: 1180px; margin: 0 auto; }
-  h2 { font-size: 18px; margin: 0 0 12px; }
-  h3 { font-size: 14px; margin: 22px 0 8px; color: var(--soft); text-transform: uppercase; letter-spacing: 0.06em; }
+  #app { display: grid; grid-template-columns: 216px minmax(0, 1fr); min-height: 100vh; }
+  .side { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; background: var(--panel); border-inline-end: 1px solid var(--line); padding: 18px 10px 12px; overflow-y: auto; }
+  .side h1 { font: 600 19px/1 var(--head); margin: 0 8px 18px; letter-spacing: 0.02em; }
+  .side h1 span { display: block; color: var(--amber); font-size: 13px; font-weight: 400; margin-top: 5px; letter-spacing: 0.04em; }
+  nav { display: grid; gap: 1px; }
+  nav p { margin: 16px 10px 4px; font-size: 12px; color: var(--soft); }
+  nav button { display: flex; align-items: center; justify-content: space-between; width: 100%; text-align: start; border: 0; border-inline-start: 3px solid transparent; border-radius: 0 6px 6px 0; background: none; color: var(--soft); padding: 7px 10px; min-height: 36px; font-family: var(--head); font-size: 15.5px; }
+  nav button:hover:not(:disabled) { background: var(--raise); color: var(--text); }
+  nav button[aria-current='page'] { background: var(--raise); color: var(--text); border-inline-start-color: var(--amber); }
+  nav .count { background: var(--red); color: #1a0b07; font: 600 12px/18px system-ui, sans-serif; min-width: 20px; padding: 0 6px; border-radius: 99px; text-align: center; }
+  .side .foot { margin-top: auto; padding: 14px 8px 0; display: grid; gap: 8px; font-size: 13px; color: var(--soft); border-top: 1px solid var(--line); }
+  .side .foot a { color: var(--soft); }
+  .side .foot a:hover { color: var(--text); }
+  main { padding: 26px 30px 60px; max-width: 1320px; width: 100%; }
+  h2 { font: 600 26px/1.15 var(--head); margin: 0 0 18px; }
+  h3 { font: 600 17px/1.2 var(--head); margin: 30px 0 10px; }
+  dialog h2 { font-size: 20px; margin: 0; }
+  @media (max-width: 860px) {
+    #app { display: block; }
+    .side { position: static; height: auto; padding: 12px; border-inline-end: 0; border-bottom: 1px solid var(--line); }
+    .side h1 { margin-bottom: 10px; }
+    .side h1 span { display: inline; margin-inline-start: 6px; }
+    nav { display: flex; flex-wrap: wrap; gap: 2px; }
+    nav p { display: none; }
+    nav button { width: auto; border-inline-start: 0; border-bottom: 3px solid transparent; border-radius: 6px 6px 0 0; gap: 6px; }
+    nav button[aria-current='page'] { border-bottom-color: var(--amber); }
+    .side .foot { margin-top: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-top: 10px; }
+    main { padding: 18px 14px 50px; }
+  }
   input, select, button, textarea { font: inherit; color: inherit; }
   input, select, textarea { background: var(--well); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; min-height: 36px; }
   button { cursor: pointer; background: #262d39; border: 1px solid var(--line); border-radius: 6px; padding: 7px 12px; min-height: 36px; }
@@ -27,7 +48,18 @@
   button.go { background: var(--amber); border-color: var(--amber); color: #1a1405; font-weight: 600; }
   button.go:hover:not(:disabled) { background: #f0bd60; }
   button.stop { border-color: #7a3a2d; color: #f0a08d; }
-  button.small { min-height: 28px; padding: 2px 8px; font-size: 13px; }
+  button.small { min-height: 30px; padding: 3px 10px; font-size: 13.5px; }
+  button.more::after { content: ''; display: inline-block; margin-inline-start: 7px; border: 4px solid transparent; border-top-color: currentColor; border-bottom-width: 0; vertical-align: 2px; opacity: 0.7; }
+  button.more[aria-expanded='true'] { background: #303847; border-color: var(--soft); }
+  /* the list a "More" button opens: grouped, with what cannot be undone last and in red */
+  .menu { position: fixed; z-index: 6; min-width: 210px; max-height: calc(100vh - 16px); overflow-y: auto; background: var(--raise); border: 1px solid #3c4656; border-radius: 8px; padding: 5px; box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5); }
+  .menu p { margin: 0; padding: 7px 10px 3px; font-size: 12px; color: var(--soft); }
+  .menu p:not(:first-child) { border-top: 1px solid var(--line); margin-top: 5px; padding-top: 9px; }
+  .menu hr { border: 0; border-top: 1px solid var(--line); margin: 5px 0; }
+  .menu button { display: block; width: 100%; text-align: start; border: 0; background: none; border-radius: 5px; padding: 6px 10px; min-height: 32px; font-size: 14px; }
+  .menu button:hover, .menu button:focus-visible { background: #344051; outline: 0; }
+  .menu button.danger { color: #f0a08d; }
+  .menu button.danger:hover, .menu button.danger:focus-visible { background: #4a2a24; }
   :focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
   .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-bottom: 14px; }
   .bar label { display: grid; gap: 3px; font-size: 13px; color: var(--soft); }
@@ -35,11 +67,16 @@
   .bar .grow input { width: 100%; }
   .wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
   table { border-collapse: collapse; width: 100%; font-size: 14px; }
-  th, td { text-align: start; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; white-space: nowrap; }
-  th { color: var(--soft); font-weight: 500; font-size: 13px; background: #171b23; }
+  th, td { text-align: start; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; white-space: nowrap; }
+  th { color: var(--soft); font-weight: 500; font-size: 13px; background: #171b23; padding-block: 8px; }
+  tbody tr:hover td { background: #1f2530; }
+  td strong { font-weight: 600; }
   tr:last-child td { border-bottom: 0; }
   td.num, th.num { text-align: end; font-variant-numeric: tabular-nums; }
-  td.acts { display: flex; flex-wrap: wrap; gap: 4px; white-space: normal; min-width: 260px; }
+  td.acts { text-align: end; }
+  th:last-child { text-align: end; }
+  td.acts > * { margin-inline-start: 6px; }
+  td.acts > a { color: var(--amber); }
   td.words { white-space: normal; }
   code { font: 13px ui-monospace, Consolas, monospace; color: var(--soft); }
   .tag { display: inline-block; font-size: 12px; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--line); color: var(--soft); margin-inline-start: 6px; }
@@ -48,12 +85,12 @@
   .tag.gold { border-color: #7a5d22; color: var(--amber); }
   .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
   .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
-  .tile b { display: block; font-size: 26px; font-variant-numeric: tabular-nums; }
+  .tile b { display: block; font: 600 28px/1.2 var(--head); font-variant-numeric: tabular-nums; }
   .tile span { color: var(--soft); font-size: 13px; }
   .empty { color: var(--soft); padding: 18px; }
   #say { position: fixed; inset-inline: 0; bottom: 18px; margin: 0 auto; width: fit-content; max-width: 90vw; background: #262d39; border: 1px solid var(--line); border-radius: 8px; padding: 9px 16px; z-index: 5; }
   #say.bad { border-color: #7a3a2d; color: #f0a08d; }
-  #sign { max-width: 340px; margin: 12vh auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 22px; display: grid; gap: 12px; }
+  #sign { max-width: 340px; margin: 14vh auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 22px; display: grid; gap: 12px; }
   #sign label { display: grid; gap: 4px; font-size: 13px; color: var(--soft); }
   #sign p { margin: 0; color: var(--soft); font-size: 13px; }
   .set { display: grid; gap: 14px; max-width: 620px; }
@@ -69,7 +106,7 @@
   .charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
   .chart { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; position: relative; }
   .chart h4 { margin: 0; font-size: 13px; font-weight: 500; color: var(--soft); }
-  .chart b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; margin: 2px 0 8px; }
+  .chart b { display: block; font-family: var(--head); font-size: 24px; font-variant-numeric: tabular-nums; margin: 2px 0 8px; }
   .chart svg { display: block; width: 100%; height: 90px; overflow: visible; }
   .chart .bar { fill: var(--amber); }
   .chart .hit { fill: transparent; }
@@ -91,8 +128,11 @@
   <p id="signsay" role="alert"></p>
 </form>
 <div id="app" hidden>
-  <header class="top"><h1>Shellfall <span>admin</span></h1><a href="/" style="color:var(--soft)">Open the game</a><span class="who" id="who"></span><button id="out" class="small">Log out</button></header>
-  <nav id="tabs" role="tablist" aria-label="Sections"></nav>
+  <aside class="side">
+    <h1>Shellfall <span>admin panel</span></h1>
+    <nav id="tabs" aria-label="Sections"></nav>
+    <div class="foot"><span id="who"></span><a href="/">Open the game</a><button id="out" class="small">Log out</button></div>
+  </aside>
   <main id="view"></main>
 </div>
 <p id="say" role="status" hidden></p>
@@ -165,11 +205,57 @@ const td = (v, cls = '') => el('td', { className: cls }, v)
 const btn = (text, onclick, cls = 'small') => el('button', { type: 'button', className: cls, textContent: text, onclick })
 /** a button only an admin is shown */
 const adm = (...args) => (staff === 'admin' ? btn(...args) : null)
+/** one line of a menu: `it` for anyone on the staff, `admIt` for an admin only */
+const it = (text, run, danger = false) => ({ text, run, danger })
+const admIt = (...args) => (staff === 'admin' ? it(...args) : null)
+
+let openMenu = null
+function closeMenu(back = false) {
+  if (!openMenu) return
+  openMenu.pop.remove(); openMenu.btn.setAttribute('aria-expanded', 'false')
+  if (back) openMenu.btn.focus()
+  openMenu = null
+}
+/** A button that opens a list of things to do, in groups: [[title, [items]], ...]. Nothing at all if no item is left. */
+function menu(label, groups) {
+  const kept = groups.map(([title, items]) => [title, items.filter(Boolean)]).filter(g => g[1].length)
+  if (!kept.length) return null
+  const b = btn(label, e => {
+    e.stopPropagation()
+    if (openMenu?.btn === b) return closeMenu()
+    closeMenu()
+    const pop = el('div', { className: 'menu', role: 'menu', onclick: e => e.stopPropagation() }, kept.flatMap(([title, items], i) => [
+      title ? el('p', { textContent: title }) : i ? el('hr') : null,
+      ...items.map(m => el('button', { type: 'button', role: 'menuitem', className: m.danger ? 'danger' : '', textContent: m.text, onclick: () => { closeMenu(); m.run() } }))]))
+    pop.onkeydown = e => {
+      const all = [...pop.querySelectorAll('button')], at = all.indexOf(document.activeElement)
+      if (e.key === 'Escape') { e.preventDefault(); closeMenu(true) }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(at + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus() }
+      else if (e.key === 'Tab') closeMenu()
+    }
+    document.body.append(pop)
+    // under the button and in line with its end; above it when there is no room below
+    const r = b.getBoundingClientRect(), h = pop.offsetHeight, w = pop.offsetWidth
+    pop.style.top = Math.max(8, r.bottom + 4 + h > innerHeight && r.top - 4 - h > 0 ? r.top - 4 - h : Math.min(r.bottom + 4, innerHeight - h - 8)) + 'px'
+    pop.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px'
+    openMenu = { btn: b, pop }
+    b.setAttribute('aria-expanded', 'true')
+    pop.querySelector('button').focus({ preventScroll: true })
+  }, 'small more')
+  b.setAttribute('aria-haspopup', 'menu'); b.setAttribute('aria-expanded', 'false')
+  return b
+}
+document.addEventListener('click', () => closeMenu())
+addEventListener('resize', () => closeMenu())
+addEventListener('scroll', e => { if (openMenu && !openMenu.pop.contains(e.target)) closeMenu() }, true)
+/** the number of reports waiting, beside "Reports" in the list of sections */
+const waiting = n => { const c = $('reportCount'); if (c) { c.textContent = n; c.hidden = !n } }
 
 const TABS = {
   Overview: async () => {
     const [o, { days }] = await Promise.all([api('overview'), api('daily')])
     $('who').textContent = 'Logged in as ' + o.me + (o.role === 'mod' ? ' (moderator)' : '')
+    waiting(o.counts.reports)
     const tile = (n, label) => el('div', { className: 'tile' }, el('b', { textContent: n }), el('span', { textContent: label }))
     return [
       el('h3', { textContent: 'Right now' }), el('div', { className: 'tiles' }, tile(o.rooms.live, 'rooms in use'), tile(o.rooms.playing, 'matches under way'), tile(o.rooms.people, 'people in rooms'), tile(o.maps.reported, 'reported maps to look at'), tile(o.counts.reports, 'player reports to look at')),
@@ -221,20 +307,26 @@ const TABS = {
       td([el('strong', { textContent: a.username }), a.role !== 'user' && el('span', { className: 'tag gold', textContent: a.role === 'mod' ? 'moderator' : 'admin' }), a.disabled && el('span', { className: 'tag bad', textContent: 'off' }), a.mustChange && el('span', { className: 'tag', textContent: 'password not yet their own' }), a.banned && el('span', { className: 'tag bad', textContent: 'banned' }), a.muted && el('span', { className: 'tag bad', textContent: 'muted' })]),
       td(el('code', { textContent: a.id })), td(cash(a.bank), 'num'), td(ago(a.lastLogin)), td(String(a.sessions), 'num'), td(a.savedAt ? ago(a.savedAt) : 'never'), td(new Date(a.created).toLocaleDateString()),
       td([
-        adm('Password', async () => { const r = await ask('New password for ' + a.username, [{ name: 'value', label: 'Password (at least 6, or 10 for staff). Every device is logged out, and they are asked to choose their own.', value: randomPassword(), max: 128, min: 6 }]); if (r) change(a, 'password', r.value, 'Password for ' + a.username + ' is now: ' + r.value) }),
-        btn('Bank history', () => history(a)),
-        adm('Add funds', async () => { const r = await ask('Add funds to ' + a.username + ' (bank now ' + cash(a.bank) + ')', [{ name: 'value', label: 'Money to add. A minus takes money away.', type: 'number', value: 1000 }], 'Add funds'); if (r) change(a, 'fund', Number(r.value), Number(r.value) < 0 ? 'Money taken from ' + a.username + '.' : cash(r.value) + ' added to ' + a.username + '.') }, 'small go'),
-        adm('Bank', async () => { const r = await ask('Bank of ' + a.username, [{ name: 'value', label: 'Money', type: 'number', value: a.bank }]); if (r) change(a, 'bank', Number(r.value), 'Bank set.') }),
-        adm('Role', async () => { const r = await ask('Role of ' + a.username, [{ name: 'value', label: 'Role', options: ['user', 'mod', 'admin'], value: a.role }]); if (r && r.value !== a.role) change(a, 'role', r.value, 'Role changed.') }),
-        adm(a.disabled ? 'Switch on' : 'Switch off', () => change(a, a.disabled ? 'enable' : 'disable', null, a.disabled ? 'Account switched on.' : 'Account switched off and logged out.')),
-        adm('Log out', () => change(a, 'signout', null, a.username + ' is logged out everywhere.')),
-        adm('Progress', async () => { try { const { data } = await api('accounts/' + a.id + '/progress'); showProgress(a, data) } catch (e) { say(e.message, true) } }),
-        ...orderButtons(a.id, a.username, a.banned, a.muted),
-        adm('Delete', async () => { if (await sure('Delete ' + a.username + ' for good? Their money, saved progress and records go too.', 'Delete account')) change(a, 'delete', null, 'Account deleted.') }, 'small stop'),
+        adm('Add funds', async () => { const r = await ask('Add funds to ' + a.username + ' (bank now ' + cash(a.bank) + ')', [{ name: 'value', label: 'Money to add. A minus takes money away.', type: 'number', value: 1000 }], 'Add funds'); if (r) change(a, 'fund', Number(r.value), Number(r.value) < 0 ? 'Money taken from ' + a.username + '.' : cash(r.value) + ' added to ' + a.username + '.') }),
+        menu('More', [
+          ['Money', [
+            it('Bank history', () => history(a)),
+            admIt('Set the bank to a figure', async () => { const r = await ask('Bank of ' + a.username, [{ name: 'value', label: 'The bank will hold exactly this', type: 'number', value: a.bank }]); if (r) change(a, 'bank', Number(r.value), 'Bank set.') }),
+          ]],
+          ['Account', [
+            admIt('Reset password', async () => { const r = await ask('New password for ' + a.username, [{ name: 'value', label: 'Password (at least 6, or 10 for staff). Every device is logged out, and they are asked to choose their own.', value: randomPassword(), max: 128, min: 6 }]); if (r) change(a, 'password', r.value, 'Password for ' + a.username + ' is now: ' + r.value) }),
+            admIt('Change role', async () => { const r = await ask('Role of ' + a.username, [{ name: 'value', label: 'Role', options: ['user', 'mod', 'admin'], value: a.role }]); if (r && r.value !== a.role) change(a, 'role', r.value, 'Role changed.') }),
+            admIt('Saved progress', async () => { try { const { data } = await api('accounts/' + a.id + '/progress'); showProgress(a, data) } catch (e) { say(e.message, true) } }),
+            admIt('Log out everywhere', () => change(a, 'signout', null, a.username + ' is logged out everywhere.')),
+            admIt(a.disabled ? 'Switch on' : 'Switch off', () => change(a, a.disabled ? 'enable' : 'disable', null, a.disabled ? 'Account switched on.' : 'Account switched off and logged out.')),
+          ]],
+          ['Keeping order', orderItems(a.id, a.username, a.banned, a.muted)],
+          ['', [admIt('Delete account', async () => { if (await sure('Delete ' + a.username + ' for good? Their money, saved progress and records go too.', 'Delete account')) change(a, 'delete', null, 'Account deleted.') }, true)]],
+        ]),
       ], 'acts')))
     return [
       el('form', { className: 'bar', onsubmit: e => { e.preventDefault(); TABS.Accounts.q = find.value; show('Accounts') } }, el('label', { className: 'grow' }, 'Find', find), el('button', { textContent: 'Search' }), adm('New account', create, 'go'), adm('Many accounts', many, '')),
-      table(['Username', 'Id', '#Bank', 'Last login', '#Devices', 'Progress saved', 'Created', 'Actions'], rows, 'No accounts yet. Make the first with "New account": there is no way for players to sign up themselves.'),
+      table(['Username', 'Id', '#Bank', 'Last login', '#Devices', 'Progress saved', 'Created', ''], rows, 'No accounts yet. Make the first with "New account": there is no way for players to sign up themselves.'),
     ]
   },
 
@@ -245,18 +337,20 @@ const TABS = {
     const rows = players.map(p => el('tr', {},
       td([el('strong', { textContent: p.name }), p.username ? el('span', { className: 'tag good', textContent: 'account ' + p.username }) : el('span', { className: 'tag', textContent: 'guest' }), p.banned && el('span', { className: 'tag bad', textContent: 'banned' }), p.muted && el('span', { className: 'tag bad', textContent: 'muted' })]),
       td(el('code', { textContent: p.id })), td(String(p.level), 'num'), td(String(p.rating), 'num'), td(String(p.played), 'num'), td(String(p.won), 'num'), td(String(p.ranked), 'num'), td(ago(p.seen)),
-      td([
-        adm('Rating', async () => { const r = await ask('Rating of ' + p.name, [{ name: 'value', label: 'Rating (1000 is where everyone starts)', type: 'number', value: p.rating }]); if (r) on(p, 'rating', Number(r.value), 'Rating set.') }),
-        adm('Experience', async () => { const r = await ask('Experience of ' + p.name + ' (level ' + p.level + ')', [{ name: 'value', label: 'Experience points. The level follows from them.', type: 'number', value: p.xp }]); if (r) on(p, 'xp', Number(r.value), 'Experience set.') }),
-        btn('Rename', async () => { const r = await ask('Name shown for ' + p.name, [{ name: 'value', label: 'Name on the tables', value: p.name, max: 24 }]); if (r) on(p, 'rename', r.value, 'Renamed on the tables.') }),
-        ...orderButtons(p.id, p.name, p.banned, p.muted),
-        adm('Erase records', async () => { if (await sure('Erase the rating, table entries and name of ' + p.name + '? This cannot be undone.', 'Erase')) on(p, 'erase', null, 'Records erased.') }, 'small stop'),
-      ], 'acts')))
-    const held = (list, lift) => list.map(b => el('tr', {}, td([el('code', { textContent: b.id }), b.username && el('span', { className: 'tag', textContent: b.username })]), td(b.why || '-', 'words'), td(b.by), td(when(b.at)), td(b.until ? when(b.until) : 'until lifted'), td(lift(b))))
+      td(menu('Actions', [
+        ['On the tables', [
+          it('Rename', async () => { const r = await ask('Name shown for ' + p.name, [{ name: 'value', label: 'Name on the tables', value: p.name, max: 24 }]); if (r) on(p, 'rename', r.value, 'Renamed on the tables.') }),
+          admIt('Set rating', async () => { const r = await ask('Rating of ' + p.name, [{ name: 'value', label: 'Rating (1000 is where everyone starts)', type: 'number', value: p.rating }]); if (r) on(p, 'rating', Number(r.value), 'Rating set.') }),
+          admIt('Set experience', async () => { const r = await ask('Experience of ' + p.name + ' (level ' + p.level + ')', [{ name: 'value', label: 'Experience points. The level follows from them.', type: 'number', value: p.xp }]); if (r) on(p, 'xp', Number(r.value), 'Experience set.') }),
+        ]],
+        ['Keeping order', orderItems(p.id, p.name, p.banned, p.muted)],
+        ['', [admIt('Erase records', async () => { if (await sure('Erase the rating, table entries and name of ' + p.name + '? This cannot be undone.', 'Erase')) on(p, 'erase', null, 'Records erased.') }, true)]],
+      ]), 'acts')))
+    const held = (list, lift) => list.map(b => el('tr', {}, td([el('code', { textContent: b.id }), b.username && el('span', { className: 'tag', textContent: b.username })]), td(b.why || '-', 'words'), td(b.by), td(when(b.at)), td(b.until ? when(b.until) : 'until lifted'), td(lift(b), 'acts')))
     const banRows = held(bans, b => btn('Lift ban', () => act('players/' + b.id, { action: 'unban' }, 'Ban lifted.'))), muteRows = held(mutes, b => btn('Lift mute', () => act('players/' + b.id, { action: 'unmute' }, 'Mute lifted.')))
     return [
       el('form', { className: 'bar', onsubmit: e => { e.preventDefault(); TABS.Players.q = find.value; show('Players') } }, el('label', { className: 'grow' }, 'Find', find), el('button', { textContent: 'Search' })),
-      table(['Name', 'Id', '#Level', '#Rating', '#Played', '#Won', '#Rated', 'Last seen', 'Actions'], rows, 'Nobody has finished a match yet.'),
+      table(['Name', 'Id', '#Level', '#Rating', '#Played', '#Won', '#Rated', 'Last seen', ''], rows, 'Nobody has finished a match yet.'),
       el('h3', { textContent: 'Bans' }), table(['Who', 'Why', 'By', 'When', 'Ends', ''], banRows, 'Nobody is banned.'),
       el('h3', { textContent: 'Mutes (may play, may not chat)' }), table(['Who', 'Why', 'By', 'When', 'Ends', ''], muteRows, 'Nobody is muted.'),
     ]
@@ -267,12 +361,13 @@ const TABS = {
     const rows = rooms.map(r => el('tr', {},
       td([el('strong', { textContent: r.code }), r.open && el('span', { className: 'tag good', textContent: 'listed' })]), td(r.host || '-'), td(r.phase === 'lobby' ? 'lobby' : r.phase === 'over' ? 'finished' : 'round ' + Math.min(r.rounds, r.round + 1) + ' of ' + r.rounds), td(r.mode),
       td(String(r.people), 'num'), td(String(r.players), 'num'), td(ago(r.at)),
-      td([el('a', { href: '/r/' + r.code, target: '_blank', rel: 'noopener', textContent: 'Watch', style: 'color:var(--amber);align-self:center' }), btn('People', () => peopleBox(r.code)), btn('Message', async () => { const a = await ask('Message to room ' + r.code, [{ name: 'text', label: 'Shown in the room\'s chat as from Admin', max: 200 }], 'Send'); if (a) act('rooms/' + r.code + '/say', { text: a.text }, 'Message sent.') }), btn('Close room', async () => { if (await sure('Close room ' + r.code + '? Everyone in it is sent back to the first screen.', 'Close room')) act('rooms/' + r.code + '/close', {}, 'Room closed.') }, 'small stop')], 'acts')))
-    return [el('div', { className: 'bar' }, btn('Refresh', () => show('Rooms'), '')), table(['Room', 'Host', 'Stage', 'Mode', '#People here', '#Seats taken', 'Last news', 'Actions'], rows, 'No room is in use.')]
+      td([el('a', { href: '/r/' + r.code, target: '_blank', rel: 'noopener', textContent: 'Watch' }), btn('People', () => peopleBox(r.code)), btn('Message', async () => { const a = await ask('Message to room ' + r.code, [{ name: 'text', label: 'Shown in the room\'s chat as from Admin', max: 200 }], 'Send'); if (a) act('rooms/' + r.code + '/say', { text: a.text }, 'Message sent.') }), btn('Close room', async () => { if (await sure('Close room ' + r.code + '? Everyone in it is sent back to the first screen.', 'Close room')) act('rooms/' + r.code + '/close', {}, 'Room closed.') }, 'small stop')], 'acts')))
+    return [el('div', { className: 'bar' }, btn('Refresh', () => show('Rooms'), '')), table(['Room', 'Host', 'Stage', 'Mode', '#People here', '#Seats taken', 'Last news', ''], rows, 'No room is in use.')]
   },
 
   Reports: async () => {
     const { reports } = await api('reports')
+    waiting(reports.filter(r => !r.done).length)
     const settle = (r, what) => act('reports/' + r.n, { what }, 'Report settled.')
     const rows = reports.map(r => el('tr', {}, td(when(r.at)), td(el('code', { textContent: r.room })), td(r.byName || r.by), td([el('strong', { textContent: r.targetName || r.target }), el('code', { textContent: ' ' + r.target })]), td(r.reason || '-', 'words'),
       td(r.done ? r.done.what + ' by ' + r.done.by : [
@@ -281,7 +376,7 @@ const TABS = {
         btn('Mute', async () => { if (await order('mute', r.target, r.targetName)) settle(r, 'muted') }, 'small stop'),
         btn('Dismiss', () => settle(r, 'dismissed')),
       ], r.done ? '' : 'acts')))
-    return [el('p', { className: 'empty', style: 'padding:0 0 10px', textContent: 'Players send these from the chat box in a room. Open ones come first.' }), table(['When', 'Room', 'From', 'About', 'What happened', 'Actions'], rows, 'No reports.')]
+    return [el('p', { className: 'empty', style: 'padding:0 0 10px', textContent: 'Players send these from the chat box in a room. Open ones come first.' }), table(['When', 'Room', 'From', 'About', 'What happened', ''], rows, 'No reports.')]
   },
 
   Matches: async () => {
@@ -300,7 +395,7 @@ const TABS = {
         td(String(m.likes), 'num'), td(String(m.reports), 'num'), td(new Date(m.at).toLocaleDateString()),
         td([m.reports > 0 && btn('Keep, clear reports', () => act('maps/' + m.code + '/keep', {}, 'Map kept.')), btn('Remove', async () => { if (await sure('Remove this map for good?', 'Remove map')) act('maps/' + m.code + '/remove', {}, 'Map removed.') }, 'small stop')], 'acts'))
     })
-    return [el('p', { className: 'empty', style: 'padding:0 0 10px', textContent: total + ' shared maps in all. Reported ones come first.' }), table(['', 'Name', 'Code', 'Owner', '#Likes', '#Open reports', 'Shared', 'Actions'], rows, 'No map has been shared.')]
+    return [el('p', { className: 'empty', style: 'padding:0 0 10px', textContent: total + ' shared maps in all. Reported ones come first.' }), table(['', 'Name', 'Code', 'Owner', '#Likes', '#Open reports', 'Shared', ''], rows, 'No map has been shared.')]
   },
 
   Settings: async () => {
@@ -403,6 +498,8 @@ function chart(title, days, key) {
   return el('div', { className: 'chart' }, el('h4', { textContent: title }), el('b', { textContent: total.toLocaleString('en-US') }), tip, g)
 }
 const ADMIN_TABS = ['Settings', 'Export']
+/** the sections, grouped by what they are about */
+const NAV = [['', ['Overview']], ['People', ['Accounts', 'Players', 'Reports']], ['The game', ['Rooms', 'Matches', 'Maps']], ['Running it', ['Settings', 'Export', 'Log']]]
 const LASTS = { '1 hour': 1, '1 day': 24, '1 week': 168, '30 days': 720, 'until lifted': 0 }
 /** Asks how long and why, then bans or mutes. Gives true if it was done. */
 async function order(kind, id, name) {
@@ -411,10 +508,10 @@ async function order(kind, id, name) {
   if (!r) return false
   try { await api('players/' + id, { action: kind, value: r.value, hours: LASTS[r.hours] }); say(name + (mute ? ' is muted.' : ' is banned.')); return true } catch (e) { say(e.message, true); return false }
 }
-/** The ban and mute buttons for one person, as they stand. */
-const orderButtons = (id, name, banned, muted) => [
-  banned ? btn('Lift ban', () => act('players/' + id, { action: 'unban' }, 'Ban lifted.')) : btn('Ban', async () => { if (await order('ban', id, name)) show(tab) }, 'small stop'),
-  muted ? btn('Lift mute', () => act('players/' + id, { action: 'unmute' }, 'Mute lifted.')) : btn('Mute', async () => { if (await order('mute', id, name)) show(tab) }, 'small stop'),
+/** The ban and mute lines of a menu for one person, as they stand. */
+const orderItems = (id, name, banned, muted) => [
+  banned ? it('Lift ban', () => act('players/' + id, { action: 'unban' }, 'Ban lifted.')) : it('Ban', async () => { if (await order('ban', id, name)) show(tab) }, true),
+  muted ? it('Lift mute', () => act('players/' + id, { action: 'unmute' }, 'Mute lifted.')) : it('Mute', async () => { if (await order('mute', id, name)) show(tab) }, true),
 ]
 function chatBox(r) {
   const box = el('dialog', {}, el('h2', { textContent: 'Chat in room ' + r.room + ' before the report' }), el('pre', { textContent: r.chat.length ? r.chat.join('\n') : 'Nobody had said anything.' }), el('div', { className: 'row' }, btn('Close', () => box.close(), '')))
@@ -435,7 +532,8 @@ async function peopleBox(code) {
 let tab = 'Overview'
 async function show(name) {
   tab = name
-  for (const b of $('tabs').children) b.setAttribute('aria-selected', String(b.textContent === name))
+  closeMenu()
+  for (const b of $('tabs').querySelectorAll('button')) b.setAttribute('aria-current', b.dataset.tab === name ? 'page' : 'false')
   try { const kids = await TABS[name](); if (tab === name) $('view').replaceChildren(el('h2', { textContent: name }), ...kids) }
   catch (e) { if (session) $('view').replaceChildren(el('p', { className: 'empty', textContent: e.message })) }
 }
@@ -448,7 +546,14 @@ function signOut() {
 async function enter() {
   try { staff = (await api('overview')).role } catch { return signOut() }
   $('sign').hidden = true; $('app').hidden = false
-  $('tabs').replaceChildren(...Object.keys(TABS).filter(name => staff === 'admin' || !ADMIN_TABS.includes(name)).map(name => el('button', { type: 'button', role: 'tab', textContent: name, onclick: () => show(name) })))
+  $('tabs').replaceChildren(...NAV.flatMap(([title, names]) => {
+    const open = names.filter(name => staff === 'admin' || !ADMIN_TABS.includes(name))
+    return [title && open.length ? el('p', { textContent: title }) : null, ...open.map(name => {
+      const b = el('button', { type: 'button', onclick: () => show(name) }, name, name === 'Reports' ? el('span', { className: 'count', id: 'reportCount', hidden: true }) : null)
+      b.dataset.tab = name
+      return b
+    })].filter(Boolean)
+  }))
   show('Overview')
 }
 $('sign').onsubmit = async e => {
