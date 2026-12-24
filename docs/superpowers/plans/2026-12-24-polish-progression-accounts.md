@@ -4,7 +4,7 @@
 
 **Goal:** Carry the game from "works and looks good" to "feels finished": check what was never seen, give every screen art, give players a level and a profile that follow their account, teach the shop in the first match, and get ready to go live.
 
-**Architecture:** Rules and numbers stay in `src/shared` as pure functions with tests. Anything a player could gain from faking (experience, level, friends) is decided on the server from the match result the room already reports. Everything saved per player goes through one small seam (`who()` on the server, `saved` on the client) so it works with today's anonymous device id and switches to the account id when the login system lands, without touching the features built on it.
+**Architecture:** Rules and numbers stay in `src/shared` as pure functions with tests. Anything a player could gain from faking (experience, level, friends) is decided on the server from the match result the room already reports, and kept in the `Records` object under the player's 16-hex id, which is the same shape for a guest and for an account. Small client-trusted data rides on the login system's own sync of `localStorage` keys.
 
 **Tech Stack:** TypeScript, Vite, Three.js, Vitest, Cloudflare Workers + Durable Objects (SQLite). Pictures: the local image generator (AI-generated, said so wherever they are described).
 
@@ -23,26 +23,25 @@
 - Leans realistic where a visual choice is open; tanks must stay easy to tell apart.
 - Pictures are generated locally, ordinary subjects only, shrunk to WebP in `public/art`, and added to `tests/art.test.ts`.
 
-## What the other session owns, and the seam between us
+## What the other session owns, and how this plan sits on it
 
-The login, admin panel and saved user data are built by the session "Admin panel and user login". On 2026-12-24 that work was not in this repository (no branch, no files), and a question about its interface was sent to that session; its answer replaces the assumptions below.
+The login, admin panel and saved user data are built by the session "Admin panel and user login", in this same folder and branch. Its design was settled on 2026-12-24 and its code was not yet written; the names below are what it said it will build, and it will send a note with the final names when its commit lands.
 
-**This plan does not build:** sign-up, sign-in, passwords, sessions, the admin panel, or the user table.
+**This plan does not build:** accounts, sign-in, passwords, sessions, bans, the bank, the admin panel, or the syncing of saved data.
 
-**This plan assumes only this much, and isolates it in two files:**
+**What that session provides, and how this plan uses it:**
 
-| Need | Today | After login lands |
+| Its part | What it is | Used here for |
 |---|---|---|
-| Who is this request from? | 16-hex id hashed from the device token (`src/client/net.ts` `token()`, `myId()`) | the account's user id, with the device id kept as a guest fallback |
-| Where is per-player data kept? | browser `localStorage` (`src/client/progress.ts`) plus the `Records` object for ratings | the login system's user store, reached through its own call |
-| Can a guest still play? | yes | assumed yes; if not, Task 2's fallback path is deleted |
+| Identity | Accounts are made only by an admin. A session token is sent beside the device token (`auth()` → `{ token, session? }`); the server resolves it to a fixed 16-hex account id, the same shape as a guest's id. Guests still play. | Every server table in this plan is keyed by that 16-hex id, so it works for guests and accounts with no change. |
+| No carry-over | A guest's device id is **not** linked to the account; table records do not move. | A new account starts at level 1. Experience earned as a guest stays with the guest id. |
+| Saved data | The client keeps writing `localStorage`; `src/client/account.ts` pushes an allow-list of keys (`SYNC_KEYS` in `src/shared/account.ts`) and merges them on login by rules in `src/client/sync.ts`. | Client-trusted data added here (tutorial step) is one new `shellfall.*` key, added to `SYNC_KEYS` with a merge rule. |
+| Bank | Logged-in players bring their bank into ordinary rooms; a banked match is not ranked. | Experience is still given for banked matches. The tutorial match and campaign levels are set up with `bank: false`. |
+| Admin | `/admin`, a standalone page. | Task 9 adds one read route the panel can call for a player's level and experience. |
 
-**Open questions for that session (block Tasks 2, 9, 10 in their account-backed form only):**
-1. The user id format, and how the server reads it from a request and from the room socket's `hello`.
-2. The call to read and write a JSON blob of per-user game data, and its size limit.
-3. Whether a device id is linked to the account at first sign-in, so ratings and records already earned move over.
-4. Which files it edits, so both sessions do not rewrite `src/server/index.ts`, `src/client/ui/home.ts`, `style.css` or the language files at the same time. Rule until answered: this plan adds new files and appends to shared ones; it does not reorder or reformat them.
-5. Whether the admin panel should show level, experience and friends, in which case Task 9 exposes a read function for it.
+**Files that session is changing — not to be edited by this plan until its commit is pushed:** `src/server/index.ts`, `room.ts`, `core.ts`, `records.ts`, `directory.ts`, `replays.ts`, `src/shared/match.ts`, `types.ts`, `protocol.ts`, `ranking.ts`, `wrangler.jsonc`, `src/client/net.ts`, `main.ts`, `ui/home.ts`, `ui/lobby.ts`, the language files, `style.css`. Translation keys prefixed `account.*` and migration tag `v6` are its own. This plan adds no Durable Object, so it needs no migration tag.
+
+**Still needed from that session (asked on 2026-12-24):** a server-side way to tell whether a 16-hex id is an account and to read its username, for the friends list in Task 11.
 
 ## Corrections to the improvement list
 
@@ -50,7 +49,7 @@ Reading the code for this plan showed three items on the list already exist, so 
 
 ## Review Focus
 
-1. A signed-in player's local progress and their account's progress disagree (two devices) → both are kept by taking the better of each: highest stars per level, union of medals, highest counters. Nothing is lost. (Task 2 test)
+1. A signed-in player's tutorial step on this device and on their account disagree → the further step wins, so nobody is sent back through steps they finished. (Task 2 test; the merge of stars, medals and records is the login session's)
 2. A client reports a fake match result or asks for experience directly → no experience is given; only the room's own result reaches `Records`. (Task 9 test)
 3. A match against bots only → half experience, and none at all if the player left before it ended. (Task 8 test)
 4. A new player closes the tab mid-tutorial → next visit resumes at the same step and the normal game is never blocked. (Task 13 test)
@@ -77,36 +76,25 @@ Expected: a written list in the final message of what was seen working, what was
 
 ## Phase B — The seam to accounts
 
-### Task 2: One place that knows who the player is and where their data lives
+### Task 2: Hook new saved data into the account sync
+
+**Starts after the login session's commit is pushed.**
 
 **Files:**
-- Create: `src/shared/merge.ts`, `src/client/saved.ts`, `src/server/who.ts`
-- Modify: `src/client/progress.ts`, `src/client/looks.ts` (read and write through `saved`)
-- Test: `tests/merge.test.ts`, `tests/saved.test.ts`
+- Modify: `src/shared/account.ts` (`SYNC_KEYS` gains `'shellfall.tutorial'`), `src/client/sync.ts` (its merge rule), the login session's sync test
+- Test: the added cases in that test file
 
 **Interfaces:**
-- Produces: `interface Progress { campaign: number[]; medals: string[]; record: { played: number; won: number }; daily: { day: string; best: number } | null; weekly: { day: string; best: number } | null; coached: boolean }`
-- Produces: `mergeProgress(a: Progress, b: Progress): Progress` in `src/shared/merge.ts`
-- Produces: `saved.read(): Progress`, `saved.write(p: Partial<Progress>): void`, `saved.adopt(remote: Progress): Progress` in `src/client/saved.ts`. `adopt` merges the account's copy with the local one, stores the result locally and returns it; the login session's client code calls it once after sign-in and uploads what it returns.
-- Produces: `who(req: Request, body?: { token?: string }): Promise<{ id: string; account: boolean }>` in `src/server/who.ts`. Today it returns the hashed device id with `account: false`. The login session replaces its body; every route in this plan calls it and nothing else.
+- Consumes: `SYNC_KEYS` and the merge function of `src/client/sync.ts`, with whatever final names that session's note gives.
+- Produces: the rule "the further step wins" for `shellfall.tutorial`, where steps are ordered as `STEPS` in `src/shared/tutorial.ts` and `'done'` is last.
 
-- [ ] **Step 1: Write the failing tests**
+- [ ] **Step 1:** Add failing cases: local `'buy'` and account `'fire'` merge to `'buy'`; `'done'` beats every step; an unknown value loses to any known one; the key is in `SYNC_KEYS`.
+- [ ] **Step 2:** Run that test file. Expected: FAIL on the new cases only.
+- [ ] **Step 3:** Add the key and the rule.
+- [ ] **Step 4:** Run it and the full suite. Expected: PASS.
+- [ ] **Step 5:** In the browser, sign in on a profile with the tutorial half done, clear local storage, sign in again and see the tutorial resume at the same step. Commit `Sync the tutorial step with the account`.
 
-```ts
-it('keeps the better of each', () => {
-  const a = { campaign: [3, 1], medals: ['first'], record: { played: 4, won: 1 }, daily: { day: 'd1', best: 50 }, weekly: null, coached: false }
-  const b = { campaign: [2, 2, 1], medals: ['sharp', 'first'], record: { played: 2, won: 2 }, daily: { day: 'd1', best: 80 }, weekly: null, coached: true }
-  expect(mergeProgress(a, b)).toEqual({ campaign: [3, 2, 1], medals: ['first', 'sharp'], record: { played: 4, won: 2 }, daily: { day: 'd1', best: 80 }, weekly: null, coached: true })
-})
-it('keeps the newer day when the days differ', () => { /* daily d2 beats d1 whatever the score */ })
-it('is the same whichever way round', () => { expect(mergeProgress(a, b)).toEqual(mergeProgress(b, a)) })
-it('treats damaged input as empty', () => { /* campaign: 'x', medals: [1, null] → [], [] */ })
-```
-
-- [ ] **Step 2:** Run `npx vitest run tests/merge.test.ts tests/saved.test.ts`. Expected: FAIL, module not found.
-- [ ] **Step 3:** Implement the three files. `saved` reads the same `shellfall.*` keys `progress.ts` reads today, so no player loses anything on upgrade. `progress.ts` keeps its exported function names and becomes thin readers of `saved.read()`.
-- [ ] **Step 4:** Run the two tests and the full suite. Expected: PASS, and the existing `tests/looks.test.ts` and `tests/achievements.test.ts` unchanged and green.
-- [ ] **Step 5:** Commit `Put saved progress and player identity behind one seam`.
+Review Focus 1 (two devices disagree) is that session's merge rules; this task only adds one rule to them.
 
 ---
 
@@ -226,15 +214,15 @@ expect(levelOf(-5).level).toBe(1)
 ### Task 9: The server keeps experience
 
 **Files:**
-- Modify: `src/server/records.ts` (table `progress`, write in `write(r)`, route `GET /progress`), `src/server/index.ts` (append route `GET /api/me`), `src/shared/ranking.ts` (`MatchResult` players gain `finished: boolean`)
+- Modify: `src/server/records.ts` (table `progress`, write in `write(r)`, route `GET /progress?id=` which the admin panel may also call), `src/server/index.ts` (append route `POST /api/me`), `src/shared/ranking.ts` (`MatchResult` players gain `finished: boolean`)
 - Test: `tests/progressStore.test.ts`, additions to `tests/ranking.test.ts`
 
 **Interfaces:**
-- Consumes: `xpFor`, `levelOf` (Task 8); `who()` (Task 2).
-- Produces: `GET /api/me` → `{ id, account, xp, level, into, need, rating, played, won, met: { id: string; name: string; last: number; games: number }[] }`
+- Consumes: `xpFor`, `levelOf` (Task 8); the login session's resolution of `{ token, session? }` to a 16-hex id, as the existing token routes use it after its commit.
+- Produces: `POST /api/me` with body `auth()` → `{ id, xp, level, into, need, rating, played, won, met: { id: string; name: string; last: number; games: number }[] }`
 - Produces: table `progress (id TEXT PRIMARY KEY, xp INTEGER NOT NULL DEFAULT 0)` and `met (id TEXT NOT NULL, other TEXT NOT NULL, name TEXT NOT NULL, games INTEGER NOT NULL, last INTEGER NOT NULL, PRIMARY KEY (id, other))`
 
-- [ ] **Step 1:** Tests: a reported result adds exactly `xpFor(...)` to each human in it and nothing to bots; reporting the same match number twice adds once; a player with a record but no `progress` row starts from `played * 40 + won * 60`; `met` gains one row per pair of humans and counts repeat games; the public Worker has no route that writes experience.
+- [ ] **Step 1:** Tests: a reported result adds exactly `xpFor(...)` to each human in it and nothing to bots; reporting the same match number twice adds once; a player with a record but no `progress` row starts from `played * 40 + won * 60`; a banked match gives experience though it is not ranked; `met` gains one row per pair of humans and counts repeat games; the public Worker has no route that writes experience.
 - [ ] **Step 2:** Fail, implement, pass. The write happens inside the existing `transactionSync`.
 - [ ] **Step 3:** `forget` (erase my records) also deletes the player's `progress` and `met` rows, both directions; add that to its existing test.
 - [ ] **Step 4:** Commit `Keep experience and recent opponents on the server`.
@@ -246,23 +234,23 @@ expect(levelOf(-5).level).toBe(1)
 - Modify: `src/client/ui/home.ts` (level badge beside the name field; a "Profile" tile on the More tab), `src/client/ui/menu.ts` (`TILES.more` gains `'profile'`), `src/client/ui/scoreboard.ts` (experience gained and a level-up line), `src/client/main.ts`, `tests/menu.test.ts`, language files, `public/art/menu/profile.webp`
 
 **Interfaces:**
-- Consumes: `GET /api/me` (Task 9), `portrait()` (Task 3), `headline()` slot (Task 6).
+- Consumes: `POST /api/me` (Task 9), `account()` from `src/client/account.ts`, `portrait()` (Task 3), `headline()` slot (Task 6).
 - Produces: `profileScreen(act: { back(): void; invite(id: string): void }): HTMLElement`
 
 - [ ] **Step 1:** Update `tests/menu.test.ts` for the new tile and its strings in both languages; add a test of a pure `levelBar(xp)` → `{ percent, label }`.
 - [ ] **Step 2:** Fail, implement.
-- [ ] **Step 3:** The page: name and level with a progress bar; rating, played, won; medals grid (Task 5); what unlocks next; "Played with" — the last 20 people, each with games together and an "Invite" button that creates a room and copies its link. When signed out it says progress is kept on this device and offers sign-in (the button is the login session's; until it exists the line is omitted).
+- [ ] **Step 3:** The page: name and level with a progress bar; rating, played, won; medals grid (Task 5); what unlocks next; "Played with" — the last 20 people, each with games together and an "Invite" button that creates a room and copies its link. When signed out it says the level belongs to this device and that an account keeps it everywhere; when signed in it shows the username and bank from `account()`.
 - [ ] **Step 4:** Results screen shows "+N experience" and, on a level-up, the new level and what it opened.
 - [ ] **Step 5:** Browser check; commit `Add the profile page and levels on screen`.
 
 ### Task 11: Friends (needs accounts)
 
-**Blocked until the login session answers questions 1–3.** A friend list is only meaningful for accounts; for guests the "Played with" list of Task 10 stands in.
+**Needs the login session's account lookup (asked for).** A friend list is only meaningful for accounts; for guests the "Played with" list of Task 10 stands in.
 
-**Files (expected):** `src/server/records.ts` or the login session's store (table `friends (a, b, since)`), routes `POST /api/friends/:id`, `DELETE /api/friends/:id`, `GET /api/friends`; `src/client/ui/profile.ts`.
+**Files:** `src/server/records.ts` (table `friends (a TEXT, b TEXT, since INTEGER, accepted INTEGER, PRIMARY KEY (a, b))`, keyed by account ids), routes `POST /api/friends/:id`, `DELETE /api/friends/:id`, `GET /api/friends`; `src/client/ui/profile.ts`.
 
 - [ ] **Step 1:** Tests: adding is mutual only after the other accepts; a guest id is refused; removing removes both directions; a list never exposes an email or anything but name, level and whether they are in a joinable room.
-- [ ] **Step 2:** Implement on the user store the login session names.
+- [ ] **Step 2:** Implement in `Records`; names shown come from the account lookup, never from what a client sends.
 - [ ] **Step 3:** Profile page gains "Friends" above "Played with", with "Add" on each played-with row and "Join" when a friend sits in a listed room.
 - [ ] **Step 4:** Commit `Add friends`.
 
@@ -291,7 +279,7 @@ expect(levelOf(-5).level).toBe(1)
 
 - [ ] **Step 1:** Tests: `'buy'` is done when `bought` rises; `'pick'` when the weapon is no longer `slug`; `'special'` when `fired` rises with a non-slug weapon; `resumeAt` returns the saved step, and the first step for anything unknown; every step has its text in both languages.
 - [ ] **Step 2:** Fail, implement, pass.
-- [ ] **Step 3:** "How to play" now starts a two-round match against one easy bot with $900, instead of the bare range: round one teaches aiming as today, the shop pointer highlights one affordable shell and the Ready button, round two asks for that shell to be fired. "Skip" is always there and the step is saved through `saved` (Task 2).
+- [ ] **Step 3:** "How to play" now starts a two-round match against one easy bot with $900, instead of the bare range: round one teaches aiming as today, the shop pointer highlights one affordable shell and the Ready button, round two asks for that shell to be fired. "Skip" is always there and the step is saved in `localStorage` key `shellfall.tutorial`, which Task 2 adds to the account sync. The match is set up with `bank: false`.
 - [ ] **Step 4:** Browser play-through start to finish, and once closing the tab mid-way; commit `Teach the shop in a guided first match`.
 
 ---
@@ -333,17 +321,20 @@ expect(levelOf(-5).level).toBe(1)
 
 ## Order and what waits on whom
 
-| Order | Tasks | Waits on the login session? |
+The login session is editing many shared files now, so the work that stays clear of them goes first.
+
+| Order | Tasks | Touches files the login session is changing? |
 |---|---|---|
-| 1 | 1 | no |
-| 2 | 3, 4, 5, 6, 7 (art) | no |
-| 3 | 2, 8, 9, 10 | no — built on the device id through `who()`; switches to accounts when that session replaces `who()` and calls `saved.adopt()` |
-| 4 | 12, 13, 14 | no |
-| 5 | 11 (friends) | yes — questions 1–3 |
-| 6 | 15 | the "Going live" section needs that session's setup notes |
+| 1 | 1 (verification; a fix in one of its files waits or is handed to it) | only if a fault is there |
+| 2 | 8 (levels as rules), 12 (aiming aid), 14 (beat on kills), 6 (results banner, without portraits yet), 7 (loading art) | no |
+| — | *wait for the login session's commit and its note of final names* | |
+| 3 | 3, 4 (lobby portraits, map thumbnails), 5 (medals) | yes: `lobby.ts`, `home.ts`, `style.css`, language files |
+| 4 | 9, 10 (experience on the server, profile page), 2 (tutorial sync), 13 (guided first match) | yes: `records.ts`, `index.ts`, `ranking.ts`, `main.ts`, `home.ts` |
+| 5 | 11 (friends) | yes, and needs its account lookup |
+| 6 | 15 (soak test, going-live checklist) | reads its setup notes |
 
 ## Self-review
 
 - Every item of the improvement list has a task except sound (excluded by the user) and the three found already built (checked in Task 1 Step 5).
-- Types used across tasks: `Progress` (2 → 10, 13), `who()` (2 → 9, 11), `portrait()` (3 → 6, 10), `xpFor`/`levelOf` (8 → 9, 10), `GET /api/me` (9 → 10).
+- Names used across tasks: `shellfall.tutorial` (13 → 2), `portrait()` (3 → 6, 10), `xpFor`/`levelOf` (8 → 9, 10), `POST /api/me` (9 → 10).
 - Each Review Focus line names the task whose test pins it.
