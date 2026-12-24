@@ -58,6 +58,25 @@ Without the secret nobody can get in until it is set.
 - `npm run typecheck` checks types for the client and the server.
 - `npm run deploy` builds and publishes to your Cloudflare account (needs `npx wrangler login` first).
 
+## Going live
+
+Nothing here is done for you: publishing the game is a decision, so each step is one you take.
+
+Before the first deploy:
+
+1. `npm run typecheck` and `npm test` both pass. `tests/soak.test.ts` plays a full room of eight to the end on every map in every mode; if it fails, do not deploy.
+2. `npx wrangler login`, once, with the Cloudflare account that will own the game.
+3. `npx wrangler secret put ADMIN_PASSWORD` with a password of at least 24 characters. Without it nobody can open `/admin`, and no accounts can be made.
+4. `npm run deploy`. The first deploy creates the storage for rooms, records, replays, tournaments and accounts (migrations `v1` to `v6` in `wrangler.jsonc`). Wrangler prints the address.
+
+After it is up, check by hand: the first screen loads, a practice match can be played to its results, `/admin` opens with the password, and an account made there can log in on a second device and see its level.
+
+To go back: `npx wrangler rollback` returns to the version before. Storage is not rolled back, so a deploy that added a table leaves it there, harmlessly.
+
+What is sent to a new visitor (after `npm run build`, before compression): about 500 KB of game script, 670 KB of the 3D library, 50 KB of styles, and one 30 KB picture behind the loading screen. Pictures for menus, the shop and medals are fetched only when their screen is opened; all of them together are about 800 KB. If the first screen ever grows past 400 KB of pictures, that is the place to look.
+
+Still only yours to do: say yes to the deploy, try it on a real phone, and merge the branch into `main`.
+
 ## How it is put together
 
 - `src/shared` holds every game rule: terrain, ballistics, weapons, scoring, bots. It is deterministic and has no browser or server dependencies.

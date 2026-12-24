@@ -19,3 +19,20 @@ describe('the beat a hit holds', () => {
     expect(beatFor({ kill: true, direct: false, dmg: 30, last: false }, true)).toEqual({ hold: 0.06, rate: 0.1 })
   })
 })
+
+import { debrisFate } from '../src/client/scene/show/beat'
+
+describe('wreckage left on the ground', () => {
+  it('lies where it fell until the round is cleared, once it has come to rest', () => {
+    expect(debrisFate({ age: 3, underwater: false, order: 0, low: false })).toBe('fly')
+    expect(debrisFate({ age: 9.5, underwater: false, order: 0, low: false })).toBe('rest')
+    expect(debrisFate({ age: 400, underwater: false, order: 23, low: false })).toBe('rest')
+  })
+  it('is cleared when more than two dozen newer pieces lie about', () => {
+    expect(debrisFate({ age: 400, underwater: false, order: 24, low: false })).toBe('go')
+  })
+  it('does not stay on a phone, or at the bottom of the sea', () => {
+    expect(debrisFate({ age: 9.5, underwater: false, order: 0, low: true })).toBe('go')
+    expect(debrisFate({ age: 9.5, underwater: true, order: 0, low: false })).toBe('go')
+  })
+})

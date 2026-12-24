@@ -1,3 +1,4 @@
+import { DEBRIS_SETTLE, debrisFate } from './show/beat'
 import * as THREE from 'three'
 import { HALF } from '../../shared/constants'
 import type { ShellKind, Terrain, Vec3 } from '../../shared/types'
@@ -359,6 +360,12 @@ export function createEffects(stage: Stage, ground: (x: number, z: number) => nu
       }
       for (let i = chunks.length - 1; i >= 0; i--) {
         const c = chunks[i]
+        // a piece that has come to rest lies there until the round is cleared, unless too many newer ones lie about
+        if (c.age > DEBRIS_SETTLE) {
+          const fate = debrisFate({ age: c.age, underwater: c.mesh.position.y < WATER_Y, order: chunks.length - 1 - i, low })
+          if (fate === 'go') { scene.remove(c.mesh); c.mesh.geometry.dispose(); chunks.splice(i, 1) }
+          continue
+        }
         c.age += dt
         c.vel.y -= 30 * dt
         c.mesh.position.addScaledVector(c.vel, dt)
@@ -371,8 +378,6 @@ export function createEffects(stage: Stage, ground: (x: number, z: number) => nu
           c.vel.set(c.vel.x * 0.4, -c.vel.y * 0.3, c.vel.z * 0.4)
           c.spin.multiplyScalar(0.5)
         }
-        if (c.age > 7) c.mesh.scale.multiplyScalar(Math.exp(-dt * 3))
-        if (c.age > 9) { scene.remove(c.mesh); c.mesh.geometry.dispose(); chunks.splice(i, 1) }
       }
       for (let i = floaters.length - 1; i >= 0; i--) {
         const f = floaters[i]
