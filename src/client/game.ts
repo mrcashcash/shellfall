@@ -1,3 +1,4 @@
+import { HOLD_RATE, beatFor } from './scene/show/beat'
 import { matchRecord } from './progress'
 import * as THREE from 'three'
 import { GRAVITY_MULT } from '../shared/match'
@@ -134,6 +135,8 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   const light = (cells: number[]) => { for (const p of trees.burn(cells, terrain)) embers.push({ ...p, until: stage.time() + 14 }) }
   /** real seconds of slow motion left, for the shot that ends a round */
   let slowLeft = 0
+  /** real seconds left of the beat a kill or a hard direct hit holds */
+  let holdLeft = 0
   let seaShown = WATER_Y
   // a light that rides with the shell in flight; it matters most at night
   const tracer = new THREE.PointLight(0xffd9a0, 0, 46, 1.6)
@@ -520,6 +523,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       u.model.setWreck(false)
       u.wreck = false
       slowLeft = 0
+      holdLeft = 0
       document.body.classList.remove('finale')
       document.body.classList.add('replay')
       const p = u.model.group.position
@@ -548,6 +552,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       u.model.setWreck(false)
       u.wreck = false
       slowLeft = 0
+      holdLeft = 0
       document.body.classList.remove('finale')
       document.body.classList.add('killcam')
       const who = store.player(plan.shooter)
@@ -702,6 +707,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
           u.model.setShield(e.shield > 0)
           u.model.setDamage(1 - e.hp / (t?.max ?? 100))
           u.model.hit(lastBlast, e.dmg, e.shield > 0)
+          if (!play?.replay) holdLeft = Math.max(holdLeft, beatFor({ kill: false, direct: !!e.direct, dmg: e.dmg, last: !!play?.final }, calm.matches).hold)
           audio.hit(heardFrom(p.x, p.y, p.z), e.shield > 0); if (t?.target) audio.targetHit(heardFrom(p.x, p.y, p.z))
         }
         store.emit()
@@ -731,6 +737,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
           // a real tank leaves a burning wreck; a decoy just goes
           if (t?.decoy) u.model.group.visible = false
           else { u.model.setWreck(true, true); u.wreck = true }
+          if (!play?.replay && !t?.decoy) holdLeft = Math.max(holdLeft, beatFor({ kill: true, direct: false, dmg: 0, last: !!play?.final }, calm.matches).hold)
           if (play?.final) {
             slowLeft = 1.9
             document.body.classList.add('finale')
@@ -1054,7 +1061,8 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   stage.onFrame((real, time) => {
     // the shot that settles a round plays its last moments slowly
     if (slowLeft > 0 && rate > 0) { slowLeft -= real; if (slowLeft <= 0) document.body.classList.remove('finale') }
-    const dt = real * rate * (slowLeft > 0 ? 0.18 : play?.replay ? play.speed ?? 0.5 : play?.slow && play.time >= play.slow.from && play.time < play.slow.to ? SLOW_RATE : 1)
+    if (holdLeft > 0 && rate > 0) holdLeft -= real
+    const dt = real * rate * (slowLeft > 0 ? 0.18 : holdLeft > 0 ? HOLD_RATE : play?.replay ? play.speed ?? 0.5 : play?.slow && play.time >= play.slow.from && play.time < play.slow.to ? SLOW_RATE : 1)
     if (play) play.real += real
     ribbons.update(dt, store.view?.wind ?? { x: 0, z: 0 })
     stepPlayback(dt)
