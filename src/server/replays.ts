@@ -35,8 +35,11 @@ export class Replays extends DurableObject<Env> {
       if (!/^[0-9a-f]{16}$/.test(owner)) return new Response('who is sharing?', { status: 400 })
       const { index, dropped, refused } = admitMap((await this.ctx.storage.get<SharedMap[]>('mapindex')) ?? [], owner, code, Date.now())
       if (refused) return new Response('full', { status: 507 })
-      await this.ctx.storage.put({ [`m:${code}`]: text, mapindex: index })
-      if (dropped.length) await this.ctx.storage.delete(dropped.map(c => `m:${c}`))
+      // one transaction, so the index never names a map that is gone or forgets one that is still stored
+      await this.ctx.storage.transaction(async txn => {
+        if (dropped.length) await txn.delete(dropped.slice(0, 128).map(c => `m:${c}`))
+        await txn.put({ [`m:${code}`]: text, mapindex: index })
+      })
       return new Response('ok')
     }
     if (url.pathname === '/getmap' && req.method === 'GET') {

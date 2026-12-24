@@ -173,3 +173,15 @@ describe('limits that cannot be dodged or jammed', () => {
     expect(r.index.map(m => m.code)).toEqual(['C2', 'C3', 'NEW'])
   })
 })
+
+describe('map expiry in small steps', () => {
+  it('drops only so many lapsed maps at a time, leaving the rest for later uploads', async () => {
+    const { admitMap, MAP_LIFE_MS, LAPSE_BATCH } = await import('../src/shared/custommap')
+    const old = Array.from({ length: LAPSE_BATCH + 40 }, (_, i) => ({ code: 'C' + i, owner: 'o' + i, at: i }))
+    const r = admitMap(old, 'ann', 'NEW', MAP_LIFE_MS + 5000)
+    expect(r.dropped.length).toBe(LAPSE_BATCH)
+    expect(r.dropped[0]).toBe('C0')
+    expect(r.index.length).toBe(41)
+    expect(LAPSE_BATCH).toBeLessThanOrEqual(100)
+  })
+})

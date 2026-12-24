@@ -9,6 +9,8 @@ const MAX_SOCKETS = 32
 const MAX_SILENT = 6
 const MAX_WATCHERS = 8
 const MAX_TABS = 3
+/** every socket the room holds, in any state */
+const HARD_SOCKETS = 64
 const KEY = 'room'
 
 /** One private game room. All rules live in RoomCore; this class is storage, sockets and the alarm. */
@@ -58,13 +60,24 @@ export class Room extends DurableObject<Env> {
     await Promise.all(w)
   }
 
+  /** Sockets that are open and have not been turned away. One being closed lingers until the other end answers, and must not count. */
+  private live(): WebSocket[] {
+    return this.ctx.getWebSockets().filter(w => w.readyState === WebSocket.OPEN && !(w.deserializeAttachment() as { gone?: boolean } | null)?.gone)
+  }
+
+  /** Turns a socket away: it is marked first, so that from this moment it counts for nothing, whoever it said it was. */
+  private shut(ws: WebSocket, code: number, why: string): void {
+    try { ws.serializeAttachment({ gone: true }) } catch { /* already closed */ }
+    try { ws.close(code, why) } catch { /* already closed */ }
+  }
+
   private idOf(ws: WebSocket): string | null {
     return (ws.deserializeAttachment() as { id?: string } | null)?.id ?? null
   }
 
   private sendTo(id: string | null, msg: ServerMsg): void {
     const text = JSON.stringify(msg)
-    for (const ws of this.ctx.getWebSockets()) {
+    for (const ws of this.live()) {
       const who = this.idOf(ws)
       if (!who || (id !== null && who !== id)) continue
       try { ws.send(text) } catch { /* socket is closing */ }
@@ -109,9 +122,10 @@ export class Room extends DurableObject<Env> {
     if (!(await this.load())) return new Response('no such room', { status: 404 })
     // sockets that have not said who they are do not count against the room, and only a few may wait at once:
     // otherwise anyone could fill a room with silent connections and lock its players out
-    const socks = this.ctx.getWebSockets(), silent = socks.filter(w => !this.idOf(w))
-    if (socks.length - silent.length >= MAX_SOCKETS) return new Response('room is busy', { status: 503 })
-    for (const w of silent.slice(0, Math.max(0, silent.length - MAX_SILENT + 1))) { try { w.close(1008, 'say hello first') } catch { /* already closed */ } }
+    const socks = this.live(), silent = socks.filter(w => !this.idOf(w))
+    // sockets being closed are not counted above, so there is a ceiling on them too: a client that never answers a close cannot pile them up
+    if (socks.length - silent.length >= MAX_SOCKETS || this.ctx.getWebSockets().length >= HARD_SOCKETS) return new Response('room is busy', { status: 503 })
+    for (const w of silent.slice(0, Math.max(0, silent.length - MAX_SILENT + 1))) this.shut(w, 1008, 'say hello first')
     const pair = new WebSocketPair()
     this.ctx.acceptWebSocket(pair[1])
     return new Response(null, { status: 101, webSocket: pair[0] })
@@ -121,6 +135,8 @@ export class Room extends DurableObject<Env> {
     const core = await this.load()
     if (!core) return ws.close(1001, 'room closed')
     const now = Date.now()
+    // a socket that was turned away has nothing more to say
+    if ((ws.deserializeAttachment() as { gone?: boolean } | null)?.gone) return
     const id = this.idOf(ws)
     if (id) core.receive(id, raw, now)
     else {
@@ -134,14 +150,14 @@ export class Room extends DurableObject<Env> {
       // judged by what the join came to, not by a guess beforehand: whoever did not get a seat is watching,
       // and watchers are capped so they can never take the places the players need
       const seated = (p: string) => core.match.players.some(q => q.id === p)
-      const mine = this.ctx.getWebSockets().filter(w => w !== ws && this.idOf(w) === hashed)
+      const mine = this.live().filter(w => w !== ws && this.idOf(w) === hashed)
       if (!seated(hashed)) {
         // counted in sockets: 8 players with 3 tabs each, plus these, is exactly what the room holds
-        const watching = this.ctx.getWebSockets().filter(w => { const who = this.idOf(w); return !!who && !seated(who) }).length
-        if (watching > MAX_WATCHERS) { ws.close(1013, 'room is busy'); return }
+        const watching = this.live().filter(w => { const who = this.idOf(w); return !!who && !seated(who) }).length
+        if (watching > MAX_WATCHERS) { this.shut(ws, 1013, 'room is busy'); await this.flush(); return }
       }
       // one person, a few tabs at most: the oldest are closed, so no single player can use up the room's sockets
-      for (const old of mine.slice(0, Math.max(0, mine.length - MAX_TABS + 1))) { try { old.close(1008, 'opened elsewhere') } catch { /* already closed */ } }
+      for (const old of mine.slice(0, Math.max(0, mine.length - MAX_TABS + 1))) this.shut(old, 1008, 'opened elsewhere')
     }
     await this.flush()
   }
@@ -152,7 +168,7 @@ export class Room extends DurableObject<Env> {
     const core = await this.load()
     if (!core || !id) return
     // another tab of the same player may still be open
-    if (this.ctx.getWebSockets().some(o => o !== ws && this.idOf(o) === id)) return
+    if (this.live().some(o => o !== ws && this.idOf(o) === id)) return
     core.close(id, Date.now())
     await this.flush()
   }
