@@ -105,7 +105,9 @@ export class Records extends DurableObject<Env> {
     if (req.method === 'GET' && url.pathname === '/admin/players') {
       const find = (q.get('q') ?? '').trim().toLowerCase().replace(/[%_]/g, '').slice(0, 24)
       const rows = this.sql.exec("SELECT id, name, rating, played, won, ranked, seen FROM players WHERE ? = '' OR LOWER(name) LIKE ? OR id LIKE ? ORDER BY seen DESC LIMIT 200", find, `%${find}%`, `${find}%`).toArray()
-      return Response.json({ players: rows })
+      // experience is the other half of a player's standing: someone from before it was kept is shown what their matches would have paid
+      const xps = new Map(this.sql.exec('SELECT id, xp FROM progress').toArray().map(r => [r.id as string, r.xp as number]))
+      return Response.json({ players: rows.map(p => { const xp = xps.get(p.id as string) ?? startXp(p.played as number, p.won as number); return { ...p, xp, level: levelOf(xp).level } }) })
     }
     if (req.method === 'GET' && url.pathname === '/admin/matches') {
       const rows = this.sql.exec('SELECT n, at, mode, map, ranked, players FROM matches ORDER BY n DESC LIMIT 100').toArray()
@@ -116,6 +118,12 @@ export class Records extends DurableObject<Env> {
       const id = q.get('id') ?? '', rating = Math.round(Number(q.get('rating')))
       if (!ID.test(id) || !Number.isFinite(rating) || rating < 0 || rating > 5000) return new Response('bad request', { status: 400 })
       this.sql.exec('UPDATE players SET rating = ? WHERE id = ?', rating, id)
+      return new Response('ok')
+    }
+    if (req.method === 'POST' && url.pathname === '/admin/xp') {
+      const id = q.get('id') ?? '', xp = Math.round(Number(q.get('xp')))
+      if (!ID.test(id) || !Number.isFinite(xp) || xp < 0 || xp > 10_000_000) return new Response('bad request', { status: 400 })
+      this.sql.exec('INSERT INTO progress (id, xp) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET xp = ?', id, xp, xp)
       return new Response('ok')
     }
     if (req.method === 'POST' && url.pathname === '/admin/rename') {

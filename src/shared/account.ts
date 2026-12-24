@@ -3,7 +3,7 @@
 /** A username: 3 to 20 letters, digits, dots, dashes or underscores. Upper and lower case are the same name. */
 export const USERNAME = /^[A-Za-z0-9][A-Za-z0-9._-]{2,19}$/
 export const PASSWORD_MIN = 6
-/** an admin's password opens the whole game, so it has to be longer */
+/** an admin's or a moderator's password opens the panel, so it has to be longer */
 export const ADMIN_PASSWORD_MIN = 10
 export const PASSWORD_MAX = 128
 /** the most money an account can hold */
@@ -16,7 +16,7 @@ export type Role = 'user' | 'mod' | 'admin'
 export const isRole = (r: unknown): r is Role => r === 'user' || r === 'mod' || r === 'admin'
 
 /** What an account's owner, and an admin, may see of it. Never the password or anything made from it. */
-export interface AccountView { id: string; username: string; role: Role; bank: number; disabled: boolean; created: number; lastLogin: number; /** when its progress was last saved, 0 for never */ savedAt: number }
+export interface AccountView { id: string; username: string; role: Role; bank: number; disabled: boolean; created: number; lastLogin: number; /** when its progress was last saved, 0 for never */ savedAt: number; /** the password was given out by an admin: the owner is asked to choose their own */ mustChange?: boolean }
 
 /**
  * The notes a browser keeps under `shellfall.<key>` that belong to the player and not to the device:

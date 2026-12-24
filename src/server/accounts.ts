@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import type { Progress, Role, Status } from '../shared/account'
-import { AccountBook, view, type Admit, type AuditLine, type Ban, type Done, type LoginResult } from './accountBook'
+import { AccountBook, view, type Admit, type AuditLine, type Ban, type BankLine, type Done, type LoginResult } from './accountBook'
 import type { AccountView } from '../shared/account'
 import type { Env } from './index'
 
@@ -16,7 +16,7 @@ export class Accounts extends DurableObject<Env> {
     void ctx.blockConcurrencyWhile(async () => {
       // everything but saved progress is small and is held in memory; progress is read when it is asked for
       const stored: [string, unknown][] = []
-      for (const prefix of ['a:', 's:', 'b:', 'settings', 'audit']) for (const pair of await ctx.storage.list({ prefix })) stored.push(pair)
+      for (const prefix of ['a:', 's:', 'b:', 'l:', 'settings', 'audit']) for (const pair of await ctx.storage.list({ prefix })) stored.push(pair)
       this.book = new AccountBook({
         get: key => ctx.storage.get(key),
         put: (key, value) => { void ctx.storage.put(key, value) },
@@ -56,6 +56,7 @@ export class Accounts extends DurableObject<Env> {
       case 'ban': return this.book.ban(by, arg.id, arg.why, now)
       case 'unban': return this.book.unban(by, arg.id ?? '', now)
       case 'bans': return { bans: this.book.bans() }
+      case 'ledger': return { ledger: this.book.ledger(arg.id ?? '') }
       case 'status': return { status: this.book.setStatus(by, arg.status, now) }
       case 'audit': return { audit: this.book.audit() }
       case 'names': return { names: this.book.names(arg.ids ?? []) }
@@ -65,7 +66,7 @@ export class Accounts extends DurableObject<Env> {
 }
 
 /** what a moderator may ask of the accounts; everything else is an admin's */
-const MOD_OPS = new Set(['counts', 'list', 'ban', 'unban', 'bans', 'audit', 'names'])
+const MOD_OPS = new Set(['counts', 'list', 'ban', 'unban', 'bans', 'audit', 'names', 'ledger'])
 
 export type AdminAnswer =
   | { counts: ReturnType<AccountBook['counts']>; status: Status; me: string; role: Role }
@@ -73,6 +74,7 @@ export type AdminAnswer =
   | { ok: true; account?: AccountView; data?: Progress }
   | { ok: false; why: string }
   | { bans: (Ban & { username?: string })[] }
+  | { ledger: BankLine[] }
   | { status: Status }
   | { audit: AuditLine[] }
   | { names: Record<string, string> }

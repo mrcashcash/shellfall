@@ -12,7 +12,11 @@ export interface Account {
   open?: Record<string, { stake: number; debt: number; at: number }>
   /** the last few network addresses this account was logged into from: the ones a flood of guesses from elsewhere cannot lock out */
   nets?: string[]
+  /** the password was set by an admin and the owner has not chosen their own yet */
+  mustChange?: boolean
 }
+/** One line of an account's bank history: what changed, what the bank then held, and why. */
+export interface BankLine { at: number; delta: number; bank: number; why: string }
 interface Session { account: string; expires: number }
 export interface Ban { id: string; why: string; at: number; by: string }
 export interface AuditLine { at: number; by: string; what: string }
@@ -41,6 +45,7 @@ const MAX_OPEN = 4
 const WIDE_FAILS = 40
 const MAX_SESSIONS_EACH = 10
 const KEEP_AUDIT = 400
+const KEEP_BANK_LINES = 200
 /** as many rounds as the Workers runtime will do */
 const ROUNDS = 100_000
 /** the shortest deployment secret that is accepted as the built-in admin's password */
@@ -64,8 +69,8 @@ function same(a: string, b: string): boolean {
   return off === 0
 }
 
-export const view = (a: Account): AccountView => ({ id: a.id, username: a.username, role: a.role, bank: a.bank, disabled: a.disabled, created: a.created, lastLogin: a.lastLogin, savedAt: a.savedAt })
-const goodPassword = (p: unknown, role: Role = 'user'): p is string => typeof p === 'string' && p.length >= (role === 'admin' ? ADMIN_PASSWORD_MIN : PASSWORD_MIN) && p.length <= PASSWORD_MAX
+export const view = (a: Account): AccountView => ({ id: a.id, username: a.username, role: a.role, bank: a.bank, disabled: a.disabled, created: a.created, lastLogin: a.lastLogin, savedAt: a.savedAt, ...(a.mustChange ? { mustChange: true } : {}) })
+const goodPassword = (p: unknown, role: Role = 'user'): p is string => typeof p === 'string' && p.length >= (role === 'user' ? PASSWORD_MIN : ADMIN_PASSWORD_MIN) && p.length <= PASSWORD_MAX
 const money = (n: unknown): number | null => (typeof n === 'number' && Number.isFinite(n) ? Math.min(MAX_BANK, Math.max(0, Math.round(n))) : null)
 
 /**
@@ -79,6 +84,7 @@ export class AccountBook {
   private banned = new Map<string, Ban>()
   private status: Status = { ...DEFAULT_STATUS }
   private log: AuditLine[] = []
+  private ledgers = new Map<string, BankLine[]>()
   /** wrong passwords, counted for each name tried from each network address: only in memory, and the same for names that do not exist */
   private tries = new Map<string, { fails: number; until: number; at: number }>()
 
@@ -88,6 +94,7 @@ export class AccountBook {
       if (key.startsWith('a:')) { const a = value as Account; this.accounts.set(a.id, a); this.byName.set(a.key, a.id) }
       else if (key.startsWith('s:')) this.sessions.set(key.slice(2), value as Session)
       else if (key.startsWith('b:')) this.banned.set(key.slice(2), value as Ban)
+      else if (key.startsWith('l:')) this.ledgers.set(key.slice(2), value as BankLine[])
       else if (key === 'settings') this.status = { ...DEFAULT_STATUS, ...(value as Partial<Status>) }
       else if (key === 'audit') this.log = value as AuditLine[]
     }
@@ -100,6 +107,19 @@ export class AccountBook {
     if (this.log.length > KEEP_AUDIT) this.log = this.log.slice(-KEEP_AUDIT)
     this.store.put('audit', this.log)
   }
+
+  /** Writes a change to a bank in its history. What one match does in a row is one line. */
+  private banked(a: Account, delta: number, why: string, now: number): void {
+    if (!delta) return
+    const lines = this.ledgers.get(a.id) ?? [], last = lines[lines.length - 1]
+    if (last && last.why === why && why.startsWith('room ')) { last.delta += delta; last.bank = a.bank; last.at = now }
+    else lines.push({ at: now, delta, bank: a.bank, why })
+    this.ledgers.set(a.id, lines.slice(-KEEP_BANK_LINES))
+    this.store.put(`l:${a.id}`, this.ledgers.get(a.id))
+  }
+
+  /** An account's bank history, newest first. */
+  ledger(id: string): BankLine[] { return [...(this.ledgers.get(id) ?? [])].reverse() }
 
   private endSessions(id: string): void {
     for (const [hash, s] of this.sessions) if (s.account === id) { this.sessions.delete(hash); this.store.delete(`s:${hash}`) }
@@ -278,6 +298,7 @@ export class AccountBook {
     if (typeof old !== 'string' || old.length > PASSWORD_MAX || !a.hash || !same(await hashPassword(old, a.salt), a.hash)) return { ok: false, why: 'wrong' }
     a.salt = random(16)
     a.hash = await hashPassword(next, a.salt)
+    delete a.mustChange
     this.keep(a)
     // every other device is logged out: whoever else held a session held it under the old password
     const mine = await sha(session as string)
@@ -300,9 +321,10 @@ export class AccountBook {
       o.at = now
       if (typeof c.stake === 'number') o.stake = money(c.stake) ?? 0
       if (Number.isFinite(c.delta)) {
-        const true_ = a.bank - o.debt + Math.round(c.delta)
+        const true_ = a.bank - o.debt + Math.round(c.delta), before = a.bank
         a.bank = Math.min(MAX_BANK, Math.max(0, true_))
         o.debt = Math.max(0, -true_)
+        this.banked(a, a.bank - before, `room ${match}`, now)
       }
       if (final) delete open[match]
       // only matches that were abandoned are let go: one still being played keeps its hold and what it owes
@@ -332,6 +354,9 @@ export class AccountBook {
     if (this.byName.has(name.toLowerCase())) return { ok: false, why: 'taken' }
     const salt = random(16)
     const a = this.make(name, role ?? 'user', salt, await hashPassword(password, salt), now)
+    // the admin knows this password: the owner is asked for one of their own the first time they log in
+    a.mustChange = true
+    this.keep(a)
     this.note(by.username, `created ${a.role} ${a.username}`, now)
     return { ok: true, account: view(a) }
   }
@@ -357,6 +382,7 @@ export class AccountBook {
       case 'password':
         if (!goodPassword(value, a.role)) return { ok: false, why: 'short' }
         a.salt = random(16); a.hash = await hashPassword(value, a.salt)
+        a.mustChange = true
         // whoever was using the old password is out
         this.endSessions(id)
         break
@@ -374,7 +400,9 @@ export class AccountBook {
       case 'bank': {
         const n = money(value)
         if (n === null) return { ok: false, why: 'not a number' }
+        const before = a.bank
         a.bank = n
+        this.banked(a, n - before, `set by ${by.username}`, now)
         break
       }
       case 'signout': this.endSessions(id); break
@@ -383,7 +411,7 @@ export class AccountBook {
         if (lastAdmin) return { ok: false, why: 'last admin' }
         this.endSessions(id)
         this.accounts.delete(id); this.byName.delete(a.key)
-        this.store.delete(`a:${id}`); this.store.delete(`d:${id}`)
+        this.store.delete(`a:${id}`); this.store.delete(`d:${id}`); this.store.delete(`l:${id}`); this.ledgers.delete(id)
         this.note(by.username, `deleted account ${a.username}`, now)
         return { ok: true }
       default: return { ok: false, why: 'no such action' }
@@ -411,6 +439,8 @@ export class AccountBook {
   }
 
   unban(by: Account, id: string, now: number): Done {
+    // a ban an admin put on a moderator is not another moderator's to lift
+    if ((this.accounts.get(id)?.role ?? 'user') !== 'user' && by.role !== 'admin') return { ok: false, why: 'is staff' }
     if (!this.banned.delete(id)) return { ok: false, why: 'not banned' }
     this.store.delete(`b:${id}`)
     this.note(by.username, `lifted the ban on ${this.accounts.get(id)?.username ?? id}`, now)

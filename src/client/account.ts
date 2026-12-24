@@ -1,8 +1,8 @@
-import { SYNC_KEYS, cleanProgress, type AccountView, type Progress, type Role, type Status } from '../shared/account'
+import { SYNC_KEYS, cleanProgress, isRole, type AccountView, type Progress, type Role, type Status } from '../shared/account'
 import { mergeProgress, progressKey } from './sync'
 
 /** Who is logged in on this device. The session is the secret; the rest is for show and is asked for again from the server. */
-export interface Me { session: string; id: string; username: string; role: Role; bank: number }
+export interface Me { session: string; id: string; username: string; role: Role; bank: number; /** an admin gave out the password: the owner is asked to choose their own */ mustChange?: boolean }
 
 const KEY = 'shellfall.session'
 /** what this device held as a guest, put aside while an account is logged in and put back when it logs out */
@@ -19,7 +19,7 @@ export function account(): Me | null {
   me = null
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<Me> | null
-    if (raw && typeof raw.session === 'string' && raw.session.length === 64 && typeof raw.id === 'string' && typeof raw.username === 'string') me = { session: raw.session, id: raw.id, username: raw.username, role: raw.role === 'admin' ? 'admin' : 'user', bank: typeof raw.bank === 'number' ? raw.bank : 0 }
+    if (raw && typeof raw.session === 'string' && raw.session.length === 64 && typeof raw.id === 'string' && typeof raw.username === 'string') me = { session: raw.session, id: raw.id, username: raw.username, role: isRole(raw.role) ? raw.role : 'user', bank: typeof raw.bank === 'number' ? raw.bank : 0, ...(raw.mustChange ? { mustChange: true } : {}) }
   } catch { /* a damaged note is a guest */ }
   return me
 }
@@ -68,7 +68,7 @@ export async function login(username: string, password: string): Promise<LoginPr
     write(next)
   } catch { /* storage is shut: the account still works for this visit */ }
   pushed = got.fresh ? '' : progressKey(next)
-  remember({ session: got.session, id: got.account.id, username: got.account.username, role: got.account.role, bank: got.account.bank })
+  remember({ session: got.session, id: got.account.id, username: got.account.username, role: got.account.role, bank: got.account.bank, ...(got.account.mustChange ? { mustChange: true } : {}) })
   if (got.fresh) await push()
   return null
 }
@@ -107,7 +107,7 @@ export async function refresh(): Promise<Me | null> {
     if (!res.ok) return a
     const got = (await res.json()) as AccountView
     if (account()?.session !== a.session) return account()
-    if (got.bank !== a.bank || got.role !== a.role || got.username !== a.username) remember({ ...a, bank: got.bank, role: got.role, username: got.username })
+    if (got.bank !== a.bank || got.role !== a.role || got.username !== a.username || !!got.mustChange !== !!a.mustChange) remember({ session: a.session, id: a.id, bank: got.bank, role: got.role, username: got.username, ...(got.mustChange ? { mustChange: true } : {}) })
   } catch { /* offline: what is remembered will do */ }
   return account()
 }
@@ -138,7 +138,7 @@ export async function changePassword(old: string, next: string): Promise<Passwor
   if (!a) return 'unreachable'
   try {
     const res = await fetch('/api/account/password', { method: 'POST', headers: headers(a.session), body: JSON.stringify({ old, next }) })
-    if (res.ok) return null
+    if (res.ok) { void refresh(); return null }
     if (res.status === 429) return 'busy'
     if (res.status === 401) { dropSession(); return 'unreachable' }
     return ((await res.json().catch(() => null)) as { why?: PasswordProblem } | null)?.why ?? 'wrong'

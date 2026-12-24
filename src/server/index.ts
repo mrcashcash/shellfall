@@ -131,6 +131,7 @@ async function admin(req: Request, env: Env, url: URL, parts: string[]): Promise
       if (post && parts.length === 3) return ask('create', { username: body.username, password: body.password, role: body.role })
       if (!ID.test(id)) return none()
       if (get && parts.length === 5 && parts[4] === 'progress') return ask('progress', { id })
+      if (get && parts.length === 5 && parts[4] === 'bank') return ask('ledger', { id })
       if (post && parts.length === 4) {
         const res = await ask('change', { id, action: body.action, value: body.value })
         // an account that is deleted takes its place in the record books with it
@@ -154,6 +155,10 @@ async function admin(req: Request, env: Env, url: URL, parts: string[]): Promise
       if (body.action === 'rating') {
         if (!(await may(`set rating to ${Number(body.value)} for player ${id}`, 'admin'))) return denied()
         return json({ ok: (await records.fetch(`https://records/admin/rating?id=${id}&rating=${Number(body.value)}`, { method: 'POST' })).ok })
+      }
+      if (body.action === 'xp') {
+        if (!(await may(`set experience to ${Number(body.value)} for player ${id}`, 'admin'))) return denied()
+        return json({ ok: (await records.fetch(`https://records/admin/xp?id=${id}&xp=${Number(body.value)}`, { method: 'POST' })).ok })
       }
       if (body.action === 'rename') {
         if (!(await may(`renamed player ${id}`))) return denied()
