@@ -263,8 +263,12 @@ describe('what an admin can do', () => {
     // and guests, who can be anyone they like, share one allowance between them
     for (let i = 0; i < 40; i++) book.report({ ...r, by: i.toString(16).padStart(16, 'c'), reason: 'flood' }, now + 100 + i)
     expect(book.reportList().filter(k => !k.done)).toHaveLength(30)
+    // one lone report from another room is not pushed out by the flood
+    book.report({ ...r, room: 'OTHER', by: 'dddddddddddddddd', reason: 'quiet' }, now + 90)
+    for (let i = 0; i < 10; i++) book.report({ ...r, by: i.toString(16).padStart(16, 'e'), reason: 'flood' }, now + 200 + i)
+    expect(book.reportList().some(k => k.room === 'OTHER')).toBe(true)
     // the newest are the ones kept
-    expect(book.reportList()[0].by).toBe((39).toString(16).padStart(16, 'c'))
+    expect(book.reportList()[0].by).toBe((9).toString(16).padStart(16, 'e'))
   })
   it('shows a notice only in its time, and stops new rooms when maintenance begins', async () => {
     book.setStatus(boss, { notice: 'Cup at six', noticeFrom: now + 1000, noticeUntil: now + 5000, closingAt: now + 3000 }, now)

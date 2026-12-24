@@ -537,12 +537,17 @@ export class AccountBook {
     const text = (v: unknown, most: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, ' ').slice(0, most) : '')
     // one person can have only so many complaints waiting, so nobody fills the list alone
     if (this.reports.filter(k => !k.done && k.by === r.by).length >= 5) return
-    // A guest is whoever their browser says, so all guests together have one allowance. When it is full the oldest
-    // guest report still waiting makes room for the new one: a flood pushes out its own, never an account holder's.
+    // A guest is whoever their browser says, so all guests together have one allowance. When it is full, or the whole
+    // list is full of open reports, a waiting guest report makes room for the new one: the oldest from the room that has
+    // the most of them, so a flood from one room pushes out its own and nobody else's. An account holder's is never pushed out.
     if (!this.accounts.has(r.by)) {
-      const waiting = this.reports.filter(k => !k.done && !this.accounts.has(k.by))
-      if (waiting.length >= 30) {
-        const gone = waiting.reduce((a, b) => (b.at < a.at ? b : a))
+      const open = this.reports.filter(k => !k.done), waiting = open.filter(k => !this.accounts.has(k.by))
+      if (waiting.length >= 30 || open.length >= KEEP_REPORTS) {
+        if (!waiting.length) return
+        const perRoom = new Map<string, number>()
+        for (const k of waiting) perRoom.set(k.room, (perRoom.get(k.room) ?? 0) + 1)
+        const busiest = [...perRoom].reduce((a, b) => (b[1] > a[1] ? b : a))[0]
+        const gone = waiting.filter(k => k.room === busiest).reduce((a, b) => (b.at < a.at ? b : a))
         this.reports.splice(this.reports.indexOf(gone), 1)
         this.store.delete(`r:${gone.n}`)
       }
