@@ -268,7 +268,9 @@ export function minesFor(m: Match, viewer?: string): Mine[] {
 
 export function publicView(m: Match, now: number, withTerrain: boolean, viewer?: string): MatchView {
   const v: MatchView = {
-    code: m.code, phase: m.phase, config: m.config, hostId: m.hostId, players: m.players, tanks: m.world?.tanks ?? [],
+    code: m.code, phase: m.phase, config: m.config, hostId: m.hostId,
+    // what an account holds, and what it staked, are between it and the room: nobody is shown them
+    players: m.players.some(p => p.bank !== undefined || p.stake !== undefined) ? m.players.map(({ bank: _bank, stake: _stake, ...p }) => p) : m.players, tanks: m.world?.tanks ?? [],
     wind: m.world?.wind ?? { x: 0, y: 0, z: 0 }, round: m.round, order: m.order, turn: currentPlayerId(m), turnEndsAt: m.turnEndsAt,
     now, fires: m.fires.map(f => f.cells), fields: m.fields ?? [], structs: m.world?.structs ?? [], weather: m.weather ?? 'clear', bolt: m.bolt ?? null, ...(m.hill ? { hill: m.hill } : {}), ...(m.prize ? { prize: m.prize, bases: m.bases } : {}), ...(m.config.mode === 'range' ? { rangeShots: m.rangeShots ?? 0 } : {}), ready: m.ready, lastSurvivor: m.lastSurvivor,
     crates: m.world ? (m.crates ?? []).map(c => ({ ...c, y: heightAt(m.world!.terrain, c.x, c.z) })) : [],

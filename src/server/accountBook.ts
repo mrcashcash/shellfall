@@ -3,10 +3,13 @@ import { DEFAULT_STATUS, MAX_BANK, PASSWORD_MAX, PASSWORD_MIN, SESSION_MS, USERN
 /** One account as it is stored. `key` is the username in lower case: what it is looked up by. */
 export interface Account {
   id: string; username: string; key: string; role: Role; bank: number; disabled: boolean; created: number; lastLogin: number; savedAt: number
-  /** the password, never kept: only a slow salted hash of it */
+  /** the password, never kept: only a slow salted hash of it. An empty hash is a password nobody can give */
   salt: string; hash: string
-  /** wrong passwords in a row, and until when the account takes no more tries */
-  fails: number; lockedUntil: number
+  /**
+   * The matches this account has money in just now, by the name the room gives each: what it began the match with, and how far
+   * below nothing the match has taken the bank so far (owed back out of the match's own later winnings, and forgotten when it ends).
+   */
+  open?: Record<string, { stake: number; debt: number; at: number }>
 }
 interface Session { account: string; expires: number }
 export interface Ban { id: string; why: string; at: number; by: string }
@@ -28,12 +31,14 @@ export type Done<T = object> = ({ ok: true } & T) | { ok: false; why: string }
 
 const MAX_FAILS = 8
 const LOCK_MS = 15 * 60_000
+/** a match that has not been heard from for this long no longer holds any of an account's money */
+const STAKE_MS = 3 * 3600_000
 const MAX_SESSIONS_EACH = 10
 const KEEP_AUDIT = 400
 /** as many rounds as the Workers runtime will do */
 const ROUNDS = 100_000
 /** the shortest deployment secret that is accepted as the built-in admin's password */
-export const MASTER_MIN = 10
+export const MASTER_MIN = 24
 
 const hex = (bytes: Uint8Array): string => [...bytes].map(b => b.toString(16).padStart(2, '0')).join('')
 const unhex = (s: string): Uint8Array<ArrayBuffer> => { const out = new Uint8Array(s.length >> 1); for (let i = 0; i < out.length; i++) out[i] = parseInt(s.substr(i * 2, 2), 16); return out }
@@ -68,6 +73,8 @@ export class AccountBook {
   private banned = new Map<string, Ban>()
   private status: Status = { ...DEFAULT_STATUS }
   private log: AuditLine[] = []
+  /** wrong passwords, counted for each name tried from each network address: only in memory, and the same for names that do not exist */
+  private tries = new Map<string, { fails: number; until: number; at: number }>()
 
   /** `stored` is everything the store held when the book was opened, saved progress left out. */
   constructor(private store: BookStore, stored: Iterable<[string, unknown]> = []) {
@@ -95,7 +102,7 @@ export class AccountBook {
   private make(username: string, role: Role, salt: string, hash: string, now: number): Account {
     let id = random(8)
     while (this.accounts.has(id)) id = random(8)
-    const a: Account = { id, username, key: username.toLowerCase(), role, bank: 0, disabled: false, created: now, lastLogin: 0, savedAt: 0, salt, hash, fails: 0, lockedUntil: 0 }
+    const a: Account = { id, username, key: username.toLowerCase(), role, bank: 0, disabled: false, created: now, lastLogin: 0, savedAt: 0, salt, hash }
     this.accounts.set(id, a)
     this.byName.set(a.key, id)
     this.keep(a)
@@ -109,27 +116,36 @@ export class AccountBook {
   /**
    * A username and a password for a session. `master` is the deployment's admin secret: it always opens the built-in
    * `admin` account, making it the first time, so there is a way in on a new server and a way back for an admin who is locked out.
+   * The secret itself is never kept: an account made from it has no password of its own, so a secret that is changed stops working at once.
+   * `net` is the network address asking. Tries are counted for each name from each address, so guessing is slow and a stranger
+   * cannot lock the owner out from somewhere else; a name that does not exist is counted just the same, so the answer does not say which names do.
    */
-  async login(username: unknown, password: unknown, now: number, master?: string): Promise<LoginResult> {
+  async login(username: unknown, password: unknown, now: number, master?: string, net = ''): Promise<LoginResult> {
     if (typeof username !== 'string' || typeof password !== 'string' || password.length > PASSWORD_MAX) return { ok: false, why: 'wrong' }
-    const key = username.trim().toLowerCase()
+    const key = username.trim().toLowerCase().slice(0, 40), gate = `${key}|${net}`
+    const was = this.tries.get(gate)
+    if (was && was.until > now) return { ok: false, why: 'locked' }
+    // the try is counted before anything is waited for, so many sent at once are each counted
+    const tries = was && now - was.at < LOCK_MS ? was : { fails: 0, until: 0, at: now }
+    tries.at = now
+    if (++tries.fails >= MAX_FAILS) { tries.fails = 0; tries.until = now + LOCK_MS }
+    this.tries.set(gate, tries)
+    if (this.tries.size > 5000) for (const [k, t] of this.tries) if (t.until <= now && now - t.at >= LOCK_MS) this.tries.delete(k)
+
     let a = this.accounts.get(this.byName.get(key) ?? '')
     const byMaster = key === 'admin' && !!master && master.length >= MASTER_MIN && same(await sha(password), await sha(master))
     if (byMaster) {
-      if (!a) { const salt = random(16); a = this.make('admin', 'admin', salt, await hashPassword(password, salt), now); this.note('server', 'made the built-in admin account', now) }
+      if (!a) { a = this.make('admin', 'admin', random(16), '', now); this.note('server', 'made the built-in admin account', now) }
       a.role = 'admin'; a.disabled = false
+      if (this.banned.delete(a.id)) this.store.delete(`b:${a.id}`)
     } else {
-      // an unknown name takes as long to refuse as a wrong password, so the answer does not say which names exist
-      if (!a) { await hashPassword(password, '00'.repeat(16)); return { ok: false, why: 'wrong' } }
-      if (a.lockedUntil > now) return { ok: false, why: 'locked' }
-      if (!same(await hashPassword(password, a.salt), a.hash)) {
-        if (++a.fails >= MAX_FAILS) { a.fails = 0; a.lockedUntil = now + LOCK_MS }
-        this.keep(a)
-        return { ok: false, why: 'wrong' }
-      }
-      if (a.disabled) return { ok: false, why: 'disabled' }
+      // an unknown name takes as long to refuse as a wrong password
+      const right = same(await hashPassword(password, a?.salt ?? '00'.repeat(16)), a?.hash || 'x')
+      if (!a || !a.hash || !right) return { ok: false, why: 'wrong' }
+      if (a.disabled || this.banned.has(a.id)) return { ok: false, why: 'disabled' }
     }
-    a.fails = 0; a.lockedUntil = 0; a.lastLogin = now
+    this.tries.delete(gate)
+    a.lastLogin = now
     this.keep(a)
     // sessions that have run out go, and an account that logs in on too many devices loses its oldest
     for (const [hash, s] of this.sessions) if (s.expires <= now) { this.sessions.delete(hash); this.store.delete(`s:${hash}`) }
@@ -142,13 +158,25 @@ export class AccountBook {
     return { ok: true, session, account: view(a), data, fresh: a.savedAt === 0 }
   }
 
-  /** The account a session belongs to, if the session is still good and the account still open. */
+  /** The account a session belongs to, if the session is still good and the account still open. A banned account is nobody, admin or not. */
   async who(session: unknown, now: number): Promise<Account | null> {
+    const a = await this.holder(session, now)
+    return a && !this.banned.has(a.id) ? a : null
+  }
+
+  private async holder(session: unknown, now: number): Promise<Account | null> {
     if (typeof session !== 'string' || session.length !== 64) return null
     const s = this.sessions.get(await sha(session))
     if (!s || s.expires <= now) return null
     const a = this.accounts.get(s.account)
     return a && !a.disabled ? a : null
+  }
+
+  /** What an account can bring to a new match: its bank, less what it began any match still being played with. */
+  private free(a: Account, now: number): number {
+    let held = 0
+    for (const o of Object.values(a.open ?? {})) if (now - o.at < STAKE_MS) held += o.stake
+    return Math.max(0, a.bank - held)
   }
 
   async logout(session: unknown): Promise<void> {
@@ -163,9 +191,9 @@ export class AccountBook {
    */
   async admit(session: unknown, guestId: string, now: number): Promise<Admit> {
     if (session !== undefined && session !== null) {
-      const a = await this.who(session, now)
+      const a = await this.holder(session, now)
       if (!a) return { ok: false, why: 'session' }
-      return this.banned.has(a.id) ? { ok: false, why: 'banned' } : { ok: true, id: a.id, bank: a.bank }
+      return this.banned.has(a.id) ? { ok: false, why: 'banned' } : { ok: true, id: a.id, bank: this.free(a, now) }
     }
     if (this.banned.has(guestId)) return { ok: false, why: 'banned' }
     return this.status.guests ? { ok: true, id: guestId } : { ok: false, why: 'login' }
@@ -192,7 +220,7 @@ export class AccountBook {
     const a = await this.who(session, now)
     if (!a) return { ok: false, why: 'session' }
     if (!goodPassword(next)) return { ok: false, why: 'short' }
-    if (typeof old !== 'string' || old.length > PASSWORD_MAX || !same(await hashPassword(old, a.salt), a.hash)) return { ok: false, why: 'wrong' }
+    if (typeof old !== 'string' || old.length > PASSWORD_MAX || !a.hash || !same(await hashPassword(old, a.salt), a.hash)) return { ok: false, why: 'wrong' }
     a.salt = random(16)
     a.hash = await hashPassword(next, a.salt)
     this.keep(a)
@@ -202,12 +230,29 @@ export class AccountBook {
     return { ok: true }
   }
 
-  /** Rooms report what their matches won or lost for each account. A bank never goes below nothing. */
-  pay(changes: { id: string; delta: number }[]): void {
+  /**
+   * A room reports what one of its matches has won or lost for each account since it last said; `match` is the room's name for
+   * that match, and `final` says it is over. A bank never goes below nothing, but what a match takes below nothing is
+   * remembered for as long as the match lasts and comes out of its later winnings first: losing more than is there and then
+   * winning it back must not leave more than there was. `stake` comes with the first report: the money the match began with,
+   * which no other match can draw on until this one ends.
+   */
+  pay(changes: { id: string; delta: number; stake?: number }[], match: string, final: boolean, now: number): void {
     for (const c of changes.slice(0, 16)) {
       const a = this.accounts.get(c.id)
-      if (!a || !Number.isFinite(c.delta)) continue
-      a.bank = money(a.bank + c.delta) ?? a.bank
+      if (!a) continue
+      const open = (a.open ??= {}), o = (open[match] ??= { stake: 0, debt: 0, at: now })
+      o.at = now
+      if (typeof c.stake === 'number') o.stake = money(c.stake) ?? 0
+      if (Number.isFinite(c.delta)) {
+        const true_ = a.bank - o.debt + Math.round(c.delta)
+        a.bank = Math.min(MAX_BANK, Math.max(0, true_))
+        o.debt = Math.max(0, -true_)
+      }
+      if (final) delete open[match]
+      // matches that were abandoned are let go, and no account keeps a long list of them
+      for (const [key, k] of Object.entries(open)) if (now - k.at >= STAKE_MS) delete open[key]
+      for (const [key] of Object.entries(open).sort((x, y) => y[1].at - x[1].at).slice(4)) delete open[key]
       this.keep(a)
     }
   }
@@ -253,7 +298,7 @@ export class AccountBook {
     switch (action) {
       case 'password':
         if (!goodPassword(value)) return { ok: false, why: 'short' }
-        a.salt = random(16); a.hash = await hashPassword(value, a.salt); a.fails = 0; a.lockedUntil = 0
+        a.salt = random(16); a.hash = await hashPassword(value, a.salt)
         // whoever was using the old password is out
         this.endSessions(id)
         break
@@ -262,7 +307,7 @@ export class AccountBook {
         a.disabled = true
         this.endSessions(id)
         break
-      case 'enable': a.disabled = false; a.fails = 0; a.lockedUntil = 0; break
+      case 'enable': a.disabled = false; break
       case 'role':
         if (value !== 'admin' && value !== 'user') return { ok: false, why: 'no such role' }
         if (value === 'user' && lastAdmin) return { ok: false, why: 'last admin' }
@@ -294,6 +339,8 @@ export class AccountBook {
   ban(by: Account, id: unknown, why: unknown, now: number): Done {
     if (typeof id !== 'string' || !/^[0-9a-f]{16}$/.test(id)) return { ok: false, why: 'bad id' }
     if (id === by.id) return { ok: false, why: 'that is you' }
+    // an admin is not banned while they hold the keys: take the role away first
+    if (this.accounts.get(id)?.role === 'admin') return { ok: false, why: 'is an admin' }
     const b: Ban = { id, why: typeof why === 'string' ? why.slice(0, 120) : '', at: now, by: by.username }
     this.banned.set(id, b)
     this.store.put(`b:${id}`, b)

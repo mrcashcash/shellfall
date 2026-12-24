@@ -53,7 +53,7 @@ export class Room extends DurableObject<Env> {
           this.writes.push(this.env.REPLAYS.get(this.env.REPLAYS.idFromName('main')).fetch(`https://replays/put?code=${code}`, { method: 'POST', body: text }).catch(() => undefined))
           return code
         },
-        bank: changes => { this.writes.push(this.accounts().pay(changes).catch(() => undefined)) },
+        bank: (changes, match, final) => { this.writes.push(this.accounts().pay(changes, match, final).catch(() => undefined)) },
         track: live => {
           const code = this.core?.match.code ?? live?.code
           if (code) this.writes.push(this.env.DIRECTORY.get(this.env.DIRECTORY.idFromName('main')).fetch('https://dir/track', { method: 'POST', body: JSON.stringify({ code, live }) }).catch(() => undefined))
@@ -144,6 +144,18 @@ export class Room extends DurableObject<Env> {
       if (!(await this.load())) return new Response('no such room', { status: 404 })
       this.destroy()
       await this.flush()
+      return new Response('ok')
+    }
+    // someone has been banned, or their account shut: any socket of theirs here is closed at once
+    if (url.pathname === '/kick' && req.method === 'POST') {
+      const id = url.searchParams.get('id') ?? '', why = url.searchParams.get('why') === 'banned' ? 'banned' : 'session'
+      const theirs = this.live().filter(w => this.idOf(w) === id)
+      for (const ws of theirs) {
+        try { ws.send(JSON.stringify({ t: 'refused', why } satisfies ServerMsg)) } catch { /* socket is closing */ }
+        this.shut(ws, 1008, why)
+      }
+      const core = theirs.length ? await this.load() : null
+      if (core) { core.close(id, Date.now()); await this.flush() }
       return new Response('ok')
     }
     if (url.pathname === '/exists') return Response.json({ exists: !!(await this.ctx.storage.get(KEY)) })

@@ -5,6 +5,7 @@ import { CASH_CHOICES, DEFAULT_RULES, MODES, MAPS, PALETTE, RULE_CHOICES, bankOn
 import type { Mode, Rules } from '../../shared/match'
 import type { MapId } from '../../shared/types'
 import { WEAPON_IDS } from '../../shared/weapons'
+import { account } from '../account'
 import { css, h } from '../dom'
 import { nm, t, td } from '../i18n'
 import { LOOKS, lookName, lookProgress, lookRule, PAINTS, paintName, paintRule, progressText, readCounters, unlocked } from '../looks'
@@ -148,9 +149,11 @@ export function lobbyScreen(link: Link, leave: () => void): HTMLElement {
 
   // a logged-in player is told what they will start with, and that bringing more than the room gives makes the match unrated
   const cash = v.config.cash ?? 1500
-  const bank = me?.bank !== undefined && !cup
-    ? h('p', { class: 'note bank-note' }, !bankOn(v.config) ? t('lobby.bank.off', { money: me.bank.toLocaleString('en-US') })
-      : t(me.bank > cash ? 'lobby.bank.more' : 'lobby.bank.less', { money: me.bank.toLocaleString('en-US'), start: Math.max(cash, me.bank).toLocaleString('en-US') }))
+  // the room never says what anyone's account holds: this is the player's own figure, as their browser last heard it
+  const held = account()?.bank
+  const bank = me && held !== undefined && !cup
+    ? h('p', { class: 'note bank-note' }, !bankOn(v.config) ? t('lobby.bank.off', { money: held.toLocaleString('en-US') })
+      : t(held > cash ? 'lobby.bank.more' : 'lobby.bank.less', { money: held.toLocaleString('en-US'), start: Math.max(cash, held).toLocaleString('en-US') }))
     : null
 
   return h('aside', { class: 'panel lobby' },

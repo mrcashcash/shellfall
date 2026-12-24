@@ -1,3 +1,4 @@
+import { levelOf } from '../shared/level'
 import { MAP_CHARS, mapName } from '../shared/custommap'
 import { publicName } from './core'
 import { netKey } from '../shared/limit'
@@ -106,6 +107,11 @@ async function admin(req: Request, env: Env, url: URL, parts: string[]): Promise
   const denied = () => json({ error: 'not an admin' }, 401)
   const records = env.RECORDS.get(env.RECORDS.idFromName('main')), store = env.REPLAYS.get(env.REPLAYS.idFromName('main')), dir = env.DIRECTORY.get(env.DIRECTORY.idFromName('main'))
   const id = str(parts[3]), ID = /^[0-9a-f]{16}$/
+  /** whoever this is, they are put out of every room they are in */
+  const kick = async (who: string, why: 'banned' | 'session') => {
+    const live = (await (await dir.fetch('https://dir/live')).json().catch(() => ({ rooms: [] }))) as { rooms: { code: string }[] }
+    await Promise.all(live.rooms.map(r => room(env, r.code).fetch(`https://room/kick?id=${who}&why=${why}`, { method: 'POST' }).catch(() => undefined)))
+  }
 
   switch (parts[2]) {
     case 'overview': {
@@ -123,6 +129,7 @@ async function admin(req: Request, env: Env, url: URL, parts: string[]): Promise
       if (post && parts.length === 4) {
         const res = await ask('change', { id, action: body.action, value: body.value })
         // an account that is deleted takes its place in the record books with it
+        if (res.ok && (body.action === 'delete' || body.action === 'disable')) await kick(id, 'session')
         if (res.ok && body.action === 'delete') await records.fetch(`https://records/forget?id=${id}`, { method: 'POST' }).catch(() => undefined)
         return res
       }
@@ -137,7 +144,7 @@ async function admin(req: Request, env: Env, url: URL, parts: string[]): Promise
         return json({ players: got.players.map(p => ({ ...p, username: known[p.id] ?? null, banned: banned.has(p.id) })) })
       }
       if (!post || parts.length !== 4 || !ID.test(id)) return none()
-      if (body.action === 'ban') return ask('ban', { id, why: body.value })
+      if (body.action === 'ban') { const res = await ask('ban', { id, why: body.value }); if (res.ok) await kick(id, 'banned'); return res }
       if (body.action === 'unban') return ask('unban', { id })
       if (body.action === 'rating') {
         if (!(await may(`set rating to ${Number(body.value)} for player ${id}`))) return denied()
@@ -283,7 +290,7 @@ export default {
         // every guess is a slow hash on the server: an address gets enough for a person who forgot, not for a list of passwords
         if (!(await allowed(env, req, 'login', 40))) return json({ error: 'too many, try later' }, 429)
         const body = (await bodyOf(req)) as { username?: unknown; password?: unknown } | null
-        const got = await book.login(body?.username, body?.password)
+        const got = await book.login(body?.username, body?.password, netKey(req.headers.get('cf-connecting-ip') ?? 'local'))
         return json(got, got.ok ? 200 : got.why === 'wrong' ? 401 : 403)
       }
       if (req.method === 'POST' && parts[2] === 'logout') { await book.logout(session); return json({ ok: true }) }
@@ -303,6 +310,17 @@ export default {
     }
 
     if (parts[0] === 'api' && parts[1] === 'admin') return admin(req, env, url, parts)
+
+    // the one asking, as the record books know them: level, experience and the people they have played with
+    if (parts[0] === 'api' && parts[1] === 'me' && parts.length === 2 && req.method === 'POST') {
+      const id = await whoIs(env, (await bodyOf(req)) as { token?: unknown; session?: unknown } | null)
+      if (!id) return Response.json({ error: 'bad request' }, { status: 400 })
+      const books = env.RECORDS.get(env.RECORDS.idFromName('main'))
+      const [profile, met] = await Promise.all([books.fetch(`https://records/profile?id=${id}`), books.fetch(`https://records/met?id=${id}`)])
+      // someone who has not finished a match yet has no page in the books: they stand at the start
+      const me = profile.ok ? ((await profile.json()) as Record<string, unknown>) : { id, name: '', rating: null, played: 0, won: 0, rank: null, matches: [], xp: 0, ...levelOf(0) }
+      return Response.json({ ...me, met: ((await met.json()) as { rows: unknown[] }).rows })
+    }
 
     // tournaments: make one, sign up, start it (the host), or look at the draw
     if (parts[0] === 'api' && parts[1] === 'tournaments') {

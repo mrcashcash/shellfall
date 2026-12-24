@@ -90,7 +90,7 @@ const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.crea
 const when = at => (at ? new Date(at).toLocaleString() : 'never')
 const ago = at => { if (!at) return 'never'; const m = Math.round((Date.now() - at) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' d ago' }
 const cash = n => '$' + Number(n || 0).toLocaleString('en-US')
-const WHY = { 'bad username': 'A username is 3 to 20 letters, digits, dots, dashes or underscores.', short: 'A password needs at least 6 characters.', taken: 'That username is taken.', 'last admin': 'This is the last admin. Make another admin first.', 'not a number': 'That is not a number.', 'that is you': 'You cannot ban yourself.', 'not banned': 'That player is not banned.' }
+const WHY = { 'bad username': 'A username is 3 to 20 letters, digits, dots, dashes or underscores.', short: 'A password needs at least 6 characters.', taken: 'That username is taken.', 'last admin': 'This is the last admin. Make another admin first.', 'not a number': 'That is not a number.', 'that is you': 'You cannot ban yourself.', 'is an admin': 'An admin cannot be banned. Make them a user first.', 'not banned': 'That player is not banned.' }
 
 // The session lives in this tab only, unless the game in this browser is already logged in as an admin.
 let session = sessionStorage.getItem('shellfall.admin') || ''

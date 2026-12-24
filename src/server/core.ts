@@ -1,6 +1,6 @@
 import { clearSky } from '../shared/sky'
 import { botAim, botBanter, botDrive, botGear } from '../shared/bot'
-import { DEFAULT_RULES, SYSTEM, apply, currentPlayerId, minesFor, publicView, rulesOf, type Action, type Effect, type Match } from '../shared/match'
+import { DEFAULT_RULES, SYSTEM, apply, bankOn, currentPlayerId, minesFor, publicView, rulesOf, type Action, type Effect, type Match } from '../shared/match'
 import { EMOTE_GAP_MS, MAX_CHAT, MAX_MSGS_PER_SEC, MAX_MSG_BYTES, isEmote, type ClientMsg, type ServerMsg } from '../shared/protocol'
 import { makeRng } from '../shared/rng'
 import { resultOf, type MatchResult } from '../shared/ranking'
@@ -18,7 +18,9 @@ export const BOT_QUICK_LEAD_MS = 350
 /** a bot swings its gun onto the target this long before it fires, so the shot can be seen coming */
 export const BOT_AIM_LEAD_MS = 900
 
-export interface Saved { match: Match; emptySince: number | null; /** the match being played, written down so that it can be kept whole once it ends */ rec?: Recording | null; /** the code the finished match was kept under, if a player asked */ kept?: string | null; /** what this match has already paid into, or taken from, each account's bank */ paid?: { at: string; net: Record<string, number> } }
+export interface Saved { match: Match; emptySince: number | null; /** the match being played, written down so that it can be kept whole once it ends */ rec?: Recording | null; /** the code the finished match was kept under, if a player asked */ kept?: string | null; /** what this match has already paid into, or taken from, each account's bank */ paid?: Paid }
+/** `id` names the match to the accounts, `at` is the stage last reported, `net` what each account had won or lost by then. */
+export interface Paid { id: string; at: string; net: Record<string, number> }
 
 /** What the operator is told about a room that is in use, open to the public or not. */
 export interface Live { code: string; phase: string; round: number; rounds: number; players: number; people: number; host: string; mode: string; open: boolean }
@@ -49,7 +51,7 @@ export interface Transport {
   /** keep the shot that ended a round where anyone can watch it; returns its code, or null if it was not kept */
   keepReplay?(data: ReplayData): string | null
   /** what a match has won or lost for logged-in players since the room last said */
-  bank?(changes: { id: string; delta: number }[]): void
+  bank?(changes: { id: string; delta: number; stake?: number }[], match: string, final: boolean): void
   /** tell the operator's list how the room stands, or with null that it is gone */
   track?(live: Live | null): void
 }
@@ -97,7 +99,11 @@ export function buildMatchReplay(rec: Recording, m: Match): MatchReplay {
   const alias = new Map(rec.setup.players.map((p, i) => [p.id, p.bot ? p.id : `p${i + 1}`]))
   const as = (id: string): string => alias.get(id) ?? id
   const setup = structuredClone(rec.setup)
-  for (const p of setup.players) { p.id = as(p.id); p.name = publicName(p.name) }
+  for (const p of setup.players) {
+    p.id = as(p.id); p.name = publicName(p.name)
+    // what an account holds is nobody else's business: it stays only where the match cannot be run again without it
+    if (p.bank !== undefined && (!bankOn(setup.config) || p.bank <= p.money)) delete p.bank
+  }
   setup.hostId = as(setup.hostId)
   // the scene picks the clear-weather sky from the first and last letters of the room code: these two give the same sky
   const sky = clearSky(m.code, 0)
@@ -135,10 +141,10 @@ export class RoomCore {
     this.emptySince = saved.emptySince
     this.rec = saved.rec ?? null
     this.kept = saved.kept ?? null
-    this.paid = saved.paid ?? { at: '', net: {} }
+    this.paid = saved.paid ?? { id: '', at: '', net: {} }
   }
 
-  private paid: { at: string; net: Record<string, number> }
+  private paid: Paid
 
   /** the match being played, as it is written down; null in the lobby, and in a room that woke without one */
   private rec: Recording | null
@@ -386,29 +392,32 @@ export class RoomCore {
 
   /**
    * Tells the accounts what the match has won or lost for logged-in players. Said when a round has been paid out, when the
-   * shop shuts and when the match ends, and each time only the difference from what was said before.
+   * shop shuts and when the match ends, and each time only the difference from what was said before. The first report of a
+   * match also says what each account began it with, and the last says the match is over.
    */
-  private payBanks(): void {
+  private payBanks(now: number): void {
     const m = this.match
-    if (m.phase === 'lobby') { if (this.paid.at) this.paid = { at: '', net: {} }; return }
+    if (m.phase === 'lobby') { if (this.paid.at) this.paid = { id: '', at: '', net: {} }; return }
     if (m.phase === 'resolving') return
     const at = `${m.phase}:${m.round}`
     if (at === this.paid.at) return
+    const first = this.paid.at === ''
+    if (first) this.paid.id = `${m.code}:${now}`
     this.paid.at = at
-    const changes: { id: string; delta: number }[] = []
+    const changes: { id: string; delta: number; stake?: number }[] = []
     for (const p of m.players) {
       if (p.bot || p.stake === undefined) continue
       const net = Math.round(p.money - p.stake), delta = net - (this.paid.net[p.id] ?? 0)
-      if (delta) changes.push({ id: p.id, delta })
+      if (delta || first || m.phase === 'over') changes.push({ id: p.id, delta, ...(first ? { stake: p.stake } : {}) })
       this.paid.net[p.id] = net
     }
     // the banks are a nicety: failing to write in them must never get in the way of the room
-    try { if (changes.length) this.io.bank?.(changes) } catch { /* not paid */ }
+    try { if (changes.length) this.io.bank?.(changes, this.paid.id, m.phase === 'over') } catch { /* not paid */ }
   }
 
   /** After any change: note whether the room is empty, persist, and set the next alarm. */
   private settle(now: number, changed: boolean): void {
-    if (changed) this.payBanks()
+    if (changed) this.payBanks(now)
     if (this.match.phase !== 'over') this.recorded = false
     else if (!this.recorded) {
       this.recorded = true

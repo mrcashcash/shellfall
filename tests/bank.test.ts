@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { SYSTEM, apply, bankOn, createMatch, type Match } from '../src/shared/match'
+import { SYSTEM, apply, bankOn, createMatch, publicView, type Match } from '../src/shared/match'
 import { resultOf } from '../src/shared/ranking'
 import { RoomCore, type Live, type Saved } from '../src/server/core'
 import { mergeProgress } from '../src/client/sync'
@@ -65,30 +65,33 @@ describe('a bank in a match', () => {
 })
 
 describe('a room and the banks', () => {
-  let paid: { id: string; delta: number }[][], lives: (Live | null)[], core: RoomCore, saved: Saved | null
+  let paid: { changes: { id: string; delta: number; stake?: number }[]; match: string; final: boolean }[], lives: (Live | null)[], core: RoomCore, saved: Saved | null
   beforeEach(() => {
     paid = []; lives = []; saved = null
-    core = new RoomCore({ send: () => {}, broadcast: () => {}, setAlarm: () => {}, save: s => { saved = s }, bank: c => { paid.push(c) }, track: l => { lives.push(l) } }, { match: createMatch('ABCDE', 42), emptySince: 0 })
+    core = new RoomCore({ send: () => {}, broadcast: () => {}, setAlarm: () => {}, save: s => { saved = s }, bank: (changes, match, final) => { paid.push({ changes, match, final }) }, track: l => { lives.push(l) } }, { match: createMatch('ABCDE', 42), emptySince: 0 })
     core.hello('a', 'Ann', 1000, 4000)
     core.hello('b', 'Bob', 1000)
   })
-  it('takes a logged-in player with their bank and a guest without one', () => {
+  it('takes a logged-in player with their bank and a guest without one, and shows nobody what it is', () => {
     expect(core.match.players.map(p => p.bank)).toEqual([4000, undefined])
+    core.receive('a', JSON.stringify({ t: 'act', action: { a: 'start' } }), 2000)
+    for (const viewer of ['a', 'b', undefined]) expect(JSON.stringify(publicView(core.match, 2000, false, viewer))).not.toMatch(/"bank"|"stake"/)
   })
   it('pays the difference each time a round has been settled, and never the same money twice', () => {
     core.receive('a', JSON.stringify({ t: 'act', action: { a: 'start' } }), 2000)
-    expect(paid).toEqual([])
+    // the first word says what the account began the match with, so no other match can draw on it meanwhile
+    expect(paid).toEqual([{ changes: [{ id: 'a', delta: 0, stake: 4000 }], match: 'ABCDE:2000', final: false }])
     const ann = core.match.players[0]
     ann.money += 700
     core.match.phase = 'shop'; core.match.round = 1
     core.receive('a', JSON.stringify({ t: 'act', action: { a: 'ready' } }), 3000)
-    expect(paid).toEqual([[{ id: 'a', delta: 700 }]])
+    expect(paid[1]).toEqual({ changes: [{ id: 'a', delta: 700 }], match: 'ABCDE:2000', final: false })
     core.receive('b', JSON.stringify({ t: 'chat', text: 'hi' }), 3001)
-    expect(paid).toHaveLength(1)
+    expect(paid).toHaveLength(2)
     ann.money -= 1000
     core.match.phase = 'over'
     core.close('b', 4000)
-    expect(paid[1]).toEqual([{ id: 'a', delta: -1000 }])
+    expect(paid[2]).toEqual({ changes: [{ id: 'a', delta: -1000 }], match: 'ABCDE:2000', final: true })
     expect(saved!.paid!.net).toEqual({ a: -300 })
   })
   it('tells the operator how the room stands', () => {

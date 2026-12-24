@@ -26,14 +26,14 @@ export class Accounts extends DurableObject<Env> {
   }
 
   status(): Status { return this.book.getStatus() }
-  login(username: unknown, password: unknown): Promise<LoginResult> { return this.book.login(username, password, Date.now(), this.env.ADMIN_PASSWORD) }
+  login(username: unknown, password: unknown, net: string): Promise<LoginResult> { return this.book.login(username, password, Date.now(), this.env.ADMIN_PASSWORD, net) }
   logout(session: unknown): Promise<void> { return this.book.logout(session) }
   async me(session: unknown): Promise<AccountView | null> { const a = await this.book.who(session, Date.now()); return a ? view(a) : null }
   admit(session: unknown, guestId: string): Promise<Admit> { return this.book.admit(session, guestId, Date.now()) }
   identify(session: unknown, guestId: string): Promise<string> { return this.book.identify(session, guestId, Date.now()) }
   saveProgress(session: unknown, data: unknown): Promise<Done> { return this.book.saveProgress(session, data, Date.now()) }
   changePassword(session: unknown, old: unknown, next: unknown): Promise<Done> { return this.book.changePassword(session, old, next, Date.now()) }
-  pay(changes: { id: string; delta: number }[]): void { this.book.pay(changes) }
+  pay(changes: { id: string; delta: number; stake?: number }[], match: string, final: boolean): void { this.book.pay(changes, match, final, Date.now()) }
 
   /** Which of these ids are accounts, and under what username. An id that is missing from the answer is a guest's, or nobody's. */
   usernames(ids: string[]): Record<string, string> { return this.book.names(ids.slice(0, 200)) }

@@ -45,7 +45,7 @@ Accounts are made by an admin only; there is no sign-up. The admin panel is at `
 - **Settings**: a notice for the first screen, guests on or off, new rooms on or off.
 - **Log**: what each admin did, and when.
 
-The first admin is the built-in `admin` account. Its password is the secret `ADMIN_PASSWORD` (at least 10 characters), which always opens that account:
+The first admin is the built-in `admin` account. Its password is the secret `ADMIN_PASSWORD` (at least 24 characters), which always opens that account; the secret is never stored, so changing it takes effect at once:
 
 - on your computer, put `ADMIN_PASSWORD=...` in a file called `.dev.vars` (it is not committed);
 - on Cloudflare, run `npx wrangler secret put ADMIN_PASSWORD`.
