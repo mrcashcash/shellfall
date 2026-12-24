@@ -662,7 +662,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         if (was) {
           const at = { x: was.x, y: was.y + 3, z: was.z }
           fx.blast(at, 9, 'mud')
-          audio.blast(12, heardFrom(at.x, at.y, at.z))
+          audio.collapse(heardFrom(at.x, at.y, at.z))
         }
         break
       }
@@ -906,6 +906,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         hillBeam.position.set(v.hill.x, y, v.hill.z)
       }
       prizeObj.visible = mode === 'match' && !!v.prize; audio.prize(`${v.code}:${v.round}`, v.prize)
+      if (mode === 'match') audio.crates(`${v.code}:${v.round}`, v.crates ?? [], heardFrom)
       if (v.prize) {
         const carried = v.prize.holder !== null, was = prizeHeld
         prizeHeld = carried
