@@ -117,3 +117,30 @@ describe('the room and drawn maps', () => {
     expect(saved!.match.config.custom).toBe(true)
   })
 })
+
+describe('shared maps', () => {
+  it('keeps a few maps per person, dropping only that person\'s oldest', async () => {
+    const { admitMap, MAPS_EACH } = await import('../src/shared/custommap')
+    let index: { code: string; owner: string; at: number }[] = [{ code: 'OTHER', owner: 'bob', at: 1 }]
+    const dropped: string[] = []
+    for (let i = 0; i < MAPS_EACH + 2; i++) { const r = admitMap(index, 'ann', 'A' + i, 10 + i); index = r.index; dropped.push(...r.dropped) }
+    expect(dropped).toEqual(['A0', 'A1'])
+    expect(index.filter(m => m.owner === 'ann').length).toBe(MAPS_EACH)
+    expect(index.some(m => m.code === 'OTHER')).toBe(true)
+  })
+  it('refuses a new map when the store is full of other people\'s, rather than deleting theirs', async () => {
+    const { admitMap } = await import('../src/shared/custommap')
+    const full = Array.from({ length: 4 }, (_, i) => ({ code: 'C' + i, owner: 'o' + i, at: i }))
+    expect(admitMap(full, 'ann', 'NEW', 99, 4)).toEqual({ index: full, dropped: [], refused: true })
+  })
+})
+
+describe('rate limits', () => {
+  it('allows so many in a window, then refuses until old ones age out', async () => {
+    const { hit } = await import('../src/shared/limit')
+    let times: number[] = []
+    for (let i = 0; i < 3; i++) { const r = hit(times, 1000 + i, 3, 60_000); expect(r.ok).toBe(true); times = r.times }
+    expect(hit(times, 2000, 3, 60_000).ok).toBe(false)
+    expect(hit(times, 1000 + 60_001, 3, 60_000).ok).toBe(true)
+  })
+})

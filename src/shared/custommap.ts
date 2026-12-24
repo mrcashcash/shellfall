@@ -65,3 +65,19 @@ export function brush(t: Terrain, kind: Brush, x: number, z: number, r: number, 
   }
   return patch
 }
+
+/** how many shared maps one person may keep on the server, and how many it keeps in all */
+export const MAPS_EACH = 5, MAPS_ALL = 2000
+export interface SharedMap { code: string; owner: string; at: number }
+
+/**
+ * Adds a shared map to the list. A person over their allowance loses their own oldest, never anyone else's;
+ * when the store is full of other people's maps the new one is refused.
+ */
+export function admitMap(index: readonly SharedMap[], owner: string, code: string, at: number, most = MAPS_ALL): { index: SharedMap[]; dropped: string[]; refused?: boolean } {
+  const mine = index.filter(m => m.owner === owner).sort((a, b) => a.at - b.at)
+  const dropped = mine.slice(0, Math.max(0, mine.length - MAPS_EACH + 1)).map(m => m.code)
+  const kept = index.filter(m => !dropped.includes(m.code))
+  if (kept.length >= most) return { index: [...index], dropped: [], refused: true }
+  return { index: [...kept, { code, owner, at }], dropped }
+}

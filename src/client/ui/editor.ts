@@ -6,6 +6,7 @@ import { flatTerrain, generateTerrain, heightAt } from '../../shared/terrain'
 import type { Terrain } from '../../shared/types'
 import type { Game } from '../game'
 import { h } from '../dom'
+import { token } from '../net'
 import { nm, t } from '../i18n'
 
 interface SavedMap { name: string; data: string }
@@ -129,7 +130,7 @@ export function editorScreen(game: Game, canvas: HTMLCanvasElement, act: { back(
   const share: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', onclick: async () => {
     share.disabled = true
     try {
-      const r = (await (await fetch('/api/maps', { method: 'POST', body: encodeMap(terrain.h) })).json()) as { code?: string }
+      const r = (await (await fetch('/api/maps', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: token(), data: encodeMap(terrain.h) }) })).json()) as { code?: string }
       say(r.code ? t('editor.shared', { code: r.code }) : t('editor.share.failed'))
     } catch { say(t('editor.share.failed')) }
     share.disabled = false

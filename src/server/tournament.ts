@@ -59,8 +59,9 @@ export class Tournament extends DurableObject<Env> {
     if (url.pathname === '/start' && req.method === 'POST') {
       const opened = startCup(c, id, makeRng(crypto.getRandomValues(new Uint32Array(1))[0]), randomCode, now)
       if (typeof opened === 'string') return refuse(opened, 409)
-      await this.openRooms(c, opened)
+      // written down before any room is asked for: a request arriving while those calls are out must see this state
       await this.save(c)
+      await this.openRooms(c, opened)
       return Response.json(viewCup(c, id))
     }
 
@@ -68,29 +69,37 @@ export class Tournament extends DurableObject<Env> {
     if (url.pathname === '/result' && req.method === 'POST') {
       const opened = resultCup(c, Number(body.round), Number(body.slot), String(body.winner), randomCode, now)
       if (!opened) return refuse('not a result for this tournament', 409)
-      await this.openRooms(c, opened)
       await this.save(c)
+      await this.openRooms(c, opened)
       return new Response('ok')
     }
     return refuse('not found', 404)
   }
 
   async alarm(): Promise<void> {
-    const c = await this.cup(), now = Date.now()
+    const now = Date.now()
+    const first = await this.cup()
+    if (!first) return
+    if (now - first.created >= LIFE_MS) { await this.ctx.storage.deleteAll(); return }
+    // ask every overdue room who turned up, before touching the tournament: results may arrive while these calls are out
+    const asked = await Promise.all(forfeits(first, now).map(async f => ({
+      f, who: await this.env.ROOM.get(this.env.ROOM.idFromName(f.room)).fetch('https://room/who').then(r => (r.ok ? (r.json() as Promise<{ phase: string; here: string[] }>) : null)).catch(() => null),
+    })))
+    // then read the tournament afresh and apply what was learned, with nothing in between that could let another request in
+    const c = await this.cup()
     if (!c) return
-    if (now - c.created >= LIFE_MS) { await this.ctx.storage.deleteAll(); return }
-    let changed = false
-    for (const f of forfeits(c, now)) {
-      const duel = c.bracket!.rounds[f.round][f.slot]
-      const who = await this.env.ROOM.get(this.env.ROOM.idFromName(f.room)).fetch('https://room/who').then(r => (r.ok ? (r.json() as Promise<{ phase: string; here: string[] }>) : null)).catch(() => null)
+    const opened: Opening[] = []
+    for (const { f, who } of asked) {
+      const duel = c.bracket?.rounds[f.round]?.[f.slot]
+      if (!duel || duel.winner !== null || duel.room !== f.room) continue
       // a match that is under way is left to finish, however long it takes
-      if (who && who.phase !== 'lobby') { duel.opened = now - FORFEIT_MS + 60_000; changed = true; continue }
+      if (who && who.phase !== 'lobby') { duel.opened = now - FORFEIT_MS + 60_000; continue }
       // otherwise whoever turned up goes through; if neither did, the first name drawn does
       const winner = who?.here.find(p => p === duel.a || p === duel.b) ?? duel.a!
-      const opened = resultCup(c, f.round, f.slot, winner, randomCode, now)
-      if (opened) { await this.openRooms(c, opened); changed = true }
+      opened.push(...(resultCup(c, f.round, f.slot, winner, randomCode, now) ?? []))
     }
-    if (changed) await this.ctx.storage.put(KEY, c)
+    await this.ctx.storage.put(KEY, c)
     await this.ctx.storage.setAlarm(c.status === 'running' ? now + 30_000 : c.created + LIFE_MS)
+    await this.openRooms(c, opened)
   }
 }

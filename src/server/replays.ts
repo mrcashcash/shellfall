@@ -1,10 +1,8 @@
 import { DurableObject } from 'cloudflare:workers'
 import { MAX_REPLAY_CHARS, REPLAY_CODE, admitReplay } from '../shared/replay'
-import { decodeMap } from '../shared/custommap'
+import { admitMap, decodeMap, type SharedMap } from '../shared/custommap'
+import { hit } from '../shared/limit'
 import type { Env } from './index'
-
-/** shared maps kept; the oldest go when there are more */
-const MAX_SHARED_MAPS = 300
 
 const ORDER = 'order'
 const key = (code: string) => `p:${code}`
@@ -14,17 +12,29 @@ const key = (code: string) => `p:${code}`
  * Rooms write to it through the binding; the Worker's public routes only ever read.
  */
 export class Replays extends DurableObject<Env> {
+  private hits = new Map<string, number[]>()
+
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url)
     const code = url.searchParams.get('code') ?? ''
+    // a counter others ask before letting the public make something: so many per key per hour. Kept in memory only
+    if (url.pathname === '/allow') {
+      const key = url.searchParams.get('key') ?? '', r = hit(this.hits.get(key) ?? [], Date.now(), Number(url.searchParams.get('max')) || 1, 3600_000)
+      if (this.hits.size > 5000) this.hits.clear()
+      this.hits.set(key, r.times)
+      return new Response(r.ok ? 'ok' : 'slow down', { status: r.ok ? 200 : 429 })
+    }
     if (!REPLAY_CODE.test(code)) return new Response('no such replay', { status: 404 })
 
     // drawn maps shared by code live here too, in their own list
     if (url.pathname === '/putmap' && req.method === 'POST') {
       const text = await req.text()
       if (!decodeMap(text)) return new Response('not a map', { status: 400 })
-      const { order, dropped } = admitReplay((await this.ctx.storage.get<string[]>('maps')) ?? [], code, MAX_SHARED_MAPS)
-      await this.ctx.storage.put({ [`m:${code}`]: text, maps: order })
+      const owner = url.searchParams.get('owner') ?? ''
+      if (!/^[0-9a-f]{16}$/.test(owner)) return new Response('who is sharing?', { status: 400 })
+      const { index, dropped, refused } = admitMap((await this.ctx.storage.get<SharedMap[]>('mapindex')) ?? [], owner, code, Date.now())
+      if (refused) return new Response('full', { status: 507 })
+      await this.ctx.storage.put({ [`m:${code}`]: text, mapindex: index })
       if (dropped.length) await this.ctx.storage.delete(dropped.map(c => `m:${c}`))
       return new Response('ok')
     }

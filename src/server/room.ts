@@ -7,6 +7,7 @@ import type { Env } from './index'
 
 const MAX_SOCKETS = 32
 const MAX_SILENT = 6
+const MAX_WATCHERS = 12
 const KEY = 'room'
 
 /** One private game room. All rules live in RoomCore; this class is storage, sockets and the alarm. */
@@ -127,6 +128,11 @@ export class Room extends DurableObject<Env> {
       // players are known to each other by a hash, so the secret token never leaves this socket
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(hello.token))
       const hashed = [...new Uint8Array(digest)].slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('')
+      // people only watching are capped, so they can never take the places the players need
+      const m = core.match, seated = (p: string) => m.players.some(q => q.id === p)
+      const mayPlay = seated(hashed) || (m.phase === 'lobby' && (!m.allow || m.allow.includes(hashed)))
+      const watching = this.ctx.getWebSockets().filter(w => { const who = this.idOf(w); return !!who && !seated(who) }).length
+      if (!mayPlay && watching >= MAX_WATCHERS) return ws.close(1013, 'room is busy')
       ws.serializeAttachment({ id: hashed })
       core.hello(hashed, hello.name, now)
     }

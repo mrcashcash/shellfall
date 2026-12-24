@@ -32,6 +32,13 @@ export async function playerId(token: string): Promise<string> {
   return [...new Uint8Array(digest)].slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('')
 }
 
+/** True if this address may make another of `kind` this hour. */
+async function allowed(env: Env, req: Request, kind: string, max: number): Promise<boolean> {
+  const ip = req.headers.get('cf-connecting-ip') ?? 'local'
+  const res = await env.REPLAYS.get(env.REPLAYS.idFromName('main')).fetch(`https://replays/allow?key=${encodeURIComponent(`${kind}:${ip}`)}&max=${max}`)
+  return res.ok
+}
+
 const room = (env: Env, code: string) => env.ROOM.get(env.ROOM.idFromName(code))
 
 export default {
@@ -70,11 +77,14 @@ export default {
     if (parts[0] === 'api' && parts[1] === 'maps') {
       const store = env.REPLAYS.get(env.REPLAYS.idFromName('main'))
       if (req.method === 'POST' && parts.length === 2) {
-        const text = await req.text()
-        if (text.length !== MAP_CHARS) return Response.json({ error: 'that is not a map' }, { status: 400 })
+        // a shared map has an owner (each may keep a few) and uploads are counted per address
+        const body = (await req.json().catch(() => null)) as { token?: unknown; data?: unknown } | null
+        if (!body || typeof body.token !== 'string' || body.token.length < 16 || body.token.length > 64) return Response.json({ error: 'bad request' }, { status: 400 })
+        if (typeof body.data !== 'string' || body.data.length !== MAP_CHARS) return Response.json({ error: 'that is not a map' }, { status: 400 })
+        if (!(await allowed(env, req, 'map', 10))) return Response.json({ error: 'too many, try later' }, { status: 429 })
         const code = randomReplayCode()
-        const res = await store.fetch(`https://replays/putmap?code=${code}`, { method: 'POST', body: text })
-        return res.ok ? Response.json({ code }) : Response.json({ error: 'that is not a map' }, { status: 400 })
+        const res = await store.fetch(`https://replays/putmap?code=${code}&owner=${await playerId(body.token)}`, { method: 'POST', body: body.data })
+        return res.ok ? Response.json({ code }) : Response.json({ error: res.status === 507 ? 'no room for more maps' : 'that is not a map' }, { status: res.status === 507 ? 507 : 400 })
       }
       const code = (parts[2] ?? '').toUpperCase()
       if (req.method !== 'GET' || parts.length !== 3 || !REPLAY_CODE.test(code)) return Response.json({ error: 'no such map' }, { status: 404 })
@@ -92,6 +102,7 @@ export default {
       const pass = (b: unknown) => ({ method: 'POST', body: JSON.stringify(b) })
       if (req.method === 'POST' && parts.length === 2) {
         if (!id) return Response.json({ error: 'bad request' }, { status: 400 })
+        if (!(await allowed(env, req, 'cup', 6))) return Response.json({ error: 'too many, try later' }, { status: 429 })
         for (let attempt = 0; attempt < 5; attempt++) {
           const code = randomCode()
           const res = await cup(code).fetch(`https://cup/create?code=${code}&id=${id}`, pass({ name: body?.name, title: body?.title }))

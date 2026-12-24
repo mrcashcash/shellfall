@@ -78,7 +78,7 @@ export function cupScreen(code: string, act: { back(): void; play(room: string):
       v.status === 'signup' && copy,
       v.rounds.length > 0 && h('div', { class: 'bracket', dir: 'ltr' }, v.rounds.map((duels, r) => h('div', { class: 'round' },
         h('h2', null, r === v.rounds.length - 1 ? t('cup.final') : t('cup.round', { n: r + 1 })),
-        duels.map(d => h('div', { class: d.room ? 'duel live' : 'duel' }, seat(d.a, d.winner === 'a'), seat(d.b, d.winner === 'b', d.bye)))))),
+        duels.map(d => h('div', { class: d.live ? 'duel live' : 'duel' }, seat(d.a, d.winner === 'a'), seat(d.b, d.winner === 'b', d.bye)))))),
     ))
   }
   const refresh = async () => {

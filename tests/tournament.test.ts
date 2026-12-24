@@ -61,7 +61,10 @@ describe('tournaments', () => {
     startCup(c, 'p1', makeRng(1), rooms(), T0)
     const v = viewCup(c, 'p2')
     expect(JSON.stringify(v)).not.toMatch(/"p[1-4]"/)
-    expect(v.rounds[0][0].room).toBe('R1')
+    // room codes are for the two who play there: everyone else only learns that a duel is on
+    expect(JSON.stringify(viewCup(c))).not.toMatch(/R1|R2/)
+    expect(v.rounds[0][0].live).toBe(true)
+    expect('room' in v.rounds[0][0]).toBe(false)
     expect(v.players).toEqual(['Ann', 'N2', 'N3', 'N4'])
     // and tells the asker where they play next
     const mine = c.bracket!.rounds[0].find(d => d.a === 'p2' || d.b === 'p2')!

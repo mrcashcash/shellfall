@@ -71,7 +71,8 @@ export interface CupView {
   title: string
   status: Cup['status']
   players: string[]
-  rounds: { a: string | null; b: string | null; winner: 'a' | 'b' | null; room: string | null; bye: boolean }[][]
+  /** `live`: being played now. Room codes are not here: only the two who play in a room are told it */
+  rounds: { a: string | null; b: string | null; winner: 'a' | 'b' | null; live: boolean; bye: boolean }[][]
   champion: string | null
   /** for the one who asked: are they the host, are they in it, and the room they play in next */
   host: boolean
@@ -84,7 +85,7 @@ export function viewCup(c: Cup, asker?: string): CupView {
   const name = (id: string | null) => (id === null ? null : c.entrants.find(e => e.id === id)?.name ?? 'A player')
   const rounds = (c.bracket?.rounds ?? []).map((duels, round) => duels.map(d => ({
     a: name(d.a), b: name(d.b), winner: d.winner === null ? null : d.winner === d.a ? 'a' as const : 'b' as const,
-    room: d.winner === null ? d.room : null, bye: round === 0 && d.b === null,
+    live: d.winner === null && d.room !== null, bye: round === 0 && d.b === null,
   })))
   const mine = asker && c.bracket ? c.bracket.rounds.flat().find(d => d.winner === null && d.room !== null && (d.a === asker || d.b === asker)) : undefined
   return {
