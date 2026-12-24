@@ -43,6 +43,15 @@ describe('match results', () => {
     // no sides in an ordinary match
     expect(resultOf(finished(humans('a', 'b'), { a: 1 }), T0)!.players[0].team).toBeUndefined()
   })
+  it('places someone who walked out below everyone who stayed, whatever they had scored', () => {
+    const m = finished(humans('a', 'b', 'c'), { a: 90, b: 50, c: 20 })
+    m.players[0].connected = false
+    const r = resultOf(m, T0)!
+    expect(r.players.map(p => [p.id, p.place])).toEqual([['b', 1], ['c', 2], ['a', 3]])
+    // two who left are ordered by score among themselves, still under the one who stayed
+    m.players[1].connected = false
+    expect(resultOf(m, T0)!.players.map(p => [p.id, p.place])).toEqual([['c', 1], ['a', 2], ['b', 3]])
+  })
   it('carries the day of a daily challenge, and nothing for a match still going', () => {
     const m = createMatch('ABCDE', 9)
     apply(m, SYSTEM, { a: 'join', id: 'a', name: 'A' }, T0)

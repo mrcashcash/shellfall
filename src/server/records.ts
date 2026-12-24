@@ -316,7 +316,13 @@ export class Records extends DurableObject<Env> {
     for (const m of metIn(r)) this.sql.exec('INSERT INTO met (id, other, name, games, last) VALUES (?, ?, ?, 1, ?) ON CONFLICT (id, other) DO UPDATE SET name = excluded.name, games = games + 1, last = excluded.last', m.id, m.other, name(m.name), at)
     // the range and the daily challenge are scores, not matches won or lost
     const counts = r.mode !== 'range' && !r.daily && r.players.length > 1
-    if (counts) for (const p of people) this.sql.exec('UPDATE players SET played = played + 1, won = won + ? WHERE id = ?', p.place === 1 ? 1 : 0, p.id)
+    // experience already held is pinned first, so a match counted here cannot be read back later as experience earned
+    for (const p of people) {
+      const was = this.sql.exec('SELECT played, won FROM players WHERE id = ?', p.id).one()
+      this.sql.exec('INSERT OR IGNORE INTO progress (id, xp) VALUES (?, ?)', p.id, this.xpOf(p.id, was.played as number, was.won as number))
+    }
+    // nobody wins a match they walked out of
+    if (counts) for (const p of people) this.sql.exec('UPDATE players SET played = played + 1, won = won + ? WHERE id = ?', p.place === 1 && p.finished !== false ? 1 : 0, p.id)
     if (isChallenge(r.daily)) for (const p of people) {
       this.sql.exec('INSERT INTO daily (day, id, name, score, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (day, id) DO UPDATE SET score = excluded.score, name = excluded.name, at = excluded.at WHERE excluded.score > daily.score', r.daily, p.id, name(p.name), Math.round(p.score), at)
     }

@@ -28,9 +28,12 @@ export function resultOf(m: Match, now: number): MatchResult | null {
   // in a team match the side is what places: everyone on it shares the place its total earns
   const total = (team: number | undefined) => m.players.reduce((sum, q) => sum + (q.team === team ? q.score : 0), 0)
   const worth = (p: Match['players'][number]) => (teams ? total(p.team) : p.score)
-  const sorted = [...m.players].sort((a, b) => worth(b) - worth(a) || b.score - a.score)
+  // a person who walked out comes after everyone who stayed, whatever they had scored
+  const stayed = (p: Match['players'][number]) => !!p.bot || p.connected !== false
+  const ahead = (q: Match['players'][number], p: Match['players'][number]) => (stayed(q) !== stayed(p) ? stayed(q) : q.score > p.score)
+  const sorted = [...m.players].sort((a, b) => (teams ? worth(b) - worth(a) : Number(stayed(b)) - Number(stayed(a))) || b.score - a.score)
   const sides = teams ? [...new Set(m.players.map(p => p.team))] : []
-  const placeOf = (p: Match['players'][number]) => 1 + (teams ? sides.filter(t => total(t) > total(p.team)).length : sorted.filter(q => q.score > p.score).length)
+  const placeOf = (p: Match['players'][number]) => 1 + (teams ? sides.filter(t => total(t) > total(p.team)).length : sorted.filter(q => ahead(q, p)).length)
   const players = sorted.map(p => ({ id: p.id, name: p.name, score: p.score, bot: p.bot ?? 0, kills: p.kills ?? 0, finished: !!p.bot || p.connected !== false, place: placeOf(p), ...(teams && p.team !== undefined ? { team: p.team } : {}), ...(!p.bot && p.shooting ? { shooting: p.shooting } : {}) }))
   const people = players.filter(p => !p.bot).length, mode = m.config.mode ?? 'classic'
   return {
