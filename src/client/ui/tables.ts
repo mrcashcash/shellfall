@@ -1,3 +1,4 @@
+import { confirmBox, copyBox } from './dialog'
 import type { CupView } from '../../shared/tournament'
 import { dayOf, weekKey } from '../../shared/daily'
 import { audio } from '../audio'
@@ -39,8 +40,8 @@ export function tablesScreen(act: { back(): void }): HTMLElement {
           tab === 'daily' || tab === 'twist' ? h('td', { class: 'num' }, String(r.score ?? 0)) : [h('td', { class: 'num' }, String(r.rating ?? 0)), h('td', { class: 'num' }, String(r.won ?? 0)), h('td', { class: 'num' }, String(r.played ?? 0))])))))
     } catch { if (asked === tab) body.replaceChildren(h('p', { class: 'note' }, t('tables.failed'))) }
   }
-  const forget: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', onclick: async () => {
-    if (!window.confirm(t('tables.forget.confirm'))) return
+  const forget: HTMLButtonElement = h('button', { type: 'button', class: 'link', onclick: async () => {
+    if (!(await confirmBox(t('tables.forget.confirm'), t('tables.forget'), { danger: true }))) return
     forget.disabled = true
     try {
       const r = await fetch('/api/forget', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: token() }) })
@@ -50,12 +51,11 @@ export function tablesScreen(act: { back(): void }): HTMLElement {
     forget.disabled = false
   } }, t('tables.forget'))
   return h('aside', { class: 'side tables', 'aria-label': t('tables.title') },
-    h('h1', null, t('tables.title')),
+    h('header', { class: 'side-head' }, h('h1', null, t('tables.title')), h('button', { type: 'button', class: 'quiet', onclick: () => act.back() }, t('editor.back'))),
     tabs,
     honours,
     h('p', { class: 'note' }, t('tables.note')),
     body,
-    h('button', { type: 'button', class: 'primary', onclick: () => act.back() }, t('editor.back')),
     forget,
   )
 }
@@ -71,7 +71,7 @@ export function cupScreen(code: string, act: { back(): void; play(room: string):
     title.textContent = v.title; audio.cup(v.code, v)
     const link = `${location.origin}/t/${v.code}`
     const copy: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', onclick: async () => {
-      try { await navigator.clipboard.writeText(link); copy.textContent = t('lobby.copied') } catch { prompt(t('lobby.copy.prompt'), link) }
+      try { await navigator.clipboard.writeText(link); copy.textContent = t('lobby.copied') } catch { copyBox(t('lobby.copy.prompt'), link) }
     } }, t('cup.copy'))
     const seat = (name: string | null, won: boolean, bye = false) => h('span', { class: won ? 'seat won' : 'seat' }, name === null ? t(bye ? 'cup.bye' : 'cup.tbd') : nm(name))
     body.replaceChildren(h('div', { class: 'cup-in' },
@@ -95,9 +95,8 @@ export function cupScreen(code: string, act: { back(): void; play(room: string):
   const timer = window.setInterval(refresh, 4000)
   void refresh()
   return h('aside', { class: 'side cup', 'aria-label': t('cup.title') },
-    title,
+    h('header', { class: 'side-head' }, title, h('button', { type: 'button', class: 'quiet', onclick: () => { window.clearInterval(timer); act.back() } }, t('editor.back'))),
     body,
-    h('button', { type: 'button', class: 'quiet', onclick: () => { window.clearInterval(timer); act.back() } }, t('editor.back')),
   )
 }
 

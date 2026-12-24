@@ -4,6 +4,7 @@ import { dayOf, twistOf, weekKey } from '../../shared/daily'
 import { campaignStars, dailyBest, medalsWon } from '../progress'
 import { h } from '../dom'
 import { LANGS, lang, nm, setLang, t, td, type Lang } from '../i18n'
+import { TABS, TILES, firstTab, type Tab, type Tile } from './menu'
 
 export interface HomeActions {
   create(name: string): Promise<string | null>
@@ -39,7 +40,7 @@ function record(): HTMLElement | null {
   } catch { return null }
 }
 
-/** The first screen: pick a name, then create a room or join one by code. */
+/** The first screen: pick a name, then play online, play alone, or look at the extras, each on its own tab. */
 export function homeScreen(act: HomeActions, invited: string | null, notice: string | null): HTMLElement {
   const name = h('input', { id: 'name', maxLength: 16, autocomplete: 'nickname', placeholder: t('name.default'), value: localStorage.getItem('shellfall.name') ?? '' })
   const code = h('input', { id: 'code', maxLength: 5, autocapitalize: 'characters', autocomplete: 'off', placeholder: 'ABCDE', dir: 'ltr', value: invited ?? '', class: 'code' })
@@ -51,11 +52,15 @@ export function homeScreen(act: HomeActions, invited: string | null, notice: str
   }
   const go = async (btn: HTMLButtonElement, fn: () => Promise<string | null>) => {
     btn.disabled = true
+    btn.classList.add('busy')
     err.textContent = ''
     const problem = await fn()
     if (problem) err.textContent = problem
     btn.disabled = false
+    btn.classList.remove('busy')
   }
+
+  // ---------- online ----------
   const createBtn: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', onclick: () => go(createBtn, () => act.create(who())) }, t('home.create'))
   // quick match: join a room with a seat, or open a public one and wait there. A room can fill between the pick and the join, so it asks again
   const quickBtn: HTMLButtonElement = h('button', { type: 'button', class: 'primary', onclick: () => go(quickBtn, async () => {
@@ -69,38 +74,6 @@ export function homeScreen(act: HomeActions, invited: string | null, notice: str
     }
     return t('home.quick.none')
   }) }, t('home.quick'))
-  const practiceBtn: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', onclick: () => go(practiceBtn, () => act.practice(who())) }, t('home.practice'))
-  // the campaign: ten set matches, each opened by winning the one before
-  const best = campaignStars(), open = (i: number) => i === 0 || (best[i - 1] ?? 0) > 0
-  const levels = h('ol', { class: 'levels', hidden: true }, LEVELS.map((_, i) => {
-    const btn: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', disabled: !open(i), onclick: () => go(btn, () => act.campaign(who(), i)) },
-      h('strong', null, t('home.level.title', { n: i + 1, name: td(`level.${i}.name`) })),
-      h('span', { class: 'stars', 'aria-label': t('stars.label', { n: best[i] ?? 0 }) }, '★'.repeat(best[i] ?? 0) + '☆'.repeat(3 - (best[i] ?? 0))),
-      h('span', { class: 'blurb' }, open(i) ? td(`level.${i}.blurb`) : t('home.level.locked')))
-    return h('li', null, btn)
-  }))
-  const won = best.filter(n => n > 0).length
-  const campaignBtn: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', 'aria-expanded': 'false', onclick: () => {
-    levels.hidden = !levels.hidden
-    campaignBtn.setAttribute('aria-expanded', String(!levels.hidden))
-  } }, won ? t('home.campaign.progress', { won, total: LEVELS.length }) : t('home.campaign'))
-  const got = medalsWon()
-  const medals = h('details', { class: 'medals' },
-    h('summary', null, t('home.medals', { won: got.filter(id => MEDALS.some(k => k.id === id)).length, total: MEDALS.length })),
-    h('ul', null, MEDALS.map(k => h('li', { class: got.includes(k.id) ? 'won' : '' }, h('strong', null, td(`medal.${k.id}.name`)), h('span', null, td(`medal.${k.id}.how`))))))
-  // the walk-through again: the target range, with the step-by-step pointers switched back on
-  const howBtn: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', onclick: () => go(howBtn, () => {
-    localStorage.removeItem('shellfall.coached')
-    window.dispatchEvent(new Event('shellfall:tutorial'))
-    return act.range(who())
-  }) }, t('home.how'))
-  const rangeBtn: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', onclick: () => go(rangeBtn, () => act.range(who())) }, t('home.range'))
-  const week = weekKey(Date.now()), weeks = dailyBest(week)
-  const weeklyBtn: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', title: t(`twist.${twistOf(week)}.desc`), onclick: () => go(weeklyBtn, () => act.weekly(who())) },
-    t(weeks === null ? 'home.weekly' : 'home.weekly.best', { twist: t(`twist.${twistOf(week)}`), best: weeks ?? 0 }))
-  const todays = dailyBest(dayOf(Date.now()))
-  const dailyBtn: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', onclick: () => go(dailyBtn, () => act.daily(who())) },
-    todays === null ? t('home.daily') : t('home.daily.best', { best: todays }))
   const joinBtn: HTMLButtonElement = h('button', { type: 'submit', class: invited ? 'primary' : 'quiet' }, invited ? t('home.join.code', { code: invited }) : t('home.join'))
   const form = h('form', {
     class: 'join',
@@ -113,7 +86,7 @@ export function homeScreen(act: HomeActions, invited: string | null, notice: str
   }, h('label', { for: 'code' }, t('home.code.label')), h('div', { class: 'row' }, code, joinBtn))
 
   // open lobbies, refreshed while this screen is up
-  const rooms = h('div', { class: 'card open', hidden: true })
+  const rooms = h('div', { class: 'open', hidden: true })
   const refresh = async () => {
     if (!rooms.isConnected && rooms.dataset.ready) return clearInterval(timer)
     rooms.dataset.ready = '1'
@@ -121,8 +94,8 @@ export function homeScreen(act: HomeActions, invited: string | null, notice: str
       const r = (await (await fetch('/api/rooms')).json()) as { rooms?: { code: string; host: string; players: number; seats: number; map: string; teams: boolean; mode?: string; rounds?: number; custom?: boolean }[] }
       const list = r.rooms ?? []
       rooms.hidden = list.length === 0
-      rooms.replaceChildren(h('h2', null, t('home.rooms')), h('ul', null, list.map(o => {
-        const btn: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', onclick: () => go(btn, () => act.join(who(), o.code)) }, t('home.rooms.join'))
+      rooms.replaceChildren(h('h3', null, t('home.rooms')), h('ul', null, list.map(o => {
+        const btn: HTMLButtonElement = h('button', { type: 'button', class: 'quiet tiny', onclick: () => go(btn, () => act.join(who(), o.code)) }, t('home.rooms.join'))
         return h('li', null, h('span', null, h('b', null, t('home.rooms.host', { name: nm(o.host) })), h('small', null, ' ' + t(o.teams ? 'home.rooms.count.teams' : 'home.rooms.count', { players: o.players, seats: o.seats })),
           o.mode ? h('small', { class: 'detail' }, t(o.custom ? 'home.rooms.detail.custom' : 'home.rooms.detail', { mode: td(`mode.${o.mode}.name`), rounds: o.rounds ?? 0 })) : null), btn)
       })))
@@ -131,36 +104,126 @@ export function homeScreen(act: HomeActions, invited: string | null, notice: str
   const timer = window.setInterval(refresh, 8000)
   void refresh()
 
+  // ---------- the tiles of the other two tabs ----------
+  // the campaign: ten set matches, each opened by winning the one before
+  const best = campaignStars(), open = (i: number) => i === 0 || (best[i - 1] ?? 0) > 0
+  const won = best.filter(n => n > 0).length
+  const got = medalsWon(), medalCount = got.filter(id => MEDALS.some(k => k.id === id)).length
+  const week = weekKey(Date.now()), weeks = dailyBest(week), twist = t(`twist.${twistOf(week)}`)
+  const todays = dailyBest(dayOf(Date.now()))
+  const title: Record<Tile, string> = {
+    practice: t('home.practice.title'), campaign: t('home.campaign.title'), daily: t('home.daily.title'), weekly: t('home.weekly.title'),
+    range: t('home.range.title'), how: t('home.how.title'), editor: t('home.editor'), cup: t('home.cup'), tables: t('home.tables'), medals: t('home.medals.title'),
+  }
+  const desc: Record<Tile, string> = {
+    practice: t('home.practice.desc'),
+    campaign: won ? t('home.won', { won, total: LEVELS.length }) : t('home.campaign.desc'),
+    daily: todays === null ? t('home.daily.desc') : t('home.best', { best: todays }),
+    weekly: weeks === null ? t('home.weekly.desc', { twist }) : t('home.weekly.desc.best', { twist, best: weeks }),
+    range: t('home.range.desc'), how: t('home.how.desc'), editor: t('home.editor.desc'), cup: t('home.cup.desc'), tables: t('home.tables.desc'),
+    medals: t('home.medals.desc', { won: medalCount, total: MEDALS.length }),
+  }
+  const run: Record<Tile, (btn: HTMLButtonElement) => void> = {
+    practice: b => void go(b, () => act.practice(who())),
+    campaign: () => into('solo', levels),
+    daily: b => void go(b, () => act.daily(who())),
+    weekly: b => void go(b, () => act.weekly(who())),
+    range: b => void go(b, () => act.range(who())),
+    // the walk-through again: the target range, with the step-by-step pointers switched back on
+    how: b => void go(b, () => {
+      localStorage.removeItem('shellfall.coached')
+      window.dispatchEvent(new Event('shellfall:tutorial'))
+      return act.range(who())
+    }),
+    editor: () => act.editor(),
+    cup: b => void go(b, () => act.cup(who())),
+    tables: () => act.tables(),
+    medals: () => into('more', medals),
+  }
+  const tile = (id: Tile) => {
+    const btn: HTMLButtonElement = h('button', { type: 'button', class: 'tile', title: id === 'weekly' ? t(`twist.${twistOf(week)}.desc`) : undefined, onclick: () => run[id](btn) },
+      h('strong', null, title[id]), h('span', null, desc[id]))
+    return h('li', null, btn)
+  }
+
+  // a list that takes a tab over, with the way back at its head
+  const sub = (heading: string, list: HTMLElement) => {
+    const back: HTMLButtonElement = h('button', { type: 'button', class: 'quiet tiny', onclick: () => out() }, t('editor.back'))
+    return h('div', { class: 'sub', hidden: true }, h('div', { class: 'sub-head' }, back, h('h3', null, heading)), list)
+  }
+  const levels = sub(title.campaign, h('ol', { class: 'levels' }, LEVELS.map((_, i) => {
+    const btn: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', disabled: !open(i), onclick: () => go(btn, () => act.campaign(who(), i)) },
+      h('strong', null, t('home.level.title', { n: i + 1, name: td(`level.${i}.name`) })),
+      h('span', { class: 'stars', 'aria-label': t('stars.label', { n: best[i] ?? 0 }) }, '★'.repeat(best[i] ?? 0) + '☆'.repeat(3 - (best[i] ?? 0))),
+      h('span', { class: 'blurb' }, open(i) ? td(`level.${i}.blurb`) : t('home.level.locked')))
+    return h('li', null, btn)
+  })))
+  const medals = sub(t('home.medals', { won: medalCount, total: MEDALS.length }),
+    h('ul', { class: 'medals' }, MEDALS.map(k => h('li', { class: got.includes(k.id) ? 'won' : '' }, h('strong', null, td(`medal.${k.id}.name`)), h('span', null, td(`medal.${k.id}.how`))))))
+
   // the language: each one is listed under its own name, and choosing one redraws the whole page in it
   const language = h('label', { class: 'pick lang' }, t('home.lang'), h('select', {
     onchange: (e: Event) => { setLang((e.target as HTMLSelectElement).value as Lang); location.reload() },
   }, (Object.keys(LANGS) as Lang[]).map(l => h('option', { value: l, selected: l === lang(), lang: l }, LANGS[l]))))
 
-  const cupBtn: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', onclick: () => go(cupBtn, () => act.cup(who())) }, t('home.cup'))
+  const grid = { solo: h('ul', { class: 'tiles' }, TILES.solo.map(tile)), more: h('ul', { class: 'tiles' }, TILES.more.map(tile)) }
+  const foot = h('div', { class: 'foot' }, language, h('button', { type: 'button', class: 'link', onclick: () => act.privacy() }, t('privacy.title')))
+  const panes: Record<Tab, HTMLElement> = {
+    online: h('div', { class: 'pane' }, invited ? [form, h('p', { class: 'or' }, t('home.or.own')), createBtn] : [quickBtn, createBtn, h('p', { class: 'or' }, t('home.or.join')), form], rooms),
+    solo: h('div', { class: 'pane' }, grid.solo, levels),
+    more: h('div', { class: 'pane' }, grid.more, medals, foot),
+  }
+  let shown: { tab: 'solo' | 'more'; el: HTMLElement } | null = null
+  const out = () => {
+    if (!shown) return
+    shown.el.hidden = true
+    grid[shown.tab].hidden = false
+    if (shown.tab === 'more') foot.hidden = false
+    ;(grid[shown.tab].querySelector('button') as HTMLButtonElement | null)?.focus()
+    shown = null
+  }
+  const into = (tab: 'solo' | 'more', el: HTMLElement) => {
+    shown = { tab, el }
+    grid[tab].hidden = true
+    if (tab === 'more') foot.hidden = true
+    el.hidden = false
+    ;(el.querySelector('button') as HTMLButtonElement | null)?.focus()
+  }
+
+  const tabButtons = {} as Record<Tab, HTMLButtonElement>
+  const pick = (tab: Tab, focus = false) => {
+    out()
+    for (const k of TABS) {
+      panes[k].hidden = k !== tab
+      tabButtons[k].setAttribute('aria-selected', String(k === tab))
+      tabButtons[k].tabIndex = k === tab ? 0 : -1
+    }
+    if (focus) tabButtons[tab].focus()
+    try { localStorage.setItem('shellfall.tab', tab) } catch { /* the choice just is not remembered */ }
+  }
+  const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Shellfall', onkeydown: (e: KeyboardEvent) => {
+    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
+    if (!step) return
+    e.preventDefault()
+    const now = TABS.findIndex(k => tabButtons[k].getAttribute('aria-selected') === 'true')
+    const dir = document.documentElement.dir === 'rtl' ? -step : step
+    pick(TABS[(now + dir + TABS.length) % TABS.length], true)
+  } }, TABS.map(k => (tabButtons[k] = h('button', { type: 'button', role: 'tab', id: `tab-${k}`, onclick: () => pick(k) }, t(`home.tab.${k}`)))))
+  for (const k of TABS) { panes[k].setAttribute('role', 'tabpanel'); panes[k].setAttribute('aria-labelledby', `tab-${k}`) }
+  let saved: string | null = null
+  try { saved = localStorage.getItem('shellfall.tab') } catch { /* opens on the first tab */ }
+  pick(firstTab(invited, saved))
 
   return h('main', { class: 'home' },
     h('h1', null, 'Shellfall'),
     h('p', { class: 'pitch' }, t('home.pitch')),
     h('div', { class: 'card' },
       h('label', { for: 'name' }, t('home.name')), name,
-      invited ? [form, h('p', { class: 'or' }, t('home.or.own')), createBtn] : [quickBtn, createBtn, h('p', { class: 'or' }, t('home.or.join')), form],
-      practiceBtn,
-      howBtn,
-      rangeBtn,
-      dailyBtn,
-      weeklyBtn,
-      campaignBtn,
-      h('button', { type: 'button', class: 'quiet', onclick: () => act.editor() }, t('home.editor')),
-      cupBtn,
-      h('button', { type: 'button', class: 'quiet', onclick: () => act.tables() }, t('home.tables')),
-      h('button', { type: 'button', class: 'link', onclick: () => act.privacy() }, t('privacy.title')),
+      tabs,
+      panes.online, panes.solo, panes.more,
       err,
-      levels,
     ),
-    medals,
-    rooms,
     h('p', { class: 'hint' }, t('home.hint')),
     record(),
-    language,
   )
 }

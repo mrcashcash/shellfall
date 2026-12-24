@@ -1,3 +1,4 @@
+import { confirmBox } from './dialog'
 import { STEPS, stepDone, type Snap } from '../../shared/tutorial'
 import { ELEV_MAX, ELEV_MIN, POWER_MAX, POWER_MIN, RANGE_SHOTS, WIND_MAX } from '../../shared/constants'
 import { GEAR } from '../../shared/match'
@@ -129,7 +130,7 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
     if (e.key === 'h' || e.key === 'H' || e.key === '?') toggleHelp()
     else if (e.key === 'Escape') help.hidden = true
   })
-  const corner = h('div', { class: 'corner' }, h('button', { type: 'button', class: 'quiet', title: t('hud.keys.key'), onclick: toggleHelp }, t('hud.keys')), mute, tune, h('button', { type: 'button', class: 'quiet', onclick: leave }, t('hud.leave')))
+  const corner = h('div', { class: 'corner' }, h('button', { type: 'button', class: 'quiet', title: t('hud.keys.key'), onclick: toggleHelp }, t('hud.keys')), mute, tune, h('button', { type: 'button', class: 'quiet', onclick: async () => { if (await confirmBox(t('hud.leave.confirm'), t('hud.leave'), { cancel: t('dialog.stay'), danger: true })) leave() } }, t('hud.leave')))
 
   // a few pointers on a player's first turn ever, one at a time
   // each step waits for the player to do the thing; reading the wind is the one they tick off themselves

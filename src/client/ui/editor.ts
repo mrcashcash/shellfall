@@ -1,3 +1,4 @@
+import { confirmBox } from './dialog'
 import { brush, decodeMap, encodeMap, type Brush } from '../../shared/custommap'
 import { MAPS } from '../../shared/match'
 import type { MapId } from '../../shared/types'
@@ -91,8 +92,8 @@ export function editorScreen(game: Game, canvas: HTMLCanvasElement, act: { back(
   const from = h('select', { id: 'ed-from' },
     h('option', { value: 'flat' }, t('editor.flat')),
     MAPS.map(m => h('option', { value: m, selected: m === 'plains' }, t(`map.${m}`)))) as HTMLSelectElement
-  const fresh = h('button', { type: 'button', class: 'quiet', onclick: () => {
-    if (changed && !window.confirm(t('editor.confirm.restart'))) return
+  const fresh = h('button', { type: 'button', class: 'quiet', onclick: async () => {
+    if (changed && !(await confirmBox(t('editor.confirm.restart'), t('dialog.discard'), { danger: true }))) return
     show(from.value === 'flat' ? flatTerrain(12) : generateTerrain(makeRng(Date.now() >>> 0), from.value as MapId), t('editor.fresh'))
   } }, t('editor.restart'))
 
@@ -102,13 +103,13 @@ export function editorScreen(game: Game, canvas: HTMLCanvasElement, act: { back(
     const maps = savedMaps()
     list.replaceChildren(...(maps.length ? maps.map((m, i) => h('li', null,
       h('span', { dir: 'auto' }, m.name),
-      h('button', { type: 'button', class: 'quiet', onclick: () => {
-        if (changed && !window.confirm(t('editor.confirm.open'))) return
+      h('button', { type: 'button', class: 'quiet', onclick: async () => {
+        if (changed && !(await confirmBox(t('editor.confirm.open'), t('dialog.discard'), { danger: true }))) return
         name.value = m.name
         show({ ...flatTerrain(0), h: decodeMap(m.data)! }, t('editor.opened', { name: nm(m.name) }))
       } }, t('editor.open')),
-      h('button', { type: 'button', class: 'quiet', 'aria-label': t('editor.delete.label', { name: nm(m.name) }), onclick: () => {
-        if (!window.confirm(t('editor.confirm.delete', { name: nm(m.name) }))) return
+      h('button', { type: 'button', class: 'quiet', 'aria-label': t('editor.delete.label', { name: nm(m.name) }), onclick: async () => {
+        if (!(await confirmBox(t('editor.confirm.delete', { name: nm(m.name) }), t('dialog.delete'), { danger: true }))) return
         localStorage.setItem(KEY, JSON.stringify(savedMaps().filter((_, k) => k !== i)))
         drawList()
         say(t('editor.deleted', { name: nm(m.name) }))
@@ -160,7 +161,7 @@ export function editorScreen(game: Game, canvas: HTMLCanvasElement, act: { back(
   const openCode: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', onclick: async () => {
     const code = codeBox.value.trim().toUpperCase()
     if (!/^[A-Z0-9]{8}$/.test(code)) { say(t('editor.code.bad')); return }
-    if (changed && !window.confirm(t('editor.confirm.open'))) return
+    if (changed && !(await confirmBox(t('editor.confirm.open'), t('dialog.discard'), { danger: true }))) return
     try {
       const r = (await (await fetch(`/api/maps/${code}`)).json()) as { data?: string }
       const heights = decodeMap(r.data)
@@ -184,8 +185,8 @@ export function editorScreen(game: Game, canvas: HTMLCanvasElement, act: { back(
     shelf,
     h('label', { for: 'ed-code' }, t('editor.code')), h('div', { class: 'row' }, codeBox, openCode),
     h('button', { type: 'button', class: 'primary', onclick: () => { close(); act.play(encodeMap(terrain.h)) } }, t('editor.play')),
-    h('button', { type: 'button', class: 'quiet', onclick: () => {
-      if (changed && !window.confirm(t('editor.confirm.leave'))) return
+    h('button', { type: 'button', class: 'quiet', onclick: async () => {
+      if (changed && !(await confirmBox(t('editor.confirm.leave'), t('dialog.discard'), { danger: true }))) return
       close()
       act.back()
     } }, t('editor.back')),

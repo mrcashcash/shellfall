@@ -52,7 +52,6 @@ label { font-size: 14px; color: rgba(243, 234, 216, 0.8); }
 .home h1 { font: 800 clamp(64px, 12vw, 132px)/0.82 var(--display); letter-spacing: 0.01em; color: var(--bone); text-shadow: 0 6px 0 rgba(21, 18, 58, 0.55), 0 0 60px rgba(255, 107, 74, 0.45); margin-inline-start: -4px; }
 .home .pitch { font-size: 18px; line-height: 1.4; max-width: 34ch; text-shadow: 0 1px 12px var(--ink); }
 .home .card { background: var(--glass); border: 1px solid var(--line); border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 10px; backdrop-filter: blur(10px); }
-.home .card > button { min-height: 50px; font-size: 17px; }
 .home .join { display: flex; flex-direction: column; gap: 6px; }
 .home .join .row { flex-wrap: nowrap; }
 .home .join input { text-transform: uppercase; font-size: 22px; width: 7.2em; flex: none; text-align: center; }
@@ -307,8 +306,6 @@ body.replay::before, body.replay::after { height: 11vh; }
 body.replay .hud { opacity: 0; }
 body.replay #ui::after { content: var(--t-replay, 'Replay'); position: fixed; inset-inline-start: 24px; top: calc(11vh + 14px); z-index: 5; font-family: 'Big Shoulders Stencil', sans-serif; font-size: 30px; color: var(--amber); letter-spacing: .04em; }
 
-.home .open { margin-top: 14px; }
-.home .open h2 { font-size: 18px; margin: 0 0 8px; }
 .home .open ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 190px; overflow: auto; }
 .home .open li { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .home .open small { opacity: .7; }
@@ -330,7 +327,6 @@ body.replay #ui::after { content: var(--t-replay, 'Replay'); position: fixed; in
   .coach { top: 56px; }
 }
 
-.home .card > button.quiet { width: 100%; margin-top: 10px; }
 
 .lobby .rules { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
 .lobby .rules summary { cursor: pointer; font-weight: 600; }
@@ -358,9 +354,6 @@ body.replay #ui::after { content: var(--t-replay, 'Replay'); position: fixed; in
 .chat .emotes button { min-height: 34px; min-width: 38px; padding: 2px 8px; font-size: 18px; line-height: 1; }
 .chat .emotes button:disabled { opacity: .45; cursor: default; }
 
-.home .medals { background: var(--glass); border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px; backdrop-filter: blur(10px); }
-.home .medals summary { cursor: pointer; font-weight: 600; }
-.home .medals ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; max-height: 34vh; overflow: auto; }
 .home .medals li { display: grid; gap: 1px; opacity: 0.5; font-size: 13px; }
 .home .medals li.won { opacity: 1; }
 .home .medals li.won strong { color: var(--sun, #ffc857); }
@@ -392,8 +385,8 @@ body[data-phase='replay'] #ui::after { content: none; }
 
 /* ---------- languages ---------- */
 /* the picker at the foot of the first screen */
-.home .lang { align-self: flex-start; gap: 0; font-size: 13px; pointer-events: auto; text-shadow: 0 1px 8px var(--ink); }
-.home .lang select { min-height: 34px; padding: 4px 10px; }
+.home .lang { gap: 0; font-size: 13px; }
+.home .lang select { min-height: 34px; padding-block: 4px; padding-inline-start: 10px; }
 
 /* Right-to-left (Hebrew). Layout follows the page direction through the logical properties above; these are
    the few things that must not flip: a slider still grows to the right, and the aiming rows keep minus before plus. */
@@ -405,7 +398,6 @@ input[type='range'] { direction: ltr; }
 :root:lang(he) { --display: 'Big Shoulders Stencil', 'Big Shoulders Stencil Display', 'Segoe UI', 'Arial Hebrew', 'Noto Sans Hebrew', Arial, sans-serif; }
 :lang(he) h2, :lang(he) .banner, :lang(he) .fire, :lang(he) .goods strong { letter-spacing: 0; }
 
-.home .medals { pointer-events: auto; }
 aside.side { pointer-events: auto; position: absolute; top: 16px; max-height: calc(100vh - 32px); inset-inline-start: 16px; width: min(560px, calc(100vw - 32px)); overflow: auto; display: grid; gap: 10px; align-content: start; padding: 18px; background: var(--glass); border: 1px solid var(--line); border-radius: 16px; backdrop-filter: blur(12px); pointer-events: auto; }
 aside.side h1 { margin: 0; font-size: 24px; }
 aside.side .tools { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -579,7 +571,138 @@ body.killcam .hud { opacity: 0; }
 .match-controls { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px; }
 .match-speeds { display: inline-flex; gap: 4px; }
 .match-controls button[aria-pressed='true'] { background: var(--amber); color: #1a1410; border-color: transparent; }
-.match-controls select { font: inherit; padding: 8px 10px; border-radius: 10px; background: rgba(0, 0, 0, 0.35); color: inherit; border: 1px solid var(--line); }
+.match-controls select { font: inherit; padding-block: 8px; padding-inline-start: 10px; border-radius: 10px; background-color: rgba(0, 0, 0, 0.35); color: inherit; border: 1px solid var(--line); }
 
 /* the results stand to one side, so the winner's tank can be seen beside them */
 @media (min-width: 1100px) { body[data-phase='over'] .panel.over { margin-inline: auto 5vw; } }
+
+/* ---------- one look for every menu, panel and dialog ---------- */
+:root { --r-s: 8px; --r-m: 12px; --r-l: 18px; --shadow: 0 20px 50px rgba(6, 4, 24, 0.5); --soft: rgba(243, 234, 216, 0.72); --well: rgba(8, 6, 28, 0.5); }
+* { scrollbar-width: thin; scrollbar-color: rgba(243, 234, 216, 0.28) transparent; }
+
+/* every surface is cut from the same glass: a little lighter at the top, a hairline of light on its upper edge */
+.panel, .home .card, aside.side, .editor, .help, .gunner, .rack, .chatbox, .coach, .picks {
+  background: linear-gradient(180deg, rgba(36, 30, 88, 0.86), rgba(21, 18, 58, 0.9));
+  box-shadow: inset 0 1px 0 rgba(243, 234, 216, 0.1), var(--shadow);
+}
+aside.side h1, .editor h1 { font: 800 30px/1 var(--display); letter-spacing: 0.02em; }
+:lang(he) aside.side h1, :lang(he) .editor h1 { letter-spacing: 0; }
+
+/* buttons: the one to press is lit, the one that destroys is outlined in the same red until it is meant */
+button { transition: background 0.12s, border-color 0.12s, color 0.12s, transform 0.08s; }
+button:hover:not(:disabled) { border-color: rgba(243, 234, 216, 0.34); }
+button.primary, .fire { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 6px 18px rgba(255, 107, 74, 0.26); }
+button.primary:hover:not(:disabled), .fire:hover:not(:disabled) { border-color: #ff8265; }
+button.primary:disabled, .fire:disabled { box-shadow: none; }
+button.danger { background: transparent; border-color: var(--coral); color: #ffb3a1; }
+button.danger:hover:not(:disabled) { background: var(--coral); border-color: var(--coral); color: var(--ink); }
+/* a button whose answer is on its way keeps its size and shows a turning ring in place of its words */
+button.busy { position: relative; color: transparent; }
+button.busy > * { visibility: hidden; }
+button.busy::after { content: ''; position: absolute; inset: 0; margin: auto; width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgba(243, 234, 216, 0.3); border-top-color: var(--bone); animation: turn 0.7s linear infinite; }
+button.primary.busy::after { border-color: rgba(21, 18, 58, 0.25); border-top-color: var(--ink); }
+@keyframes turn { to { transform: rotate(360deg); } }
+
+/* fields */
+input:not([type='range']):not([type='checkbox']), select { background-color: var(--well); transition: border-color 0.12s, box-shadow 0.12s; }
+input:not([type='range']):not([type='checkbox']):focus-visible, select:focus-visible { outline: none; border-color: var(--amber); box-shadow: 0 0 0 3px rgba(255, 200, 87, 0.22); }
+::placeholder { color: rgba(243, 234, 216, 0.36); }
+select { -webkit-appearance: none; appearance: none; cursor: pointer; padding-inline-end: 34px; background-repeat: no-repeat; background-position: right 12px center;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23f3ead8' stroke-opacity='.75' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+[dir='rtl'] select { background-position: left 12px center; }
+select option { background: #1b1748; color: var(--bone); }
+
+/* ---------- the first screen ---------- */
+.home { max-width: 460px; width: 100%; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; gap: 12px; }
+.home > * { flex-shrink: 0; }
+.home .card { gap: 8px; padding: 16px; border-radius: var(--r-l); }
+.tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; margin-top: 8px; background: var(--well); border: 1px solid var(--line); border-radius: 11px; }
+.tabs button { border: 0; background: none; min-height: 38px; padding: 4px 8px; border-radius: 7px; color: var(--soft); }
+.tabs button:hover:not([aria-selected='true']) { background: rgba(243, 234, 216, 0.08); color: var(--bone); }
+.tabs button[aria-selected='true'] { background: var(--amber); color: var(--ink); font-weight: 600; }
+.pane { display: flex; flex-direction: column; gap: 10px; padding-top: 6px; }
+.pane > button { min-height: 48px; font-size: 17px; }
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.tile { width: 100%; height: 100%; min-height: 66px; display: grid; align-content: start; gap: 2px; text-align: start; padding: 10px 12px; }
+.tile strong { font-weight: 600; font-size: 15px; line-height: 1.25; }
+.tile span { font-size: 12.5px; line-height: 1.3; color: var(--soft); }
+.tile:hover:not(:disabled) { border-color: var(--amber); }
+.sub { display: grid; gap: 8px; }
+.sub-head { display: flex; align-items: center; gap: 10px; }
+.sub-head h3 { margin: 0; }
+.home ul.medals { display: grid; gap: 8px; max-height: 44vh; overflow: auto; padding-inline-end: 4px; }
+.home .levels { margin: 0; padding-inline-end: 4px; }
+.home .open h3 { margin: 4px 0 6px; }
+.foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+.foot .link { align-self: center; font-size: 13px; }
+.home .err:empty { display: none; }
+@media (max-width: 380px) { .tiles { grid-template-columns: 1fr; } .tile { min-height: 0; } }
+
+/* waiting for a room */
+.joining { margin: auto; display: flex; align-items: center; gap: 14px; padding: 14px 24px; font: 700 24px/1 var(--display); letter-spacing: 0.02em; background: var(--glass); border: 1px solid var(--line); border-radius: 999px; box-shadow: var(--shadow); }
+.joining::before { content: ''; width: 20px; height: 20px; border-radius: 50%; border: 3px solid rgba(243, 234, 216, 0.25); border-top-color: var(--amber); animation: turn 0.8s linear infinite; }
+.offline { box-shadow: var(--shadow); }
+
+/* ---------- dialogs: a question that waits for its answer, over a dimmed game ---------- */
+dialog.box { padding: 0; width: min(420px, calc(100vw - 32px)); max-height: calc(100vh - 32px); color: var(--bone); font: inherit; border: 1px solid rgba(243, 234, 216, 0.22); border-radius: var(--r-l);
+  background: linear-gradient(180deg, #2b2569, #19164a); box-shadow: inset 0 1px 0 rgba(243, 234, 216, 0.12), 0 30px 80px rgba(4, 3, 18, 0.7); }
+dialog.box::backdrop { background: rgba(8, 6, 28, 0.62); backdrop-filter: blur(3px); }
+dialog.box[open] { animation: box-in 0.16s ease-out; }
+@keyframes box-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } }
+.box-in { padding: 22px; display: grid; gap: 16px; }
+.box-in p { font-size: 17px; line-height: 1.4; }
+.box-row { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
+.box-row button { min-width: 112px; }
+@media (max-width: 420px) { .box-row button { flex: 1; } }
+
+/* the list of controls and settings reads as the same kind of box */
+.help { border-radius: var(--r-l); padding: 20px 22px; }
+.help h3 { margin: 16px 0 10px; }
+.help .close + h3 { margin-top: 0; font: 800 26px/1.2 var(--display); letter-spacing: 0.02em; color: var(--bone); }
+:lang(he) .help .close + h3 { letter-spacing: 0; }
+.help .close { min-height: 32px; padding: 3px 12px; font-size: 13px; }
+.help .setting { padding: 6px 0; margin: 0; border-top: 1px solid var(--line); }
+.help .small { margin: 0 0 8px; }
+
+@media (prefers-reduced-motion: reduce) { button.busy::after, .joining::before { animation: none; } }
+
+/* a side page: its name and the way back share the top line, so the way back never scrolls out of reach */
+.side-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; position: sticky; top: -18px; z-index: 1; margin: -18px -18px 0; padding: 14px 18px 10px; background: linear-gradient(180deg, #241e58 70%, rgba(36, 30, 88, 0)); border-radius: 14px 14px 0 0; }
+.side-head button { min-height: 36px; padding: 4px 14px; flex: none; }
+aside.side .tools button { min-height: 36px; padding: 5px 12px; font-size: 14px; }
+aside.side > button.link { justify-self: start; font-size: 13px; }
+aside.side { border-radius: var(--r-l); }
+@media (max-width: 520px) { .side-head { top: -14px; margin: -14px -14px 0; padding: 12px 14px 8px; } }
+/* the card keeps its height from tab to tab, so the page does not jump when one is chosen */
+@media (min-width: 861px) and (min-height: 700px) { .pane { min-height: 228px; } }
+
+/* the supply stop: its title has room to breathe, and its foot is a solid bar the goods scroll under */
+.panel header > div { display: grid; gap: 6px; }
+.shop h3 { margin: 10px 0 0; font-size: 15px; }
+.shop h4 { margin: 8px 0 6px; }
+.shop footer { margin-inline: calc(-1 * var(--pad)); padding: 12px var(--pad) var(--pad); gap: 12px; background: #1c1852; border-top: 1px solid var(--line); }
+.shop footer .undo { margin-inline-start: 0; flex: none; min-height: 52px; white-space: nowrap; color: var(--soft); }
+.shop footer .big { flex: 1; width: auto; }
+.shop footer .clock { min-width: 2.6em; }
+.replay-link, .match-link { font-size: 14px; min-height: 36px; padding: 4px 12px; }
+@media (max-width: 520px) { .shop footer .undo { white-space: normal; flex: 0 1 34%; min-height: 42px; padding: 4px 8px; font-size: 13px; line-height: 1.2; } }
+
+/* the lobby */
+.lobby header button { white-space: nowrap; flex: none; }
+.lobby section + section { padding-top: 4px; border-top: 1px solid var(--line); }
+.lobby .rules { border-radius: var(--r-m); background: var(--well); }
+@media (min-width: 861px) and (min-height: 521px) { .coach { bottom: 252px; } }
+/* a phone held sideways has no height to spare: the name shrinks and the pitch steps aside, so the menu is in reach at once */
+@media (max-height: 520px) {
+  .home { gap: 6px; }
+  .home h1 { font-size: 42px; }
+  .home .pitch, .home .hint { display: none; }
+  .home .card { padding: 12px; }
+  .home .card > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .home .card > input { min-height: 38px; padding-block: 6px; }
+  .tabs { margin-top: 2px; }
+  .tabs button { min-height: 32px; }
+  .tile { min-height: 0; padding: 7px 10px; }
+  .tiles { grid-template-columns: repeat(3, 1fr); }
+  .pane > button { min-height: 40px; font-size: 16px; }
+}

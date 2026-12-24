@@ -1,3 +1,4 @@
+import { copyBox } from './dialog'
 import { CASH_CHOICES, DEFAULT_RULES, MODES, MAPS, PALETTE, RULE_CHOICES, rulesOf } from '../../shared/match'
 import type { Mode, Rules } from '../../shared/match'
 import type { MapId } from '../../shared/types'
@@ -38,7 +39,7 @@ export function lobbyScreen(link: Link, leave: () => void): HTMLElement {
   const copy: HTMLButtonElement = h('button', {
     type: 'button', class: 'quiet',
     onclick: async () => {
-      try { await navigator.clipboard.writeText(url); copy.textContent = t('lobby.copied') } catch { prompt(t('lobby.copy.prompt'), url) }
+      try { await navigator.clipboard.writeText(url); copy.textContent = t('lobby.copied') } catch { copyBox(t('lobby.copy.prompt'), url) }
     },
   }, t('lobby.copy'))
 

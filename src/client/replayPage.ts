@@ -1,3 +1,4 @@
+import { copyBox } from './ui/dialog'
 import { CLEAR_SKIES } from '../shared/sky'
 import { GRID } from '../shared/constants'
 import type { MatchView } from '../shared/match'
@@ -43,7 +44,7 @@ export function replayLinkButton(): HTMLElement | null {
         button.textContent = t('replay.copied')
       } catch {
         // no clipboard here (an old browser, or the page is not allowed): show the link to copy by hand
-        window.prompt(t('replay.prompt'), url)
+        copyBox(t('replay.prompt'), url)
       }
     },
   }, t('replay.copy'))
