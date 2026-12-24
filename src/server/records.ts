@@ -2,11 +2,24 @@ import { OOPS_KEPT, tidyOops } from '../shared/oops'
 import { gainsOf, levelOf, metIn, startXp } from '../shared/level'
 import { DurableObject } from 'cloudflare:workers'
 import { isChallenge } from '../shared/daily'
-import { START_RATING, rate, weekOf, type MatchResult, SEASON_PLACES, regress, seasonLabel, seasonOf } from '../shared/ranking'
+import { START_RATING, weekOf, type MatchResult, SEASON_PLACES, seasonLabel, seasonOf } from '../shared/ranking'
+import { applyResult, migrate, profileRank, soften, type Book } from '../shared/rated'
+import { PLACEMENT, rankChange, rankOf } from '../shared/tiers'
+import { RD_MAX } from '../shared/skill'
 import type { Env } from './index'
 
 const KEEP_MATCHES = 5000
 const ID = /^[0-9a-f]{16}$/
+
+/** rating changes remembered for each player, for the chart on their profile */
+const KEEP_LOG = 50
+
+/** A table row with the player's rank worked out, and the working figures taken off. */
+function standing(row: Record<string, SqlStorageValue>): Record<string, unknown> {
+  const { rd, tier, ranked, ...rest } = row
+  const rank = rankOf({ r: row.rating as number, rd: rd as number }, ranked as number, tier as string)
+  return { ...rest, rating: Math.round(row.rating as number), points: rank.points, tier: rank.tier, division: rank.division, placed: rank.placed }
+}
 
 /**
  * The record books: every finished match, a rating for each player, the week's table and each day's challenge table.
@@ -33,7 +46,23 @@ export class Records extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS friends (id TEXT NOT NULL, other TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (id, other));
       CREATE TABLE IF NOT EXISTS met (id TEXT NOT NULL, other TEXT NOT NULL, name TEXT NOT NULL, games INTEGER NOT NULL DEFAULT 0, last INTEGER NOT NULL, PRIMARY KEY (id, other));
       CREATE INDEX IF NOT EXISTS players_rating ON players (rating DESC);
+      CREATE TABLE IF NOT EXISTS rating_log (id TEXT NOT NULL, n INTEGER NOT NULL, at INTEGER NOT NULL, points INTEGER NOT NULL, delta INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', moved TEXT NOT NULL DEFAULT '', PRIMARY KEY (id, n));
+      CREATE TABLE IF NOT EXISTS pairs (day TEXT NOT NULL, a TEXT NOT NULL, b TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, a, b));
     `)
+    // ratings from before doubt was kept: the number stays, and the more matches behind it the surer we start
+    if (!this.sql.exec("SELECT value FROM state WHERE key = 'skill_v1'").toArray().length) {
+      ctx.storage.transactionSync(() => {
+        const has = new Set(this.sql.exec("SELECT name FROM pragma_table_info('players')").toArray().map(c => c.name as string))
+        if (!has.has('rd')) this.sql.exec(`ALTER TABLE players ADD COLUMN rd REAL NOT NULL DEFAULT ${RD_MAX}`)
+        if (!has.has('rated_at')) this.sql.exec('ALTER TABLE players ADD COLUMN rated_at INTEGER NOT NULL DEFAULT 0')
+        if (!has.has('tier')) this.sql.exec("ALTER TABLE players ADD COLUMN tier TEXT NOT NULL DEFAULT ''")
+        if (!has.has('peak')) this.sql.exec('ALTER TABLE players ADD COLUMN peak INTEGER NOT NULL DEFAULT 0')
+        for (const row of this.sql.exec('SELECT id, rating, ranked FROM players WHERE ranked > 0').toArray()) {
+          this.sql.exec('UPDATE players SET rd = ? WHERE id = ?', migrate(row.rating as number, row.ranked as number).rd, row.id)
+        }
+        this.sql.exec("INSERT INTO state (key, value) VALUES ('skill_v1', 1)")
+      })
+    }
   }
 
   async fetch(req: Request): Promise<Response> {
@@ -49,14 +78,14 @@ export class Records extends DurableObject<Env> {
       const now = seasonOf(Date.now())
       return Response.json({
         season: seasonLabel(now),
-        rows: this.sql.exec('SELECT p.id, p.name, p.rating, s.played, s.wins AS won, s.gain FROM season s JOIN players p ON p.id = s.id WHERE s.season = ? ORDER BY s.wins DESC, s.gain DESC, s.played ASC LIMIT 50', now).toArray(),
+        rows: this.sql.exec('SELECT p.id, p.name, p.rating, p.rd, p.ranked, p.tier, s.played, s.wins AS won, s.gain FROM season s JOIN players p ON p.id = s.id WHERE s.season = ? ORDER BY s.wins DESC, s.gain DESC, s.played ASC LIMIT 50', now).toArray().map(standing),
         last: this.sql.exec('SELECT place, id, name FROM honours WHERE season = ? ORDER BY place', now - 1).toArray(),
       })
     }
     if (req.method === 'GET' && url.pathname === '/board') {
       const rows = q.get('span') === 'week'
-        ? this.sql.exec('SELECT p.id, p.name, p.rating, w.played, w.wins AS won, w.gain FROM weekly w JOIN players p ON p.id = w.id WHERE w.week = ? ORDER BY w.wins DESC, w.gain DESC, w.played ASC LIMIT 50', weekOf(Date.now())).toArray()
-        : this.sql.exec('SELECT id, name, rating, ranked AS played, won FROM players WHERE ranked > 0 ORDER BY rating DESC, ranked DESC LIMIT 50').toArray()
+        ? this.sql.exec('SELECT p.id, p.name, p.rating, p.rd, p.ranked, p.tier, w.played, w.wins AS won, w.gain FROM weekly w JOIN players p ON p.id = w.id WHERE w.week = ? ORDER BY w.wins DESC, w.gain DESC, w.played ASC LIMIT 50', weekOf(Date.now())).toArray().map(standing)
+        : this.sql.exec('SELECT id, name, rating, rd, ranked, tier, ranked AS played, won FROM players WHERE ranked >= ? ORDER BY (rating - 2 * rd) DESC, ranked DESC LIMIT 50', PLACEMENT).toArray().map(standing)
       return Response.json({ rows })
     }
     if (req.method === 'GET' && url.pathname === '/daily') {
@@ -66,13 +95,30 @@ export class Records extends DurableObject<Env> {
     }
     if (req.method === 'GET' && url.pathname === '/profile') {
       const id = q.get('id') ?? ''
-      const me = ID.test(id) ? this.sql.exec('SELECT id, name, rating, played, won, ranked FROM players WHERE id = ?', id).toArray()[0] : null
+      const me = ID.test(id) ? this.sql.exec('SELECT id, name, rating, rd, tier, peak, played, won, ranked FROM players WHERE id = ?', id).toArray()[0] : null
       if (!me) return Response.json({ error: 'no such player' }, { status: 404 })
       const matches = this.sql.exec('SELECT m.at, m.mode, m.map, m.ranked, m.players FROM seats s JOIN matches m ON m.n = s.n WHERE s.id = ? ORDER BY m.n DESC LIMIT 10', id).toArray()
         .map(m => ({ ...m, ranked: !!m.ranked, players: JSON.parse(m.players as string) as unknown }))
-      const above = this.sql.exec('SELECT COUNT(*) AS c FROM players WHERE ranked > 0 AND rating > ?', me.rating).one().c as number
+      const rated = me.ranked as number, mine = (me.rating as number) - 2 * (me.rd as number)
+      const above = this.sql.exec('SELECT COUNT(*) AS c FROM players WHERE ranked >= ? AND (rating - 2 * rd) > ?', PLACEMENT, mine).one().c as number
+      const log = this.sql.exec('SELECT at, points, delta, note, moved FROM rating_log WHERE id = ? ORDER BY n DESC LIMIT 30', id).toArray() as unknown as { at: number; points: number; delta: number; note: string; moved: string }[]
       const xp = this.xpOf(id, me.played as number, me.won as number)
-      return Response.json({ ...me, rank: (me.ranked as number) > 0 ? above + 1 : null, matches, xp, ...levelOf(xp) })
+      const { rd: _rd, tier: _tier, ...shown } = me
+      return Response.json({
+        ...shown, rating: Math.round(me.rating as number), rank: rated >= PLACEMENT ? above + 1 : null, matches, xp, ...levelOf(xp),
+        standing: profileRank({ rating: me.rating as number, rd: me.rd as number, ranked: rated, tier: me.tier as string }, log.map(l => ({ at: l.at, points: l.points, delta: l.delta }))),
+        last: log[0] ?? null,
+      })
+    }
+    // the rank of each player in a room, for the badge by their seat
+    if (req.method === 'GET' && url.pathname === '/ranks') {
+      const ids = [...new Set((q.get('ids') ?? '').split(','))].filter(id => ID.test(id)).slice(0, 8)
+      const out: Record<string, unknown> = {}
+      for (const id of ids) {
+        const row = this.sql.exec('SELECT rating, rd, ranked, tier FROM players WHERE id = ?', id).toArray()[0]
+        if (row) out[id] = rankOf({ r: row.rating as number, rd: row.rd as number }, row.ranked as number, row.tier as string)
+      }
+      return Response.json({ ranks: out })
     }
     // friends: who this account asked for, and who asked for it. The Worker has checked who is asking and that both are accounts.
     if (req.method === 'GET' && url.pathname === '/friends') {
@@ -117,7 +163,7 @@ export class Records extends DurableObject<Env> {
     }
     if (req.method === 'GET' && url.pathname === '/admin/players') {
       const find = (q.get('q') ?? '').trim().toLowerCase().replace(/[%_]/g, '').slice(0, 24)
-      const rows = this.sql.exec("SELECT id, name, rating, played, won, ranked, seen FROM players WHERE ? = '' OR LOWER(name) LIKE ? OR id LIKE ? ORDER BY seen DESC LIMIT ?", find, `%${find}%`, `${find}%`, q.has('all') ? 20000 : 200).toArray()
+      const rows = this.sql.exec("SELECT id, name, CAST(ROUND(rating) AS INTEGER) AS rating, played, won, ranked, seen FROM players WHERE ? = '' OR LOWER(name) LIKE ? OR id LIKE ? ORDER BY seen DESC LIMIT ?", find, `%${find}%`, `${find}%`, q.has('all') ? 20000 : 200).toArray()
       // experience is the other half of a player's standing: someone from before it was kept is shown what their matches would have paid
       const xps = new Map(this.sql.exec('SELECT id, xp FROM progress').toArray().map(r => [r.id as string, r.xp as number]))
       return Response.json({ players: rows.map(p => { const xp = xps.get(p.id as string) ?? startXp(p.played as number, p.won as number); return { ...p, xp, level: levelOf(xp).level } }) })
@@ -141,7 +187,11 @@ export class Records extends DurableObject<Env> {
     if (req.method === 'POST' && url.pathname === '/admin/rating') {
       const id = q.get('id') ?? '', rating = Math.round(Number(q.get('rating')))
       if (!ID.test(id) || !Number.isFinite(rating) || rating < 0 || rating > 5000) return new Response('bad request', { status: 400 })
-      this.sql.exec('UPDATE players SET rating = ? WHERE id = ?', rating, id)
+      // a rating set by hand is one we are told to believe: the doubt stays as it was unless it is given too
+      const rd = q.has('rd') ? Number(q.get('rd')) : null
+      if (rd !== null && !(rd >= 0 && rd <= RD_MAX)) return new Response('bad request', { status: 400 })
+      this.sql.exec("UPDATE players SET rating = ?, tier = '' WHERE id = ?", rating, id)
+      if (rd !== null) this.sql.exec('UPDATE players SET rd = ? WHERE id = ?', rd, id)
       return new Response('ok')
     }
     if (req.method === 'POST' && url.pathname === '/admin/xp') {
@@ -162,7 +212,8 @@ export class Records extends DurableObject<Env> {
       if (!ID.test(id)) return new Response('bad id', { status: 400 })
       this.ctx.storage.transactionSync(() => {
         this.sql.exec("UPDATE honours SET id = '', name = 'A player' WHERE id = ?", id)
-        for (const table of ['players', 'weekly', 'season', 'daily', 'seats', 'progress', 'met']) this.sql.exec(`DELETE FROM ${table} WHERE id = ?`, id)
+        for (const table of ['players', 'weekly', 'season', 'daily', 'seats', 'progress', 'met', 'rating_log']) this.sql.exec(`DELETE FROM ${table} WHERE id = ?`, id)
+        this.sql.exec('DELETE FROM pairs WHERE a = ? OR b = ?', id, id)
         // nor do the people they met keep them on their lists
         this.sql.exec('DELETE FROM met WHERE other = ?', id)
         this.sql.exec('DELETE FROM friends WHERE id = ? OR other = ?', id, id)
@@ -177,7 +228,7 @@ export class Records extends DurableObject<Env> {
     return new Response('not found', { status: 404 })
   }
 
-  /** The first match of a new month closes the one before: its top places are written down and every rating eases back toward the start. */
+  /** The first match of a new month closes the one before: its top places are written down and everyone's rank loosens a little, so the new one's first matches count for more. */
   private turnSeason(season: number): void {
     const was = this.sql.exec("SELECT value FROM state WHERE key = 'season'").toArray()[0]?.value as number | undefined
     if (was !== undefined && season <= was) return
@@ -185,7 +236,7 @@ export class Records extends DurableObject<Env> {
     if (was === undefined) return
     const top = this.sql.exec('SELECT s.id, p.name FROM season s JOIN players p ON p.id = s.id WHERE s.season = ? ORDER BY s.wins DESC, s.gain DESC, s.played ASC LIMIT ?', was, SEASON_PLACES).toArray()
     top.forEach((row, i) => this.sql.exec('INSERT OR REPLACE INTO honours (season, place, id, name) VALUES (?, ?, ?, ?)', was, i + 1, row.id, row.name))
-    for (const p of this.sql.exec('SELECT id, rating FROM players WHERE ranked > 0').toArray()) this.sql.exec('UPDATE players SET rating = ? WHERE id = ?', regress(p.rating as number), p.id)
+    for (const p of this.sql.exec('SELECT id, rating, rd FROM players WHERE ranked > 0').toArray()) this.sql.exec('UPDATE players SET rd = ? WHERE id = ?', soften({ r: p.rating as number, rd: p.rd as number }).rd, p.id)
     this.sql.exec('DELETE FROM season WHERE season < ?', season - 2)
     this.sql.exec('DELETE FROM honours WHERE season < ?', season - 12)
   }
@@ -194,6 +245,33 @@ export class Records extends DurableObject<Env> {
   private xpOf(id: string, played: number, won: number): number {
     const row = this.sql.exec('SELECT xp FROM progress WHERE id = ?', id).toArray()[0]
     return row ? (row.xp as number) : startXp(played, won)
+  }
+
+  /** Moves the rating of each person in a match that counts, and writes down what it did for their history and the tables. */
+  private rate(r: MatchResult, ids: string[], at: number, n: number): void {
+    if (!r.ranked || !ids.length) return
+    const day = new Date(at).toISOString().slice(0, 10), week = weekOf(at), season = seasonOf(at)
+    const books: Record<string, Book> = Object.create(null) as Record<string, Book>
+    for (const id of ids) {
+      const row = this.sql.exec('SELECT rating, rd, ranked, rated_at, tier FROM players WHERE id = ?', id).one()
+      books[id] = { skill: { r: row.rating as number, rd: row.rd as number }, rated: row.ranked as number, last: row.rated_at as number, tier: row.tier as string }
+    }
+    // how often each pair has met today: after a few, their matches count for less
+    const key = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`)
+    const met = new Map<string, number>()
+    for (const a of ids) for (const b of ids) if (a < b) met.set(key(a, b), (this.sql.exec('SELECT n FROM pairs WHERE day = ? AND a = ? AND b = ?', day, a, b).toArray()[0]?.n as number | undefined) ?? 0)
+    const out = applyResult({ ...r, at, players: r.players.filter(p => p.bot || ids.includes(p.id)) }, books, (a, b) => met.get(key(a, b)) ?? 0)
+    for (const p of r.players) {
+      const x = p.bot ? undefined : out[p.id]
+      if (!x || !ids.includes(p.id)) continue
+      const won = p.place === 1 ? 1 : 0, moved = x.before.placed && x.after.placed ? rankChange(x.before, x.after) ?? '' : ''
+      this.sql.exec('UPDATE players SET rating = ?, rd = ?, rated_at = ?, tier = ?, peak = MAX(peak, ?), ranked = ranked + 1 WHERE id = ?', x.skill.r, x.skill.rd, at, x.after.tier, x.after.placed ? x.after.points : 0, p.id)
+      this.sql.exec('INSERT OR REPLACE INTO rating_log (id, n, at, points, delta, note, moved) VALUES (?, ?, ?, ?, ?, ?, ?)', p.id, n, at, x.after.points, x.delta, x.note ?? '', moved)
+      this.sql.exec('DELETE FROM rating_log WHERE id = ? AND n <= (SELECT n FROM rating_log WHERE id = ? ORDER BY n DESC LIMIT 1 OFFSET ?)', p.id, p.id, KEEP_LOG)
+      this.sql.exec('INSERT INTO season (season, id, wins, played, gain) VALUES (?, ?, ?, 1, ?) ON CONFLICT (season, id) DO UPDATE SET wins = wins + excluded.wins, played = played + 1, gain = gain + excluded.gain', season, p.id, won, x.delta)
+      this.sql.exec('INSERT INTO weekly (week, id, wins, played, gain) VALUES (?, ?, ?, 1, ?) ON CONFLICT (week, id) DO UPDATE SET wins = wins + excluded.wins, played = played + 1, gain = gain + excluded.gain', week, p.id, won, x.delta)
+    }
+    for (const a of ids) for (const b of ids) if (a < b) this.sql.exec('INSERT INTO pairs (day, a, b, n) VALUES (?, ?, ?, 1) ON CONFLICT (day, a, b) DO UPDATE SET n = n + 1', day, a, b)
   }
 
   private write(r: MatchResult): void {
@@ -213,26 +291,18 @@ export class Records extends DurableObject<Env> {
     // the range and the daily challenge are scores, not matches won or lost
     const counts = r.mode !== 'range' && !r.daily && r.players.length > 1
     if (counts) for (const p of people) this.sql.exec('UPDATE players SET played = played + 1, won = won + ? WHERE id = ?', p.place === 1 ? 1 : 0, p.id)
-    if (r.ranked && people.length === r.players.length && people.length >= 2) {
-      const ratings: Record<string, number> = {}
-      for (const p of people) ratings[p.id] = this.sql.exec('SELECT rating FROM players WHERE id = ?', p.id).one().rating as number
-      const delta = rate(ratings, people)
-      for (const p of people) {
-        this.sql.exec('UPDATE players SET rating = rating + ?, ranked = ranked + 1 WHERE id = ?', delta[p.id], p.id)
-        this.sql.exec('INSERT INTO season (season, id, wins, played, gain) VALUES (?, ?, ?, 1, ?) ON CONFLICT (season, id) DO UPDATE SET wins = wins + excluded.wins, played = played + 1, gain = gain + excluded.gain', season, p.id, p.place === 1 ? 1 : 0, delta[p.id])
-        this.sql.exec('INSERT INTO weekly (week, id, wins, played, gain) VALUES (?, ?, ?, 1, ?) ON CONFLICT (week, id) DO UPDATE SET wins = wins + excluded.wins, played = played + 1, gain = gain + excluded.gain', week, p.id, p.place === 1 ? 1 : 0, delta[p.id])
-      }
-    }
     if (isChallenge(r.daily)) for (const p of people) {
       this.sql.exec('INSERT INTO daily (day, id, name, score, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (day, id) DO UPDATE SET score = excluded.score, name = excluded.name, at = excluded.at WHERE excluded.score > daily.score', r.daily, p.id, name(p.name), Math.round(p.score), at)
     }
     const players = r.players.map(p => ({ id: p.bot ? '' : p.id, name: name(p.name), score: Math.round(p.score), place: p.place, bot: p.bot ? 1 : 0 }))
     const n = this.sql.exec('INSERT INTO matches (at, mode, map, ranked, players) VALUES (?, ?, ?, ?, ?) RETURNING n', at, String(r.mode).slice(0, 12), String(r.map).slice(0, 12), r.ranked ? 1 : 0, JSON.stringify(players)).one().n as number
     for (const p of people) this.sql.exec('INSERT OR IGNORE INTO seats (id, n) VALUES (?, ?)', p.id, n)
+    this.rate(r, people.map(p => p.id), at, n)
     if (n % 100 === 0) {
       this.sql.exec('DELETE FROM matches WHERE n <= ?', n - KEEP_MATCHES)
       this.sql.exec('DELETE FROM seats WHERE n <= ?', n - KEEP_MATCHES)
       this.sql.exec('DELETE FROM weekly WHERE week < ?', week - 8)
+      this.sql.exec('DELETE FROM pairs WHERE day < ?', new Date(at - 2 * 86_400_000).toISOString().slice(0, 10))
       this.sql.exec("DELETE FROM daily WHERE day < ? AND day NOT LIKE 'wk-%'", new Date(at - 60 * 86_400_000).toISOString().slice(0, 10))
       this.sql.exec("DELETE FROM daily WHERE day LIKE 'wk-%' AND at < ?", at - 60 * 86_400_000)
     }

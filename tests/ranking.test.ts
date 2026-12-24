@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { START_RATING, rate, resultOf, weekOf } from '../src/shared/ranking'
+import { START_RATING, resultOf, weekOf } from '../src/shared/ranking'
 import { SYSTEM, apply, createMatch, type Match } from '../src/shared/match'
 import { dailyActions } from '../src/shared/daily'
 import { RoomCore } from '../src/server/core'
@@ -21,12 +21,27 @@ describe('match results', () => {
     expect(r.players.map(p => [p.id, p.place])).toEqual([['b', 1], ['a', 2], ['c', 2]])
     expect(r.at).toBe(T0)
   })
-  it('is ranked only for two or more humans and no bots, in an ordinary match', () => {
+  it('is rated with one person and a bot, but not alone, on the range, or when someone brought their own money', () => {
     expect(resultOf(finished(humans('a', 'b'), { a: 1 }), T0)!.ranked).toBe(true)
-    const withBot = finished(m => { humans('a', 'b')(m); apply(m, 'a', { a: 'addBot', skill: 1 }, T0) }, { a: 1 })
-    expect(resultOf(withBot, T0)!.ranked).toBe(false)
+    const withBot = finished(m => { humans('a')(m); apply(m, 'a', { a: 'addBot', skill: 1 }, T0) }, { a: 1 })
+    expect(resultOf(withBot, T0)!.ranked).toBe(true)
+    expect(resultOf(finished(humans('a'), { a: 1 }), T0)!.ranked).toBe(false)
     const range = finished(m => { humans('a')(m); apply(m, 'a', { a: 'config', config: { mode: 'range' } }, T0) }, { a: 1 })
     expect(resultOf(range, T0)!.ranked).toBe(false)
+    const banked = finished(m => { humans('a', 'b')(m); m.banked = true }, { a: 1 })
+    expect(resultOf(banked, T0)!.ranked).toBe(false)
+  })
+  it('places every member of a team by the team\'s total, and says which side each was on', () => {
+    const m = finished(m => { humans('a', 'b', 'c', 'd')(m); m.config.teams = true; m.players.forEach((p, i) => { p.team = i < 2 ? 0 : 1 }) }, { a: 10, b: 90, c: 60, d: 60 })
+    const r = resultOf(m, T0)!
+    const by = Object.fromEntries(r.players.map(p => [p.id, p]))
+    expect([by.a.place, by.b.place, by.c.place, by.d.place]).toEqual([2, 2, 1, 1])
+    expect([by.a.team, by.c.team]).toEqual([0, 1])
+    // level on total: both sides share first place
+    const level = resultOf(finished(m => { humans('a', 'b')(m); m.config.teams = true; m.players[0].team = 0; m.players[1].team = 1 }, { a: 5, b: 5 }), T0)!
+    expect(level.players.map(p => p.place)).toEqual([1, 1])
+    // no sides in an ordinary match
+    expect(resultOf(finished(humans('a', 'b'), { a: 1 }), T0)!.players[0].team).toBeUndefined()
   })
   it('carries the day of a daily challenge, and nothing for a match still going', () => {
     const m = createMatch('ABCDE', 9)
@@ -40,25 +55,6 @@ describe('match results', () => {
 })
 
 describe('ratings', () => {
-  it('moves two equal players apart by the same amount', () => {
-    const d = rate({}, [{ id: 'a', place: 1 }, { id: 'b', place: 2 }])
-    expect(d.a).toBeGreaterThan(0)
-    expect(d.a + d.b).toBe(0)
-  })
-  it('pays more for beating a stronger player than a weaker one', () => {
-    const up = rate({ a: 1000, b: 1400 }, [{ id: 'a', place: 1 }, { id: 'b', place: 2 }]).a
-    const down = rate({ a: 1400, b: 1000 }, [{ id: 'a', place: 1 }, { id: 'b', place: 2 }]).a
-    expect(up).toBeGreaterThan(down)
-    expect(down).toBeGreaterThan(0)
-  })
-  it('gives nothing for a tie between equals, and sums to zero in a crowd', () => {
-    expect(rate({}, [{ id: 'a', place: 1 }, { id: 'b', place: 1 }])).toEqual({ a: 0, b: 0 })
-    const d = rate({ a: 1300 }, [{ id: 'a', place: 1 }, { id: 'b', place: 2 }, { id: 'c', place: 3 }, { id: 'd', place: 4 }])
-    expect(Math.abs(d.a + d.b + d.c + d.d)).toBeLessThanOrEqual(2)
-    expect(d.b).toBeGreaterThan(d.c)
-    expect(d.c).toBeGreaterThan(d.d)
-    expect(Math.abs(d.d)).toBeLessThanOrEqual(32)
-  })
   it('starts everyone level', () => { expect(START_RATING).toBe(1000) })
 })
 
@@ -106,12 +102,6 @@ describe('seasons', () => {
     const { seasonOf } = await import('../src/shared/ranking')
     expect(seasonOf(Date.UTC(2026, 11, 1))).toBe(seasonOf(Date.UTC(2026, 11, 31, 23, 59)))
     expect(seasonOf(Date.UTC(2027, 0, 1))).toBe(seasonOf(Date.UTC(2026, 11, 31)) + 1)
-  })
-  it('pulls every rating a third of the way back to the start when a season ends', async () => {
-    const { regress } = await import('../src/shared/ranking')
-    expect(regress(1300)).toBe(1200)
-    expect(regress(700)).toBe(800)
-    expect(regress(1000)).toBe(1000)
   })
   it('names the season as a year and a month', async () => {
     const { seasonOf, seasonLabel } = await import('../src/shared/ranking')
