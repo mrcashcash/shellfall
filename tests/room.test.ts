@@ -257,3 +257,20 @@ describe('names on the public list', () => {
     expect(publicName('Scunthorpe Sam')).toBe('Scunthorpe Sam')
   })
 })
+
+describe('after the room has been asleep', () => {
+  it('still takes a started room off the public list', () => {
+    const listed: (Listing | null)[] = []
+    const io = { ...transport, list: (l: Listing | null) => { listed.push(l) } }
+    core = new RoomCore(io, { match: createMatch('ABCDE', 42), emptySince: now })
+    core.hello('a', 'Ann', now)
+    say('a', { t: 'act', action: { a: 'config', config: { open: true } } })
+    core.hello('b', 'Bob', now)
+    // the room is rebuilt from what was saved, as after hibernation
+    core = new RoomCore(io, saved as Saved)
+    listed.length = 0
+    say('a', { t: 'act', action: { a: 'start' } })
+    expect(listed.at(-1)).toBeNull()
+    expect(listed.length).toBeGreaterThan(0)
+  })
+})

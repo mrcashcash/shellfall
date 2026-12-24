@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import type { ShellKind } from '../../shared/types'
 import { Builder, box, rbox, rod, torus, type Mat } from './build'
-import { paintTextures } from './textures'
+import { paintTextures, tileNoise } from './textures'
 import { VEHICLES } from './vehicles'
 
 const DEG = Math.PI / 180
@@ -11,11 +11,15 @@ export interface TankModel {
   group: THREE.Group
   body: number
   color: number
+  /** paint scheme as asked for, 0..5; see `PAINTS` in ../looks */
+  paint: number
   /** heading in radians (0 = +x, toward +z), elevation in degrees */
   setAim(heading: number, elevation: number): void
   setShield(on: boolean): void
   setChute(on: boolean): void
   setLabel(name: string, hp: number, shield: number, active: boolean): void
+  /** in smoke: the name and hull bar are not shown */
+  setHidden(on: boolean): void
   /** kick the gun back as it fires */
   recoil(): void
   /** 0 = fresh, 1 = nearly destroyed; scorches the paint */
@@ -43,11 +47,91 @@ function commonMats() {
   return common
 }
 
-function kit(color: number): Record<Mat, THREE.Material> {
+const SKIN = 256
+const skins = new Map<string, { map: THREE.Texture; pbr: THREE.Texture | null }>()
+let camoField: Float32Array | null = null
+
+/**
+ * The colour texture for one paint scheme over one colour, made once and shared by every tank that wears it.
+ * Vehicle parts are mapped by box projection at 0.3 per unit, so one tile is about 3.3 units: `v` runs up the
+ * sides and across the deck, which is why bands in `v` come out as lines along the length of the tank.
+ * Chrome also gets a roughness (green) and metalness (blue) texture so only the trim shines.
+ */
+function paintSkin(scheme: number, base: THREE.Color): { map: THREE.Texture; pbr: THREE.Texture | null } {
+  const key = `${scheme}|${base.getHex()}`
+  const have = skins.get(key)
+  if (have) return have
+  const tx = paintTextures()
+  const lum = (tx.map as THREE.DataTexture).image.data as unknown as Uint8Array, grit = (tx.rough as THREE.DataTexture).image.data as unknown as Uint8Array
+  const mix = (to: number, t: number) => base.clone().lerp(new THREE.Color(to), t)
+  const cream = mix(0xe6dfcc, 0.8), light = mix(0xe6dfcc, 0.7), dark = new THREE.Color(0x16170f), deep = mix(0x16170f, 0.72)
+  const sand = mix(0x9a8f68, 0.6), yellow = new THREE.Color(0xf2b90f), silver = new THREE.Color(0xd9dde2)
+  if (scheme === 2) camoField ??= tileNoise(SKIN, 41, [[3, 1], [6, 0.5], [12, 0.25]])
+  const frac = (n: number) => n - Math.floor(n)
+  const toByte = (c: number) => Math.round((c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055) * 255)
+  const data = new Uint8Array(SKIN * SKIN * 4), pbr = scheme === 5 ? new Uint8Array(SKIN * SKIN * 4) : null
+  for (let y = 0; y < SKIN; y++) {
+    for (let x = 0; x < SKIN; x++) {
+      const i = y * SKIN + x, u = x / SKIN, v = y / SKIN
+      let c = base, trim = false
+      if (scheme === 1) {
+        // a pair of pale racing stripes either side of the centre line
+        const d = Math.abs(frac(v * 2 + 0.5) - 0.5)
+        if (d > 0.04 && d < 0.16) c = cream
+      } else if (scheme === 2) {
+        const n = camoField![i]
+        c = n > 0.57 ? deep : n < 0.43 ? sand : base
+      } else if (scheme === 3) {
+        // a band of slanted yellow and black, the rest left in the player's colour
+        const s = frac(v * 2)
+        if (s >= 0.25 && s < 0.6) c = frac(u * 8 + s * 3) < 0.5 ? yellow : dark
+      } else if (scheme === 4) {
+        const s = frac(v)
+        c = Math.abs(s - 0.5) < 0.012 || s < 0.012 || s > 0.988 ? dark : s >= 0.5 ? light : base
+      } else if (scheme === 5) {
+        trim = frac(v * 3) < 0.12
+        if (trim) c = silver
+      }
+      // the shared grime and chipping, softened so the pattern stays readable
+      const k = trim ? 1 : 0.45 + 0.55 * (lum[i * 4] / 255)
+      data[i * 4] = toByte(Math.min(1, c.r * k)); data[i * 4 + 1] = toByte(Math.min(1, c.g * k)); data[i * 4 + 2] = toByte(Math.min(1, c.b * k))
+      data[i * 4 + 3] = 255
+      if (pbr) {
+        pbr[i * 4 + 1] = trim ? 30 : Math.round(grit[i * 4] * 0.6)
+        pbr[i * 4 + 2] = trim ? 255 : 190
+        pbr[i * 4 + 3] = 255
+      }
+    }
+  }
+  const finish = (bytes: Uint8Array, color: boolean) => {
+    const t = new THREE.DataTexture(bytes, SKIN, SKIN, THREE.RGBAFormat)
+    t.wrapS = t.wrapT = THREE.RepeatWrapping
+    t.generateMipmaps = true
+    t.minFilter = THREE.LinearMipmapLinearFilter
+    t.magFilter = THREE.LinearFilter
+    t.anisotropy = 8
+    t.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace
+    t.needsUpdate = true
+    return t
+  }
+  const made = { map: finish(data, true), pbr: pbr && finish(pbr, false) }
+  skins.set(key, made)
+  return made
+}
+
+function kit(color: number, scheme = 0): Record<Mat, THREE.Material> {
   const tx = paintTextures()
   // the player's colour, knocked back a little so it reads as paint on armour rather than plastic
   const base = new THREE.Color(color).lerp(new THREE.Color(0x34362a), 0.5)
-  const paint = new THREE.MeshStandardMaterial({ color: base, map: tx.map, normalMap: tx.normal, normalScale: new THREE.Vector2(0.12, 0.12), roughnessMap: tx.rough, roughness: 0.9, metalness: 0.5 })
+  // a scheme carries its colours in its own texture, so the material itself is left white; scorching and
+  // wrecking darken the material colour and so work the same on every scheme
+  const skin = scheme > 0 ? paintSkin(scheme, base) : null
+  const paint = !skin
+    ? new THREE.MeshStandardMaterial({ color: base, map: tx.map, normalMap: tx.normal, normalScale: new THREE.Vector2(0.12, 0.12), roughnessMap: tx.rough, roughness: 0.9, metalness: 0.5 })
+    : new THREE.MeshStandardMaterial({
+        color: 0xffffff, map: skin.map, normalMap: tx.normal, normalScale: new THREE.Vector2(0.12, 0.12),
+        roughnessMap: skin.pbr ?? tx.rough, metalnessMap: skin.pbr, roughness: skin.pbr ? 1 : 0.9, metalness: skin.pbr ? 1 : 0.5,
+      })
   const duct = paint.clone()
   duct.side = THREE.DoubleSide
   return {
@@ -122,9 +206,10 @@ const shieldShader = {
     }`,
 }
 
-/** Builds one of the four vehicles in a player's colour. All geometry is made here; nothing is loaded. */
-export function buildTank(body: number, color: number): TankModel {
-  const mats = kit(color)
+/** Builds one of the four vehicles in a player's colour and paint scheme. All geometry is made here; nothing is loaded. */
+export function buildTank(body: number, color: number, paintScheme = 0): TankModel {
+  const scheme = Number.isInteger(paintScheme) && paintScheme >= 0 && paintScheme <= 5 ? paintScheme : 0
+  const mats = kit(color, scheme)
   const paint = mats.paint as THREE.MeshStandardMaterial
   const fresh = paint.color.clone()
   const group = new THREE.Group()
@@ -186,7 +271,7 @@ export function buildTank(body: number, color: number): TankModel {
   let kick = 0, seed = (color % 97) / 10, wreck = false
 
   return {
-    group, body, color,
+    group, body, color, paint: paintScheme,
     setAim(heading, elevation) {
       if (wreck) return
       turret.rotation.y = -heading
@@ -198,6 +283,7 @@ export function buildTank(body: number, color: number): TankModel {
     },
     setChute(on) { chute.visible = on },
     setLabel(name, hp, sh, active) { label.draw(name, hp, sh, color, active) },
+    setHidden(on) { label.sprite.visible = !on && !wreck },
     recoil() { kick = 1 },
     setDamage(level) { if (!wreck) paint.color.copy(fresh).lerp(new THREE.Color(0x1c1814), Math.min(0.75, level * 0.8)) },
     setWreck(on) {
@@ -254,7 +340,7 @@ export function buildTank(body: number, color: number): TankModel {
 
 export const SHELL_COLOR: Record<ShellKind, number> = {
   slug: 0xffc857, heavy: 0xff9a4a, scatter: 0xffe08a, frag: 0xffe08a, burrower: 0xc9a27a, mud: 0xa9855a, skipper: 0x7df0c4,
-  ember: 0xff5a2a, roller: 0x9ad0ff, airburst: 0xd9b3ff, lance: 0x9dfff0, quake: 0xb98cff, sunfall: 0xfff1c2, seeker: 0xff6ad5, trident: 0x8fd3ff,
+  ember: 0xff5a2a, roller: 0x9ad0ff, airburst: 0xd9b3ff, lance: 0x9dfff0, quake: 0xb98cff, sunfall: 0xfff1c2, seeker: 0xff6ad5, trident: 0x8fd3ff, napalm: 0xff7a1a, mole: 0x8a6a4a, smoke: 0xd8dde2, magnet: 0xff3355,
 }
 
 let glowTex: THREE.Texture | null = null

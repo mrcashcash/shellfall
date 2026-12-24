@@ -6,6 +6,7 @@ export type ClientMsg =
   | { t: 'hello'; token: string; name: string }
   | { t: 'act'; action: Action }
   | { t: 'chat'; text: string }
+  | { t: 'emote'; emote: EmoteId }
   | { t: 'ping' }
 
 export type ServerMsg =
@@ -13,11 +14,21 @@ export type ServerMsg =
   | { t: 'state'; view: MatchView }
   /** sent to one player: the mines their own side has laid */
   | { t: 'mines'; mines: Mine[] }
-  | { t: 'fx'; effect: Effect }
+  /** `replay` comes with the shot that ends a round: the code its replay can be watched under */
+  | { t: 'fx'; effect: Effect; replay?: string }
   | { t: 'chat'; from: string; name: string; text: string }
+  /** a player's emote, shown for a moment above their tank; never saved */
+  | { t: 'emote'; from: string; emote: EmoteId }
   | { t: 'error'; why: string }
   | { t: 'pong' }
 
 export const MAX_MSG_BYTES = 2048
 export const MAX_MSGS_PER_SEC = 20
 export const MAX_CHAT = 200
+
+/** The emotes a player can show above their tank, and what each looks like. */
+export const EMOTES = { cheer: '🎉', laugh: '😂', salute: '🫡', oops: '😅', wow: '😮', grr: '😤' } as const
+export type EmoteId = keyof typeof EMOTES
+export const isEmote = (v: unknown): v is EmoteId => typeof v === 'string' && Object.hasOwn(EMOTES, v)
+/** a player may send one emote this often */
+export const EMOTE_GAP_MS = 3000

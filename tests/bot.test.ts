@@ -14,6 +14,7 @@ function duel(windX = 0) {
   apply(m, 'a', { a: 'start' }, 0)
   const w = m.world!
   w.terrain = flatTerrain(10)
+  w.structs = []
   m.crates = [] // these tests are about hitting a tank
   w.wind = { x: windX, y: 0, z: windX / 2 }
   const bot = m.players[1]

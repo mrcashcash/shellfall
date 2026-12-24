@@ -1,10 +1,12 @@
 import { DurableObject } from 'cloudflare:workers'
-import { createMatch } from '../shared/match'
+import { SYSTEM, apply, createMatch } from '../shared/match'
 import type { ServerMsg } from '../shared/protocol'
+import { packReplay, randomReplayCode } from '../shared/replay'
 import { RoomCore, type Saved } from './core'
 import type { Env } from './index'
 
 const MAX_SOCKETS = 32
+const MAX_SILENT = 6
 const KEY = 'room'
 
 /** One private game room. All rules live in RoomCore; this class is storage, sockets and the alarm. */
@@ -29,6 +31,18 @@ export class Room extends DurableObject<Env> {
         save: state => {
           if (state) this.writes.push(this.ctx.storage.put(KEY, state))
           else this.destroy()
+        },
+        record: result => {
+          const t = result.tournament
+          if (t) this.writes.push(this.env.TOURNAMENT.get(this.env.TOURNAMENT.idFromName(t.code)).fetch('https://cup/result', { method: 'POST', body: JSON.stringify(t) }).catch(() => undefined))
+          this.writes.push(this.env.RECORDS.get(this.env.RECORDS.idFromName('main')).fetch('https://records/match', { method: 'POST', body: JSON.stringify(result) }).catch(() => undefined))
+        },
+        keepReplay: data => {
+          const text = packReplay(data)
+          if (!text) return null
+          const code = randomReplayCode()
+          this.writes.push(this.env.REPLAYS.get(this.env.REPLAYS.idFromName('main')).fetch(`https://replays/put?code=${code}`, { method: 'POST', body: text }).catch(() => undefined))
+          return code
         },
       },
       saved,
@@ -72,17 +86,30 @@ export class Room extends DurableObject<Env> {
       const now = Date.now()
       const seed = crypto.getRandomValues(new Uint32Array(1))[0]
       const saved: Saved = { match: createMatch(url.searchParams.get('code') ?? '', seed), emptySince: now }
+      // a tournament makes its rooms with the two players and the duel already written in
+      const preset = req.method === 'POST' ? ((await req.json().catch(() => null)) as { allow?: string[]; tournament?: { code: string; round: number; slot: number } } | null) : null
+      if (preset?.allow && preset.tournament) apply(saved.match, SYSTEM, { a: 'seed', allow: preset.allow, tournament: preset.tournament }, now)
       await this.ctx.storage.put(KEY, saved)
       const core = await this.load()
       core?.alarm(now) // arms the clean-up timer in case nobody ever joins
       await this.flush()
       return new Response('ok')
     }
+    // for a tournament deciding a no-show: has the match begun, and who is in the room
+    if (url.pathname === '/who') {
+      const core = await this.load()
+      if (!core) return new Response('no such room', { status: 404 })
+      return Response.json({ phase: core.match.phase, here: core.match.players.filter(p => p.connected && !p.bot).map(p => p.id) })
+    }
     if (url.pathname === '/exists') return Response.json({ exists: !!(await this.ctx.storage.get(KEY)) })
 
     if (req.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return new Response('expected a websocket', { status: 426 })
     if (!(await this.load())) return new Response('no such room', { status: 404 })
-    if (this.ctx.getWebSockets().length >= MAX_SOCKETS) return new Response('room is busy', { status: 503 })
+    // sockets that have not said who they are do not count against the room, and only a few may wait at once:
+    // otherwise anyone could fill a room with silent connections and lock its players out
+    const socks = this.ctx.getWebSockets(), silent = socks.filter(w => !this.idOf(w))
+    if (socks.length - silent.length >= MAX_SOCKETS) return new Response('room is busy', { status: 503 })
+    for (const w of silent.slice(0, Math.max(0, silent.length - MAX_SILENT + 1))) { try { w.close(1008, 'say hello first') } catch { /* already closed */ } }
     const pair = new WebSocketPair()
     this.ctx.acceptWebSocket(pair[1])
     return new Response(null, { status: 101, webSocket: pair[0] })

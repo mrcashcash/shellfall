@@ -1,0 +1,106 @@
+import { DurableObject } from 'cloudflare:workers'
+import { isDay } from '../shared/daily'
+import { START_RATING, rate, weekOf, type MatchResult } from '../shared/ranking'
+import type { Env } from './index'
+
+const KEEP_MATCHES = 5000
+const ID = /^[0-9a-f]{16}$/
+
+/**
+ * The record books: every finished match, a rating for each player, the week's table and each day's challenge table.
+ * There is one of these. Rooms write to it through the binding; the Worker's public routes read, and can erase one
+ * player at that player's own request.
+ */
+export class Records extends DurableObject<Env> {
+  private sql: SqlStorage
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env)
+    this.sql = ctx.storage.sql
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS players (id TEXT PRIMARY KEY, name TEXT NOT NULL, rating INTEGER NOT NULL, played INTEGER NOT NULL DEFAULT 0, won INTEGER NOT NULL DEFAULT 0, ranked INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS weekly (week INTEGER NOT NULL, id TEXT NOT NULL, wins INTEGER NOT NULL DEFAULT 0, played INTEGER NOT NULL DEFAULT 0, gain INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (week, id));
+      CREATE TABLE IF NOT EXISTS daily (day TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, score INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (day, id));
+      CREATE TABLE IF NOT EXISTS matches (n INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, mode TEXT NOT NULL, map TEXT NOT NULL, ranked INTEGER NOT NULL, players TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS seats (id TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (id, n));
+      CREATE INDEX IF NOT EXISTS players_rating ON players (rating DESC);
+    `)
+  }
+
+  async fetch(req: Request): Promise<Response> {
+    const url = new URL(req.url), q = url.searchParams
+    if (url.pathname === '/match' && req.method === 'POST') {
+      const r = (await req.json()) as MatchResult
+      if (!r || !Array.isArray(r.players) || r.players.length === 0 || r.players.length > 8) return new Response('bad result', { status: 400 })
+      this.ctx.storage.transactionSync(() => this.write(r))
+      return new Response('ok')
+    }
+    if (req.method === 'GET' && url.pathname === '/board') {
+      const rows = q.get('span') === 'week'
+        ? this.sql.exec('SELECT p.id, p.name, p.rating, w.played, w.wins AS won, w.gain FROM weekly w JOIN players p ON p.id = w.id WHERE w.week = ? ORDER BY w.wins DESC, w.gain DESC, w.played ASC LIMIT 50', weekOf(Date.now())).toArray()
+        : this.sql.exec('SELECT id, name, rating, ranked AS played, won FROM players WHERE ranked > 0 ORDER BY rating DESC, ranked DESC LIMIT 50').toArray()
+      return Response.json({ rows })
+    }
+    if (req.method === 'GET' && url.pathname === '/daily') {
+      const day = q.get('day')
+      if (!isDay(day)) return Response.json({ rows: [] })
+      return Response.json({ day, rows: this.sql.exec('SELECT id, name, score FROM daily WHERE day = ? ORDER BY score DESC, at ASC LIMIT 50', day).toArray() })
+    }
+    if (req.method === 'GET' && url.pathname === '/profile') {
+      const id = q.get('id') ?? ''
+      const me = ID.test(id) ? this.sql.exec('SELECT id, name, rating, played, won, ranked FROM players WHERE id = ?', id).toArray()[0] : null
+      if (!me) return Response.json({ error: 'no such player' }, { status: 404 })
+      const matches = this.sql.exec('SELECT m.at, m.mode, m.map, m.ranked, m.players FROM seats s JOIN matches m ON m.n = s.n WHERE s.id = ? ORDER BY m.n DESC LIMIT 10', id).toArray()
+        .map(m => ({ ...m, ranked: !!m.ranked, players: JSON.parse(m.players as string) as unknown }))
+      const above = this.sql.exec('SELECT COUNT(*) AS c FROM players WHERE ranked > 0 AND rating > ?', me.rating).one().c as number
+      return Response.json({ ...me, rank: (me.ranked as number) > 0 ? above + 1 : null, matches })
+    }
+    if (req.method === 'POST' && url.pathname === '/forget') {
+      const id = q.get('id') ?? ''
+      if (!ID.test(id)) return new Response('bad id', { status: 400 })
+      this.ctx.storage.transactionSync(() => {
+        for (const table of ['players', 'weekly', 'daily', 'seats']) this.sql.exec(`DELETE FROM ${table} WHERE id = ?`, id)
+        // old matches stay for the others who played in them, with this player's name and id taken out
+        for (const m of this.sql.exec("SELECT n, players FROM matches WHERE players LIKE ?", `%"${id}"%`).toArray()) {
+          const players = (JSON.parse(m.players as string) as { id: string; name: string }[]).map(p => (p.id === id ? { ...p, id: '', name: 'A player' } : p))
+          this.sql.exec('UPDATE matches SET players = ? WHERE n = ?', JSON.stringify(players), m.n)
+        }
+      })
+      return new Response('ok')
+    }
+    return new Response('not found', { status: 404 })
+  }
+
+  private write(r: MatchResult): void {
+    const at = Number.isFinite(r.at) ? r.at : Date.now(), week = weekOf(at)
+    const people = r.players.filter(p => !p.bot && ID.test(p.id))
+    const name = (s: unknown) => String(s ?? 'Player').slice(0, 24)
+    for (const p of people) {
+      this.sql.exec('INSERT INTO players (id, name, rating, seen) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name, seen = excluded.seen', p.id, name(p.name), START_RATING, at)
+    }
+    // the range and the daily challenge are scores, not matches won or lost
+    const counts = r.mode !== 'range' && !r.daily && r.players.length > 1
+    if (counts) for (const p of people) this.sql.exec('UPDATE players SET played = played + 1, won = won + ? WHERE id = ?', p.place === 1 ? 1 : 0, p.id)
+    if (r.ranked && people.length === r.players.length && people.length >= 2) {
+      const ratings: Record<string, number> = {}
+      for (const p of people) ratings[p.id] = this.sql.exec('SELECT rating FROM players WHERE id = ?', p.id).one().rating as number
+      const delta = rate(ratings, people)
+      for (const p of people) {
+        this.sql.exec('UPDATE players SET rating = rating + ?, ranked = ranked + 1 WHERE id = ?', delta[p.id], p.id)
+        this.sql.exec('INSERT INTO weekly (week, id, wins, played, gain) VALUES (?, ?, ?, 1, ?) ON CONFLICT (week, id) DO UPDATE SET wins = wins + excluded.wins, played = played + 1, gain = gain + excluded.gain', week, p.id, p.place === 1 ? 1 : 0, delta[p.id])
+      }
+    }
+    if (isDay(r.daily)) for (const p of people) {
+      this.sql.exec('INSERT INTO daily (day, id, name, score, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (day, id) DO UPDATE SET score = excluded.score, name = excluded.name, at = excluded.at WHERE excluded.score > daily.score', r.daily, p.id, name(p.name), Math.round(p.score), at)
+    }
+    const players = r.players.map(p => ({ id: p.bot ? '' : p.id, name: name(p.name), score: Math.round(p.score), place: p.place, bot: p.bot ? 1 : 0 }))
+    const n = this.sql.exec('INSERT INTO matches (at, mode, map, ranked, players) VALUES (?, ?, ?, ?, ?) RETURNING n', at, String(r.mode).slice(0, 12), String(r.map).slice(0, 12), r.ranked ? 1 : 0, JSON.stringify(players)).one().n as number
+    for (const p of people) this.sql.exec('INSERT OR IGNORE INTO seats (id, n) VALUES (?, ?)', p.id, n)
+    if (n % 100 === 0) {
+      this.sql.exec('DELETE FROM matches WHERE n <= ?', n - KEEP_MATCHES)
+      this.sql.exec('DELETE FROM seats WHERE n <= ?', n - KEEP_MATCHES)
+      this.sql.exec('DELETE FROM weekly WHERE week < ?', week - 8)
+      this.sql.exec("DELETE FROM daily WHERE day < ?", new Date(at - 60 * 86_400_000).toISOString().slice(0, 10))
+    }
+  }
+}

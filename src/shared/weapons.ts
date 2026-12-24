@@ -1,4 +1,4 @@
-import type { ItemId, WeaponId } from './types'
+import type { UpgradeId, ItemId, WeaponId } from './types'
 
 export interface WeaponDef {
   id: WeaponId
@@ -33,6 +33,10 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   seeker: w('seeker', 'Seeker', 900, 2, 6, 34, 3, 'Steers toward the nearest tank as it comes down.'),
   lance: w('lance', 'Lance', 700, 3, 5, 45, 3, 'Fast and flat. Ignores the wind.'),
   quake: w('quake', 'Quake', 1000, 1, 30, 20, 13, 'Drops the ground across a wide area.'),
+  napalm: w('napalm', 'Napalm Strip', 850, 2, 4, 8, 0, 'A line of fire along the way the shell was flying.'),
+  mole: w('mole', 'Mole', 900, 2, 6, 30, 4, 'Digs in where it lands and comes up under the nearest tank.'),
+  smoke: w('smoke', 'Smoke', 300, 2, 12, 0, 0, 'A cloud that hides whoever stands in it. Bots aim badly into it.'),
+  magnet: w('magnet', 'Magnet', 500, 1, 30, 0, 0, 'Stuck in the ground, it drags passing shells off course. Everyone\'s.'),
   sunfall: w('sunfall', 'Sunfall', 2500, 1, 32, 95, 18, 'Ends arguments. Stand well back.'),
 }
 
@@ -67,3 +71,15 @@ export const REPAIR_POINTS = 40
 export const FIRE_DAMAGE = 18
 /** the most ground one ember pot can set alight */
 export const FIRE_CELLS = 60
+
+export interface UpgradeDef { id: UpgradeId; name: string; desc: string; /** price of each level in turn */ prices: number[]; /** what one level adds */ step: number }
+/** Bought in the shop, kept until the match ends. */
+export const UPGRADES: Record<UpgradeId, UpgradeDef> = {
+  armour: { id: 'armour', name: 'Armour plate', desc: '12 more hull each round, per level.', prices: [400, 700, 1100], step: 12 },
+  barrel: { id: 'barrel', name: 'Long barrel', desc: 'Shells leave 7% faster per level, so the same power reaches further.', prices: [350, 600, 950], step: 0.07 },
+  tracks: { id: 'tracks', name: 'Wide tracks', desc: 'Driving burns a quarter less fuel per level and climbs steeper ground.', prices: [250, 450, 700], step: 0.25 },
+  loader: { id: 'loader', name: 'Loader', desc: 'Every shell pack costs 10% less per level.', prices: [450, 800, 1200], step: 0.1 },
+}
+export const UPGRADE_IDS = Object.keys(UPGRADES) as UpgradeId[]
+/** what a shell pack costs a player with this many loader levels */
+export const shellPrice = (id: WeaponId, loader = 0): number => Math.round(WEAPONS[id].price * (1 - UPGRADES.loader.step * loader))

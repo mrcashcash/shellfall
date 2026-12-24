@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite build && concurrently -k -n client,server \"vite build --watch\" \"wrangler dev --port 8787\"",
     "build": "vite build",
+    "serve": "vite build && wrangler dev --port 8787",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.server.json",
     "deploy": "vite build && wrangler deploy"

@@ -1,12 +1,15 @@
 import * as THREE from 'three'
-import { ELEV_MAX, ELEV_MIN, GRAVITY, MAX_SPEED, POWER_MAX, POWER_MIN, SIM_DT } from '../shared/constants'
+import { GRAVITY_MULT } from '../shared/match'
+import { ELEV_MAX, ELEV_MIN, FOG_SIGHT, GRAVITY, MAX_SPEED, POWER_MAX, POWER_MIN, SIM_DT } from '../shared/constants'
 import { PALETTE, type Effect } from '../shared/match'
 import { makeRng } from '../shared/rng'
-import { aimDir, muzzle } from '../shared/sim'
-import { applyPatch, flatten, generateTerrain, heightAt } from '../shared/terrain'
-import type { Aim, GearId, Pickup, SimEvent, Tank, Terrain, WeaponId } from '../shared/types'
+import { aimDir, muzzle, pull } from '../shared/sim'
+import { applyPatch, flatten, generateTerrain, heightAt, type Patch } from '../shared/terrain'
+import type { Aim, Field, GearId, Struct, Pickup, SimEvent, Tank, Terrain, WeaponId } from '../shared/types'
 import { WEAPONS } from '../shared/weapons'
 import { audio } from './audio'
+// many things here are called `t` (a tank), so the dictionary lookup goes by another name
+import { crateText, nm, t as say, td } from './i18n'
 import type { Link } from './net'
 import { createCameraRig } from './scene/camera'
 import { createEffects } from './scene/effects'
@@ -14,9 +17,10 @@ import { BODY_NAMES, buildShell, buildTank, SHELL_COLOR, type TankModel } from '
 import { createScenery } from './scene/scenery'
 import { buildCrate } from './scene/crate'
 import { createTracks } from './scene/tracks'
-import { createStage, MOODS, WATER_Y } from './scene/stage'
+import { createStage, WATER_Y } from './scene/stage'
 import { createTerrainMesh } from './scene/terrainMesh'
 import { store } from './store'
+import { attachTouchAim } from './touchAim'
 
 type PathEvent = Extract<SimEvent, { k: 'path' }>
 interface Flying { ev: PathEvent; obj: THREE.Object3D; prev: THREE.Vector3; whistled: boolean }
@@ -40,19 +44,29 @@ export interface Game {
   /** finish the shot being played right now */
   skip(): void
   toast: (text: string) => void
+  /** swing the camera to a tank, by player id */
+  lookAt(id: string): void
   /** gear waiting for the player to click a spot on the ground */
   picking: GearId | null
   /** Use a piece of gear now, or start choosing where to put it. */
   useGear(item: GearId): void
   /** the server refused something: let the player act again */
   unlock(): void
+  /** show an emote bubble above a player's tank for a few seconds */
+  emote(id: string, text: string): void
   setLink(l: Link | null): void
+  /** the map editor: show this ground, bare, in place of the usual scene; null goes back */
+  edit(t: Terrain | null): void
+  /** where a point on the screen meets the ground */
+  groundAt(clientX: number, clientY: number): { x: number; z: number } | null
+  /** redraw a part of the ground that the editor changed */
+  patch(p: Patch): void
 }
 
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 /** `?mood=3` on the address picks the weather, for looking at one without waiting for it to come round */
 const asked = new URLSearchParams(location.search).get('mood')
-const forcedMood = asked !== null && /^[0-4]$/.test(asked) ? Number(asked) : null
+const forcedMood = asked !== null && /^[0-5]$/.test(asked) ? Number(asked) : null
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v)
 const X = new THREE.Vector3(1, 0, 0)
 
@@ -62,10 +76,13 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   flatten(demo, 0, 0, 24)
   let terrain: Terrain = demo
   let shownRev = -1
-  let mode: 'demo' | 'match' = 'demo'
+  let mode: 'demo' | 'match' | 'edit' = 'demo'
+  let editing: Terrain | null = null
   const ground = (x: number, z: number) => heightAt(terrain, x, z)
   const land = createTerrainMesh(demo)
   stage.scene.add(land.group)
+  // touch aiming goes on before the camera so it gets first look at each finger
+  attachTouchAim(canvas, { camera: stage.camera, canAct: () => game.canAct() && !game.picking, tank: () => store.myTank()?.pos ?? null, aim: () => game.aim, setAim: c => game.setAim(c) })
   const rig = createCameraRig(stage.camera, canvas, ground)
   const fx = createEffects(stage, ground)
   // on your own turn the gun turns with the view, so what you look at is what you aim at
@@ -89,6 +106,120 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   let link: Link | null = null
   let play: Playback | null = null
   let liveFires: number[][] = []
+
+  // smoke clouds and magnets left on the ground by shells
+  let liveFields: Field[] = []
+  const fieldObjs: THREE.Group[] = []
+  const puffGeo = new THREE.IcosahedronGeometry(1, 2)
+  const puffMat = new THREE.MeshStandardMaterial({ color: 0xd8dde2, roughness: 1, transparent: true, opacity: 0.62, depthWrite: false })
+  const magPost = new THREE.CylinderGeometry(0.25, 0.4, 2.4, 10).translate(0, 1.2, 0)
+  const magHead = new THREE.TorusGeometry(0.9, 0.28, 10, 20, Math.PI).translate(0, 2.4, 0)
+  const magMat = new THREE.MeshStandardMaterial({ color: 0x55121c, emissive: 0xff3355, emissiveIntensity: 1.6, roughness: 0.4, metalness: 0.6 })
+  const magRing = new THREE.RingGeometry(2.6, 3, 40).rotateX(-Math.PI / 2)
+  const magRingMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 0.4, 0.6), transparent: true, opacity: 0.7, depthWrite: false })
+  function syncFields(): void {
+    for (const o of fieldObjs.splice(0)) stage.scene.remove(o)
+    for (const f of mode === 'match' ? liveFields : []) {
+      const g = new THREE.Group()
+      const y = ground(f.x, f.z)
+      if (f.kind === 'smoke') {
+        // a heap of soft balls, laid out the same way every time for the same spot
+        const rng = makeRng(Math.round(f.x * 31 + f.z * 17) >>> 0)
+        for (let i = 0; i < 14; i++) {
+          const a = rng.range(0, Math.PI * 2), d = rng.range(0, f.r * 0.7), s = rng.range(0.28, 0.5) * f.r
+          const puff = new THREE.Mesh(puffGeo, puffMat)
+          puff.position.set(Math.cos(a) * d, s * rng.range(0.3, 0.8), Math.sin(a) * d)
+          puff.scale.set(s, s * 0.75, s)
+          g.add(puff)
+        }
+      } else {
+        const ring = new THREE.Mesh(magRing, magRingMat)
+        ring.position.y = 0.15
+        g.add(new THREE.Mesh(magPost, magMat), new THREE.Mesh(magHead, magMat), ring)
+        g.userData.ring = ring
+      }
+      g.position.set(f.x, y, f.z)
+      fieldObjs.push(g)
+      stage.scene.add(g)
+    }
+  }
+  // buildings: stone towers and walls that stand until they are shot down
+  const structObjs = new Map<number, THREE.Group>()
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x8f897c, roughness: 0.95, metalness: 0.02 })
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1d1b19, roughness: 1 })
+  const unitBox = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0)
+  function buildStruct(b: Struct): THREE.Group {
+    const g = new THREE.Group()
+    const mat = stoneMat.clone()
+    const box = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material = mat) => {
+      const mesh = new THREE.Mesh(unitBox, m)
+      mesh.scale.set(w, h, d)
+      mesh.position.set(x, y, z)
+      mesh.castShadow = mesh.receiveShadow = true
+      g.add(mesh)
+    }
+    box(b.w, b.h, b.d, 0, 0, 0)
+    if (b.kind === 'tower') {
+      // a wider top with teeth, a footing, and slits to look out of
+      box(b.w + 1.2, 1, b.d + 1.2, 0, b.h, 0)
+      box(b.w + 1, 1.6, b.d + 1, 0, 0, 0)
+      for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, -1], [0, 1], [-1, 0], [1, 0]]) box(1.3, 1.3, 1.3, sx * (b.w / 2), b.h + 1, sz * (b.d / 2))
+      for (const side of [-1, 1]) {
+        box(0.7, 2.2, 0.2, 0, b.h * 0.6, side * (b.d / 2 + 0.02), darkMat)
+        box(0.2, 2.2, 0.7, side * (b.w / 2 + 0.02), b.h * 0.6, 0, darkMat)
+      }
+    } else {
+      // a wall with a row of teeth along the top
+      const long = Math.max(b.w, b.d), alongX = b.w >= b.d
+      for (let i = -3; i <= 3; i++) box(alongX ? 1.4 : b.w + 0.2, 1.1, alongX ? b.d + 0.2 : 1.4, alongX ? (i * long) / 7 : 0, b.h, alongX ? 0 : (i * long) / 7)
+    }
+    g.userData.mat = mat
+    g.position.set(b.x, b.y, b.z)
+    return g
+  }
+  function syncStructs(list: Struct[]): void {
+    const keep = new Set(list.map(b => b.id))
+    for (const [id, obj] of structObjs) if (!keep.has(id)) { stage.scene.remove(obj); structObjs.delete(id) }
+    for (const b of list) {
+      let obj = structObjs.get(b.id)
+      // a new round reuses the numbers for buildings somewhere else
+      if (obj && (obj.position.x !== b.x || obj.position.z !== b.z)) { stage.scene.remove(obj); obj = undefined }
+      if (!obj) { obj = buildStruct(b); structObjs.set(b.id, obj); stage.scene.add(obj) }
+      scorch(obj, b.hp / b.max)
+    }
+  }
+  /** a damaged building darkens */
+  const scorch = (obj: THREE.Group, left: number) => (obj.userData.mat as THREE.MeshStandardMaterial).color.setHex(0x8f897c).lerp(new THREE.Color(0x2a2622), Math.min(0.7, (1 - left) * 0.9))
+
+  // king of the hill: the ground that pays
+  const hillMark = new THREE.Mesh(new THREE.RingGeometry(0.93, 1, 72).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.7, 2.6, 1.1), transparent: true, opacity: 0.85, depthWrite: false, depthTest: false }))
+  const hillBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 60, 12, 1, true).translate(0, 30, 0), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.7, 2.6, 1.1), transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide }))
+  hillMark.visible = hillBeam.visible = false
+  hillMark.renderOrder = 5
+  stage.scene.add(hillMark, hillBeam)
+
+  // capture the crate: the gold prize, and a ring where you started
+  const prizeObj = new THREE.Group()
+  const prizeBox = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.2, 2.2), new THREE.MeshStandardMaterial({ color: 0xffc23d, emissive: 0xff9a00, emissiveIntensity: 0.9, metalness: 0.7, roughness: 0.3 }))
+  const prizeBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 50, 10, 1, true).translate(0, 25, 0), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 1.9, 0.4), transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide }))
+  prizeObj.add(prizeBox, prizeBeam)
+  const baseMark = new THREE.Mesh(new THREE.RingGeometry(8.3, 9, 64).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 1.6, 2.8), transparent: true, opacity: 0.8, depthWrite: false, depthTest: false }))
+  prizeObj.visible = baseMark.visible = false
+  baseMark.renderOrder = 5
+  stage.scene.add(prizeObj, baseMark)
+  let prizeHeld = false
+
+  // where lightning will land next turn
+  const boltMark = new THREE.Mesh(new THREE.RingGeometry(6.6, 8, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 2.4, 0.8), transparent: true, opacity: 0.8, depthWrite: false, depthTest: false }))
+  boltMark.visible = false
+  boltMark.renderOrder = 5
+  stage.scene.add(boltMark)
+  /** in fog, tanks far from yours lose their name and hull bar */
+  const lostInFog = (x: number, z: number) => {
+    const me = store.myTank()
+    return store.view?.weather === 'fog' && !!me && Math.hypot(me.pos.x - x, me.pos.z - z) > FOG_SIGHT + 10
+  }
+  const inSmoke = (x: number, z: number) => liveFields.some(f => f.kind === 'smoke' && Math.hypot(f.x - x, f.z - z) < f.r)
   let turnKey = ''
   let fired = false
   let dirty = false
@@ -210,16 +341,42 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   const game: Game = {
     aim: { heading: 0, elevation: 45, power: 50, weapon: 'slug' },
     toast: () => {},
+    emote(id, text) {
+      const u = units.get(id)
+      if (u && u.model.group.visible) fx.bubble(u.model.group, text)
+    },
+    lookAt(id) {
+      const t = store.view?.tanks.find(k => k.id === id)
+      if (t) { rig.target(t.pos.x, t.pos.y + 2, t.pos.z); rig.frame(42, 0.4) }
+    },
     picking: null,
     useGear(item) {
       if (!game.canAct()) return
       if (item === 'calm' || item === 'mine') { link?.act({ a: 'use', item }); return }
       game.picking = game.picking === item ? null : item
-      if (game.picking) game.toast(item === 'teleport' ? 'Click the ground where you want to land. Esc cancels.' : 'Click the ground near you to set up the decoy. Esc cancels.')
+      if (game.picking) game.toast(say(item === 'teleport' ? 'game.pick.teleport' : 'game.pick.decoy'))
       store.emit()
     },
     unlock: () => { fired = false; store.emit() },
     setLink: l => { link = l },
+    edit: t => {
+      editing = t
+      if (t) {
+        mode = 'edit'
+        terrain = t
+        land.rebuild(t)
+        trees.clearAround(0, 0, 500)
+        seat([])
+        fx.clear()
+        stage.setMood(0)
+        stage.setWater(WATER_Y)
+        rig.spin = 0
+        rig.target(0, 14, 0)
+        rig.frame(210, 0.75)
+      } else sync()
+    },
+    groundAt: (x, y) => { const p = groundUnder(x, y); return p ? { x: p.x, z: p.z } : null },
+    patch: p => land.sync(p),
     yaw: () => rig.yaw,
     busy: () => !!play,
     canAct: () => store.myTurn() && !fired && !play,
@@ -238,7 +395,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     },
     fire() {
       if (!game.canAct()) return
-      if (!link?.act({ a: 'fire', aim: { ...game.aim } })) return game.toast('Not connected. Try again in a moment.')
+      if (!link?.act({ a: 'fire', aim: { ...game.aim } })) return game.toast(say('game.notConnected'))
       fired = true
       store.emit()
     },
@@ -297,7 +454,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         }
         audio.fire(e.aim.weapon, t ? heardFrom(t.pos.x, t.pos.y, t.pos.z) : 0)
         const who = store.player(e.shooter)
-        if (e.shooter !== store.you && who) game.toast(`${who.name} fires ${WEAPONS[e.aim.weapon].name}`)
+        if (e.shooter !== store.you && who) game.toast(say('game.fires', { name: nm(who.name), weapon: say(`weapon.${e.aim.weapon}.name`) }))
         const me = store.me()
         if (e.shooter === store.you && me && e.aim.weapon !== 'slug') me.ammo[e.aim.weapon] = Math.max(0, me.ammo[e.aim.weapon] - 1)
         if (e.shooter === store.you) keepTrace(e.events)
@@ -426,6 +583,34 @@ export function createGame(canvas: HTMLCanvasElement): Game {
           trees.onPatch(e, store.terrain, splinter)
         }
         break
+      case 'struct': {
+        const b = store.view?.structs?.find(k => k.id === e.id), obj = structObjs.get(e.id)
+        if (b && obj) scorch(obj, e.hp / b.max)
+        break
+      }
+      case 'collapse': {
+        const obj = structObjs.get(e.id)
+        if (obj) {
+          const at = { x: obj.position.x, y: obj.position.y + 3, z: obj.position.z }
+          fx.blast(at, 9, 'mud')
+          audio.blast(12, heardFrom(at.x, at.y, at.z))
+          stage.scene.remove(obj)
+          structObjs.delete(e.id)
+        }
+        break
+      }
+      case 'bolt':
+        fx.blast(e.pos, 7, 'lance')
+        audio.blast(40, heardFrom(e.pos.x, e.pos.y, e.pos.z))
+        rig.addShake(fx.shakeFrom(e.pos, 14, stage.camera))
+        rig.target(e.pos.x, e.pos.y, e.pos.z)
+        break
+      case 'field':
+        liveFields = [...liveFields, { kind: e.kind, ...e.pos, r: e.r, turnsLeft: 1 }]
+        syncFields()
+        fx.pop(e.pos, SHELL_COLOR[e.kind])
+        audio.hit()
+        break
       case 'fire':
         liveFires = [...liveFires, e.cells]
         light(e.cells)
@@ -476,15 +661,15 @@ export function createGame(canvas: HTMLCanvasElement): Game {
             rig.frame(34, 0.4)
           }
         }
-        if (t?.decoy) game.toast('That was a decoy')
+        if (t?.decoy) game.toast(say('game.decoy'))
         audio.blast(14, u ? heardFrom(u.model.group.position.x, u.model.group.position.y, u.model.group.position.z) : 0)
         const dead = store.player(e.tank), by = store.player(e.by)
-        if (dead) game.toast(e.by === e.tank || !by ? `${dead.name} is out` : `${by.name} takes out ${dead.name}`)
+        if (dead) game.toast(e.by === e.tank || !by ? say('game.out', { name: nm(dead.name) }) : say('game.kill', { by: nm(by.name), name: nm(dead.name) }))
         store.emit()
         break
       }
       case 'miss':
-        game.toast('Clean miss')
+        game.toast(say('game.miss'))
         break
     }
   }
@@ -501,12 +686,12 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       const obj = crates.get(k.id)
       if (obj) {
         fx.pop({ x: obj.position.x, y: obj.position.y + 1, z: obj.position.z }, 0xffc857)
-        fx.number({ x: obj.position.x, y: obj.position.y, z: obj.position.z }, k.text, '#ffe08a')
+        fx.number({ x: obj.position.x, y: obj.position.y, z: obj.position.z }, crateText(k.text), '#ffe08a')
       }
       dropCrate(k.id)
       audio.buy()
       const who = store.player(k.by)
-      game.toast(k.by === store.you ? `Crate: you get ${k.text}` : `${who?.name ?? 'Someone'} gets a crate: ${k.text}`)
+      game.toast(k.by === store.you ? say('game.crate.you', { what: crateText(k.text) }) : say('game.crate.other', { name: who ? nm(who.name) : say('someone'), what: crateText(k.text) }))
     }
     for (let i = p.flying.length - 1; i >= 0; i--) {
       const f = p.flying[i], pts = f.ev.pts, count = pts.length / 3
@@ -545,7 +730,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     }
   }
 
-  interface Seat { wreck: boolean; id: string; name: string; color: number; body: number; x: number; y: number; z: number; heading: number; elevation: number; alive: boolean; hp: number; shield: number; active: boolean }
+  interface Seat { wreck: boolean; id: string; name: string; color: number; body: number; paint?: number; x: number; y: number; z: number; heading: number; elevation: number; alive: boolean; hp: number; shield: number; active: boolean }
 
   function seat(list: Seat[]): void {
     const keep = new Set(list.map(s => s.id))
@@ -557,13 +742,13 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     }
     for (const s of list) {
       let u = units.get(s.id)
-      if (u && (u.model.body !== s.body || u.model.color !== s.color)) {
+      if (u && (u.model.body !== s.body || u.model.color !== s.color || u.model.paint !== (s.paint ?? 0))) {
         stage.scene.remove(u.model.group)
         u.model.dispose()
         u = undefined
       }
       if (!u) {
-        u = { model: buildTank(s.body, s.color), fall: null }
+        u = { model: buildTank(s.body, s.color, s.paint ?? 0), fall: null }
         units.set(s.id, u)
         stage.scene.add(u.model.group)
       }
@@ -589,11 +774,13 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       } else if (!lit && u.lamp) { g.remove(u.lamp, u.lamp.target); u.lamp.dispose(); u.lamp = undefined }
       if (u.lamp) u.lamp.visible = s.alive
       u.model.setLabel(s.name, s.hp, s.shield, s.active)
+      // your own tank's name always shows; anyone else in smoke is just a shape in the cloud
+      u.model.setHidden(s.id !== store.you && (inSmoke(u.model.group.position.x, u.model.group.position.z) || lostInFog(u.model.group.position.x, u.model.group.position.z)))
     }
   }
 
   /** Lines tanks up on the demo ground: the menu backdrop and the lobby's view of who is in the room. */
-  function showcase(list: { id: string; name: string; color: number; body: number }[]): Seat[] {
+  function showcase(list: { id: string; name: string; color: number; body: number; paint?: number }[]): Seat[] {
     const n = list.length, r = n <= 1 ? 0 : 7 + n * 1.3
     return list.map((p, i) => {
       const a = (i / n) * Math.PI * 2 + 0.5
@@ -620,18 +807,45 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         embers = []
         seaShown = WATER_Y
         game.picking = null
-        const moodIndex = forcedMood ?? (v.code.charCodeAt(0) + v.code.charCodeAt(v.code.length - 1) + v.round) % MOODS.length
+        // the sky follows the round's weather; in clear weather the time of day varies
+        const hour = [0, 1, 2, 4][(v.code.charCodeAt(0) + v.code.charCodeAt(v.code.length - 1) + v.round) % 4]
+        const weather = v.weather ?? 'clear'
+        const moodIndex = forcedMood ?? (weather === 'fog' ? 5 : weather === 'clear' ? hour : 3)
         stage.setMood(moodIndex)
-        game.toast(`Round ${v.round + 1} of ${v.config.rounds}: ${MOODS[moodIndex].name.toLowerCase()}`)
+        const note = weather === 'clear' ? td(`sky.${moodIndex}`) : say(`weather.${weather}`)
+        game.toast(say('game.round', { round: v.round + 1, rounds: v.config.rounds, note }))
+        if (v.hill) setTimeout(() => game.toast(say('game.hill')), 2600)
+        if (v.prize) setTimeout(() => game.toast(say('game.prize')), 2600)
         rig.spin = 0
         rig.frame(75, 0.5)
       }
-      if (!play) { liveFires = v.fires; syncCrates(v.crates ?? []); for (const c of v.fires) light(c) }
+      if (!play) { liveFires = v.fires; liveFields = v.fields ?? []; syncCrates(v.crates ?? []); for (const c of v.fires) light(c) }
       syncMines()
+      syncFields()
+      if (!play) syncStructs(mode === 'match' ? v.structs ?? [] : [])
+      hillMark.visible = hillBeam.visible = mode === 'match' && !!v.hill
+      if (v.hill) {
+        const y = ground(v.hill.x, v.hill.z)
+        hillMark.position.set(v.hill.x, y + 0.6, v.hill.z)
+        hillMark.scale.setScalar(v.hill.r)
+        hillBeam.position.set(v.hill.x, y, v.hill.z)
+      }
+      prizeObj.visible = mode === 'match' && !!v.prize
+      if (v.prize) {
+        const carried = v.prize.holder !== null, was = prizeHeld
+        prizeHeld = carried
+        prizeObj.position.set(v.prize.x, ground(v.prize.x, v.prize.z) + (carried ? 6 : 1.4), v.prize.z)
+        if (carried && !was) game.toast(say('game.hasCrate', { name: store.player(v.prize.holder!) ? nm(store.player(v.prize.holder!)!.name) : say('someone') }))
+      }
+      const home = v.bases?.[store.you]
+      baseMark.visible = mode === 'match' && !!home
+      if (home) baseMark.position.set(home.x, ground(home.x, home.z) + 0.4, home.z)
+      boltMark.visible = mode === 'match' && !!v.bolt
+      if (v.bolt) boltMark.position.set(v.bolt.x, ground(v.bolt.x, v.bolt.z) + 0.3, v.bolt.z)
       const sea = v.water ?? WATER_Y
       stage.setWater(sea)
       if (sea > seaShown + 0.01) {
-        if (seaShown <= WATER_Y + 0.01) game.toast('Sudden death: the sea is rising')
+        if (seaShown <= WATER_Y + 0.01) game.toast(say('game.sudden'))
         seaShown = sea
       }
       if (!game.canAct()) game.picking = null
@@ -645,7 +859,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         const p = store.player(t.decoy ?? t.id)
         const mine = !!t.decoy && (t.decoy === store.you || (v.config.teams && p?.team === store.me()?.team))
         return {
-          wreck: !t.alive && !t.decoy, id: t.id, name: mine ? 'Decoy' : p?.name ?? '?', color: p?.color ?? 0xffffff, body: p?.body ?? 0, x: t.pos.x, y: t.pos.y, z: t.pos.z,
+          wreck: !t.alive && !t.decoy, id: t.id, name: t.target ? say('label.target') : mine ? say('label.decoy') : p?.name ?? '?', color: p?.color ?? (t.target ? 0xf2f2ee : 0xffffff), body: p?.body ?? 0, paint: p?.paint, x: t.pos.x, y: t.pos.y, z: t.pos.z,
           heading: t.heading, elevation: t.elevation, alive: t.alive, hp: (t.hp * 100) / (t.max ?? 100), shield: t.shield, active: v.turn === t.id,
         }
       }))
@@ -667,6 +881,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         }
       } else if (v.phase !== 'playing') turnKey = key
     } else {
+      if (editing) return
       if (mode !== 'demo') {
         mode = 'demo'
         terrain = demo
@@ -691,7 +906,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       rig.spin = 0.07
       rig.target(0, heightAt(demo, 0, 0) + 3, 0)
       rig.frame(v ? 34 + v.players.length * 2 : 40, 0.3)
-      seat(showcase(v ? v.players : BODY_NAMES.map((name, i) => ({ id: 'demo' + i, name, color: PALETTE[[0, 1, 2, 4][i]], body: i }))))
+      seat(showcase(v ? v.players : BODY_NAMES.map((_, i) => ({ id: 'demo' + i, name: td(`body.${i}.name`), color: PALETTE[[0, 1, 2, 4][i]], body: i }))))
     }
   }
 
@@ -703,7 +918,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     const a = game.aim, lance = a.weapon === 'lance'
     const start = muzzle({ ...me, heading: a.heading, elevation: a.elevation })
     const d = aimDir(a.heading, a.elevation)
-    const sp = (a.power / 100) * MAX_SPEED * (lance ? 2.2 : 1), g = GRAVITY * (lance ? 0.25 : 1)
+    const sp = (a.power / 100) * MAX_SPEED * (me.barrel ?? 1) * (lance ? 2.2 : 1), g = GRAVITY * GRAVITY_MULT[store.view?.config.rules?.gravity ?? 'normal'] * (lance ? 0.25 : 1)
     const wind = store.view?.wind ?? { x: 0, y: 0, z: 0 }
     // only the first stretch of the arc is drawn: enough to read the angle, not enough to aim for you
     const span = 0.15 * ((2 * Math.max(4, d.y * sp)) / g) + 0.2
@@ -711,6 +926,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     const steps = Math.max(1, Math.round(span / SIM_DT / guide.count))
     for (let i = 0; i < guide.count; i++) {
       for (let s = 0; s < steps; s++) {
+        for (const f of liveFields) if (f.kind === 'magnet') pull(p, v, f)
         v.y -= g * SIM_DT
         if (!lance) { v.x += wind.x * SIM_DT; v.z += wind.z * SIM_DT }
         p.x += v.x * SIM_DT; p.y += v.y * SIM_DT; p.z += v.z * SIM_DT
@@ -732,6 +948,9 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     embers = embers.filter(e => e.until > time)
     for (const e of embers) if (Math.random() < dt * 2.2) fx.smoulder(e.x + (Math.random() - 0.5) * 2, e.y - Math.random() * 2.5, e.z + (Math.random() - 0.5) * 2, true)
     for (const m of mines.values()) (m.userData.dot as THREE.Mesh).visible = time % 1.4 < 0.25
+    if (prizeObj.visible) prizeBox.rotation.y = time * 1.2
+    if (boltMark.visible) (boltMark.material as THREE.MeshBasicMaterial).opacity = 0.45 + 0.4 * Math.sin(time * 8)
+    for (const o of fieldObjs) if (o.userData.ring) (o.userData.ring as THREE.Mesh).scale.setScalar(1 + 0.25 * Math.sin(time * 3))
     for (const [id, u] of units) {
       u.model.update(dt, time)
       if (u.wreck && u.model.group.visible && Math.random() < dt * 3.5) {

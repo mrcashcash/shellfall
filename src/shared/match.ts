@@ -1,14 +1,16 @@
+import { decodeMap } from './custommap'
+import { dailySeed, dailySetup, dayOf, isDay } from './daily'
 import {
   CRATES_PER_ROUND, CRATE_CASH, CRATE_CHANCE, CRATE_MAX, CRATE_REACH, CRATE_SCORE, WATER_LEVEL, HALF,
-  IDLE_TURN_SECS, SEAT_HOLD_MS, DECOY_HP, DECOY_RANGE, DROWN_DAMAGE, MINE_BLAST, MINE_DAMAGE, MINE_TRIGGER, SEA_RISE, SUDDEN_DEATH_CYCLES, TANK_RADIUS, WIND_GUST, WIND_SWING,
-  ELEV_MAX, ELEV_MIN, KILL_BONUS, MAX_PLAYERS, MONEY_PER_DMG, POWER_MAX, POWER_MIN, ROUND_STIPEND, CATCH_UP, SELF_DMG_PENALTY, SPAWN_MAX, SPAWN_MIN, START_MONEY,
+  IDLE_TURN_SECS, CAPTURE_POINTS, CAPTURE_REACH, PRIZE_REACH, RANGE_SHOTS, RANGE_SHOT_BONUS, RANGE_TARGETS, HILL_FUEL, HILL_POINTS, HILL_RADIUS, BOLT_DAMAGE, BOLT_EVERY, BOLT_RADIUS, MAGNET_ROUNDS, SMOKE_ROUNDS, SEAT_HOLD_MS, DECOY_HP, DECOY_RANGE, DROWN_DAMAGE, MINE_BLAST, MINE_DAMAGE, MINE_TRIGGER, SEA_RISE, SUDDEN_DEATH_CYCLES, TANK_RADIUS, WIND_GUST, WIND_SWING,
+  ELEV_MAX, ELEV_MIN, GRAVITY, KILL_BONUS, MAX_PLAYERS, MONEY_PER_DMG, POWER_MAX, POWER_MIN, ROUND_STIPEND, CATCH_UP, SELF_DMG_PENALTY, SPAWN_MAX, SPAWN_MIN, START_MONEY,
   SURVIVE_BONUS, TANK_HP, WIND_MAX,
 } from './constants'
 import { makeRng } from './rng'
 import { blastAt, cellOf, driveTank, hurt, resolveShot, settleTanks, type World } from './sim'
-import { flatten, generateTerrain, heightAt, mound } from './terrain'
-import type { Aim, Crate, GearId, ItemId, MapId, Mine, Pickup, Player, SimEvent, Tank, Vec3, WeaponId } from './types'
-import { BODIES, FIRE_DAMAGE, FUEL_UNITS, ITEMS, REPAIR_POINTS, SHIELD_POINTS, WEAPONS, WEAPON_IDS } from './weapons'
+import { crater, flatten, generateTerrain, heightAt, mound, normalAt } from './terrain'
+import type { Aim, Crate, Field, GearId, ItemId, MapId, Mine, Pickup, Player, SimEvent, Struct, Tank, UpgradeId, Vec3, Weather, WeaponId } from './types'
+import { BODIES, FIRE_DAMAGE, FUEL_UNITS, ITEMS, REPAIR_POINTS, SHIELD_POINTS, UPGRADES, WEAPONS, WEAPON_IDS, shellPrice } from './weapons'
 import { botShop } from './bot'
 
 /** The `by` value for actions that only the room itself may issue. */
@@ -23,7 +25,88 @@ export const MAPS: MapId[] = ['hills', 'islands', 'canyon', 'plains', 'peaks']
 export const MAP_NAMES: Record<MapId, string> = { hills: 'Rolling hills', islands: 'Islands', canyon: 'Canyon', plains: 'Open plains', peaks: 'High peaks' }
 export const TEAM_NAMES = ['Hawks', 'Wolves']
 export const GEAR: GearId[] = ['teleport', 'calm', 'decoy', 'mine']
-export interface Config { rounds: number; turnSecs: number; teams: boolean; map: MapId; size?: 'full' | 'compact'; cash?: number; /** shown in the public list while in the lobby */ open?: boolean }
+export interface Config { rounds: number; turnSecs: number; teams: boolean; map: MapId; size?: 'full' | 'compact'; cash?: number; /** shown in the public list while in the lobby */ open?: boolean; rules?: Rules; mode?: Mode; /** which campaign level this room is playing, if any */ campaign?: number | null; /** the day this room is playing as its daily challenge, if any */ daily?: string | null; /** true when the host has put their own drawn map on */ custom?: boolean; /** set when this room is one duel of a tournament */ tournament?: { code: string; round: number; slot: number } }
+/** classic: last side standing. hill: points for holding the marked ground. bare: no shop, the same kit every round. */
+export type Mode = 'classic' | 'hill' | 'flag' | 'bare' | 'range'
+export const MODES: Mode[] = ['classic', 'hill', 'flag', 'bare', 'range']
+export const MODE_NAMES: Record<Mode, string> = { classic: 'Classic', hill: 'King of the hill', flag: 'Capture the crate', bare: 'Bare knuckle', range: 'Target range' }
+export const MODE_DESC: Record<Mode, string> = {
+  classic: 'Last side standing takes the round.',
+  hill: 'Start your turn on the marked hill to score. Everyone gets fuel to reach it.',
+  flag: 'Drive onto the gold crate and carry it back to where you started. Get hit and you drop it.',
+  bare: 'No shop. Everyone gets the same kit every round.',
+  range: 'On your own: five targets, ten shots. Shots you save score extra.',
+}
+/** Rules a host can bend. Anything left out plays as normal. */
+export interface Rules {
+  gravity: 'low' | 'normal' | 'high'
+  wind: 'none' | 'normal' | 'wild'
+  crates: 'none' | 'normal' | 'many'
+  sudden: 'off' | 'early' | 'normal' | 'late'
+  /** shells nobody may start with or buy */
+  banned: WeaponId[]
+  /** 'mixed' picks afresh each round */
+  weather: 'mixed' | Weather
+  buildings: 'on' | 'off'
+}
+export const RULE_CHOICES = {
+  gravity: ['low', 'normal', 'high'], wind: ['none', 'normal', 'wild'], crates: ['none', 'normal', 'many'], sudden: ['off', 'early', 'normal', 'late'], weather: ['mixed', 'clear', 'rain', 'storm', 'fog'], buildings: ['on', 'off'],
+} as const
+export const GRAVITY_MULT = { low: 0.6, normal: 1, high: 1.5 }
+const WIND_MULT = { none: 0, normal: 1, wild: 1.6 }
+const CRATE_RULE = { none: { start: 0, chance: 0, max: 0 }, normal: { start: CRATES_PER_ROUND, chance: CRATE_CHANCE, max: CRATE_MAX }, many: { start: 4, chance: 0.4, max: 6 } }
+const SUDDEN_RULE = { off: Infinity, early: 3, normal: SUDDEN_DEATH_CYCLES, late: 10 }
+export const DEFAULT_RULES: Rules = { gravity: 'normal', wind: 'normal', crates: 'normal', sudden: 'normal', banned: [], weather: 'mixed', buildings: 'on' }
+const humansIn = (m: Match): number => m.players.filter(p => !p.bot).length
+export const rulesOf = (c: Config): Rules => ({ ...DEFAULT_RULES, ...c.rules })
+
+/** Sets a fresh prize down on dry ground near the middle, away from every tank. */
+function placePrize(m: Match): void {
+  const w = m.world!, dice = makeRng((m.seed ^ Math.imul(m.round * 31 + (m.captures ?? 0) + 5, 0x165667b1)) >>> 0)
+  const reach = m.config.size === 'compact' ? 20 : 40
+  let best = { x: 0, z: 0, score: -Infinity }
+  for (let i = 0; i < 80; i++) {
+    const x = Math.round(dice.range(-reach, reach)), z = Math.round(dice.range(-reach, reach)), y = heightAt(w.terrain, x, z)
+    const near = Math.min(...w.tanks.filter(t => t.alive).map(t => Math.hypot(t.pos.x - x, t.pos.z - z)), 60)
+    // dry first, then as far from the nearest tank as it can be
+    const score = (y > (w.water ?? WATER_LEVEL) + 1.5 ? 1000 : y * 10) + near
+    if (score > best.score) best = { x, z, score }
+  }
+  m.prize = { x: best.x, z: best.z, holder: null }
+}
+
+/** A tank that has just moved, or is starting its turn: it may pick the prize up, or bring it home. True if anything changed. */
+function touchPrize(m: Match, id: string, atTurnStart = false): boolean {
+  const prize = m.prize, t = tankOf(m, id), p = playerOf(m, id)
+  if (!prize || !t || !t.alive || !p) return false
+  if (prize.holder === null && Math.hypot(t.pos.x - prize.x, t.pos.z - prize.z) <= PRIZE_REACH) { prize.holder = id; return true }
+  const base = m.bases?.[id]
+  if (prize.holder === id && base && (atTurnStart || true) && Math.hypot(t.pos.x - base.x, t.pos.z - base.z) <= CAPTURE_REACH) {
+    p.score += CAPTURE_POINTS
+    p.money += CAPTURE_POINTS
+    m.captures = (m.captures ?? 0) + 1
+    placePrize(m)
+    return true
+  }
+  if (prize.holder === id) { prize.x = t.pos.x; prize.z = t.pos.z }
+  return false
+}
+
+/** After a shot: a carrier who was hit, or is gone, leaves the prize where they stood. */
+function shakePrize(m: Match, events: SimEvent[]): void {
+  const prize = m.prize
+  if (!prize || prize.holder === null) return
+  const t = tankOf(m, prize.holder)
+  if (t) { prize.x = t.pos.x; prize.z = t.pos.z }
+  if (!t || !t.alive || events.some(e => e.k === 'hit' && e.tank === prize.holder)) prize.holder = null
+}
+
+/** Keeps the list of fields and what the shot rules see of it in step. */
+function setFields(m: Match, fields: Field[]): void {
+  m.fields = fields
+  if (m.world) m.world.magnets = fields.filter(f => f.kind === 'magnet').map(f => ({ x: f.x, y: f.y, z: f.z }))
+}
+
 /** the starting money a host can pick */
 export const CASH_CHOICES = [800, 1500, 4000]
 export type Phase = 'lobby' | 'playing' | 'resolving' | 'shop' | 'over'
@@ -44,6 +127,23 @@ export interface Match {
   /** deadline (ms) of the current timed phase: a turn, a shot playing out, or the shop */
   turnEndsAt: number
   fires: Fire[]
+  /** smoke and magnets on the ground */
+  fields?: Field[]
+  /** this round's weather, and where lightning is about to land */
+  weather?: Weather
+  bolt?: { x: number; z: number }
+  /** king of the hill: the ground that pays */
+  hill?: { x: number; z: number; r: number }
+  /** when set, the only players who may take a seat */
+  allow?: string[]
+  /** the host's own drawn map, packed; used when config.custom is set */
+  customMap?: string
+  /** capture the crate: the prize, where everyone started, and how many have been brought home */
+  prize?: { x: number; z: number; holder: string | null }
+  bases?: Record<string, { x: number; z: number }>
+  captures?: number
+  /** shots fired this round, for the target range */
+  rangeShots?: number
   ready: string[]
   lastSurvivor: string | null
   rngState: number
@@ -67,11 +167,13 @@ export interface Match {
 
 export type Action =
   | { a: 'join'; id: string; name: string } | { a: 'leave'; id: string } | { a: 'connected'; id: string; on: boolean }
-  | { a: 'setup'; name?: string; color?: number; body?: number; team?: number }
+  | { a: 'setup'; name?: string; color?: number; body?: number; team?: number; paint?: number }
   | { a: 'use'; item: GearId; x?: number; z?: number }
+  | { a: 'map'; data: string | null }
+  | { a: 'seed'; allow: string[]; tournament: { code: string; round: number; slot: number } }
   | { a: 'config'; config: Partial<Config> } | { a: 'addBot'; skill: 1 | 2 | 3 } | { a: 'kick'; target: string }
   | { a: 'start' } | { a: 'aim'; aim: Aim } | { a: 'drive'; dx: number; dz: number } | { a: 'fire'; aim: Aim }
-  | { a: 'buy'; item: WeaponId | ItemId } | { a: 'ready' } | { a: 'timeout' } | { a: 'resolved' } | { a: 'rematch' }
+  | { a: 'buy'; item: WeaponId | ItemId | UpgradeId } | { a: 'ready' } | { a: 'timeout' } | { a: 'resolved' } | { a: 'rematch' }
 
 export type Effect =
   | { e: 'state'; terrain?: boolean }
@@ -97,6 +199,14 @@ export interface MatchView {
   /** server clock when this view was made, so clients can show countdowns */
   now: number
   fires: number[][]
+  fields?: Field[]
+  structs?: Struct[]
+  weather?: Weather
+  bolt?: { x: number; z: number } | null
+  hill?: { x: number; z: number; r: number }
+  prize?: { x: number; z: number; holder: string | null }
+  bases?: Record<string, { x: number; z: number }>
+  rangeShots?: number
   ready: string[]
   lastSurvivor: string | null
   crates: (Crate & { y: number })[]
@@ -130,7 +240,7 @@ export function publicView(m: Match, now: number, withTerrain: boolean, viewer?:
   const v: MatchView = {
     code: m.code, phase: m.phase, config: m.config, hostId: m.hostId, players: m.players, tanks: m.world?.tanks ?? [],
     wind: m.world?.wind ?? { x: 0, y: 0, z: 0 }, round: m.round, order: m.order, turn: currentPlayerId(m), turnEndsAt: m.turnEndsAt,
-    now, fires: m.fires.map(f => f.cells), ready: m.ready, lastSurvivor: m.lastSurvivor,
+    now, fires: m.fires.map(f => f.cells), fields: m.fields ?? [], structs: m.world?.structs ?? [], weather: m.weather ?? 'clear', bolt: m.bolt ?? null, ...(m.hill ? { hill: m.hill } : {}), ...(m.prize ? { prize: m.prize, bases: m.bases } : {}), ...(m.config.mode === 'range' ? { rangeShots: m.rangeShots ?? 0 } : {}), ready: m.ready, lastSurvivor: m.lastSurvivor,
     crates: m.world ? (m.crates ?? []).map(c => ({ ...c, y: heightAt(m.world!.terrain, c.x, c.z) })) : [],
     nextWind: m.nextWind ?? null, water: m.world?.water ?? WATER_LEVEL, mines: minesFor(m, viewer), lastTeam: m.lastTeam ?? null,
   }
@@ -138,13 +248,16 @@ export function publicView(m: Match, now: number, withTerrain: boolean, viewer?:
   return v
 }
 
+const STARTING_KIT = { slug: 9999, heavy: 2, mud: 2, skipper: 1 }
+
 function freshLoadout(p: Player, cash = START_MONEY): void {
   p.money = cash
   p.score = 0
   p.kills = 0
   p.stats = { shots: 0, hits: 0, dmg: 0, best: 0, crates: 0 }
+  p.upgrades = {}
   p.ammo = Object.fromEntries(WEAPON_IDS.map(id => [id, 0])) as Record<WeaponId, number>
-  Object.assign(p.ammo, { slug: 9999, heavy: 2, mud: 2, skipper: 1 })
+  Object.assign(p.ammo, STARTING_KIT)
   p.items = { shield: 0, chute: 1, fuel: 0, repair: 0, teleport: 0, calm: 0, decoy: 0, mine: 0 }
 }
 
@@ -162,7 +275,7 @@ const playerOf = (m: Match, id: string) => m.players.find(p => p.id === id)
 const tankOf = (m: Match, id: string) => m.world?.tanks.find(t => t.id === id)
 const humansOn = (m: Match) => m.players.filter(p => !p.bot && p.connected)
 /** tanks still in the fight; dummies do not count */
-const living = (m: Match) => (m.world ? m.world.tanks.filter(t => t.alive && !t.decoy) : [])
+const living = (m: Match) => (m.world ? m.world.tanks.filter(t => t.alive && !t.decoy && !t.target) : [])
 /** the player a tank answers to: itself, or whoever set it up as a decoy */
 const ownerOf = (m: Match, tankId: string) => tankOf(m, tankId)?.decoy ?? tankId
 /** the same player, or two players on the same side of a team match */
@@ -175,6 +288,8 @@ function allied(m: Match, a: string, b: string): boolean {
 /** one tank left, or only one side */
 function roundOver(m: Match): boolean {
   const alive = living(m)
+  // on the range the round lasts until the targets or the shots are gone
+  if (m.config.mode === 'range') return alive.length === 0 || (m.rangeShots ?? 0) >= RANGE_SHOTS || !m.world!.tanks.some(t => t.target && t.alive)
   return alive.length <= 1 || (m.config.teams && alive.every(t => allied(m, t.id, alive[0].id)))
 }
 
@@ -193,12 +308,12 @@ function validAim(p: Player, aim: Aim): boolean {
 }
 
 /** Buys one pack if the player can pay for it. */
-export function purchase(p: Player, item: string): boolean {
-  if (typeof item !== 'string') return false
+export function purchase(p: Player, item: string, banned: readonly string[] = []): boolean {
+  if (typeof item !== 'string' || banned.includes(item)) return false
   if (Object.hasOwn(WEAPONS, item)) {
-    const def = WEAPONS[item as WeaponId]
-    if (def.price <= 0 || p.money < def.price) return false
-    p.money -= def.price
+    const def = WEAPONS[item as WeaponId], price = shellPrice(def.id, p.upgrades?.loader)
+    if (def.price <= 0 || p.money < price) return false
+    p.money -= price
     p.ammo[def.id] += def.pack
     return true
   }
@@ -207,6 +322,13 @@ export function purchase(p: Player, item: string): boolean {
     if (p.money < def.price) return false
     p.money -= def.price
     p.items[def.id] = (p.items[def.id] ?? 0) + (def.id === 'fuel' ? FUEL_UNITS : def.pack)
+    return true
+  }
+  if (Object.hasOwn(UPGRADES, item)) {
+    const def = UPGRADES[item as UpgradeId], level = p.upgrades?.[def.id] ?? 0
+    if (level >= def.prices.length || p.money < def.prices[level]) return false
+    p.money -= def.prices[level]
+    p.upgrades = { ...p.upgrades, [def.id]: level + 1 }
     return true
   }
   return false
@@ -283,9 +405,9 @@ function collectCrates(m: Match, by: string, events: SimEvent[]): Pickup[] {
 }
 
 /** The wind a turn later: swung round a little and blowing a little harder or softer. */
-function shiftWind(w: Vec3, rng: { range(a: number, b: number): number }): Vec3 {
+function shiftWind(w: Vec3, rng: { range(a: number, b: number): number }, mult = 1): Vec3 {
   const dir = Math.atan2(w.z, w.x) + rng.range(-WIND_SWING, WIND_SWING)
-  const force = Math.min(WIND_MAX, Math.max(0, Math.hypot(w.x, w.z) + rng.range(-WIND_GUST, WIND_GUST)))
+  const force = Math.min(WIND_MAX * mult, Math.max(0, Math.hypot(w.x, w.z) + rng.range(-WIND_GUST, WIND_GUST) * mult))
   return { x: Math.cos(dir) * force, y: 0, z: Math.sin(dir) * force }
 }
 
@@ -315,9 +437,14 @@ function openGround(m: Match, x: unknown, z: unknown, except: string): { x: numb
 
 function startRound(m: Match, now: number, fx: Effect[]): void {
   for (const p of m.players) { p.roundDmg = 0; p.roundKills = 0; p.roundEarned = 0; p.roundBank = p.money }
+  // banned shells are taken out of every kit, whenever the ban was set
+  for (const p of m.players) for (const id of rulesOf(m.config).banned) p.ammo[id] = 0
   const rng = makeRng(m.rngState)
   const compact = m.config.size === 'compact'
-  const terrain = generateTerrain(rng, m.config.map ?? 'hills', compact)
+  const drawn = m.config.custom ? decodeMap(m.customMap) : null
+  const made = generateTerrain(rng, m.config.map ?? 'hills', compact)
+  // the generator is still run with a drawn map, so the dice fall the same either way
+  const terrain = drawn ? { ...made, h: drawn } : made
   const n = m.players.length
   const seats = m.players.map(p => p.id)
   for (let i = seats.length - 1; i > 0; i--) {
@@ -338,21 +465,83 @@ function startRound(m: Match, now: number, fx: Effect[]): void {
     const shield = p.items.shield > 0 ? SHIELD_POINTS : 0
     if (shield) p.items.shield--
     const body = BODIES[p.body] ?? BODIES[0]
+    const up = p.upgrades ?? {}, hp = body.hp + UPGRADES.armour.step * (up.armour ?? 0)
     return {
-      id, pos: { x, y: heightAt(terrain, x, z), z }, hp: body.hp, max: body.hp, shield, chutes: p.items.chute + body.chutes, fuel: p.items.fuel + body.fuel, alive: true,
+      id, pos: { x, y: heightAt(terrain, x, z), z }, hp, max: hp, ...(up.barrel ? { barrel: 1 + UPGRADES.barrel.step * up.barrel } : {}), ...(up.tracks ? { tracks: up.tracks } : {}), shield, chutes: p.items.chute + body.chutes, fuel: p.items.fuel + body.fuel + (m.config.mode === 'hill' || m.config.mode === 'flag' ? HILL_FUEL : 0), alive: true,
       heading: a + Math.PI, elevation: 45, power: 50, weapon: 'slug', shots: 0,
     }
   })
-  const windDir = rng.range(0, Math.PI * 2), windForce = rng.range(0, WIND_MAX)
+  const rules = rulesOf(m.config), windy = WIND_MULT[rules.wind]
+  const windDir = rng.range(0, Math.PI * 2), windForce = rng.range(0, WIND_MAX) * windy
   m.world = { terrain, tanks, wind: { x: Math.cos(windDir) * windForce, y: 0, z: Math.sin(windDir) * windForce } }
   m.order = m.players.map(p => p.id)
   for (let i = m.order.length - 1; i > 0; i--) {
     const j = rng.int(0, i);
     [m.order[i], m.order[j]] = [m.order[j], m.order[i]]
   }
-  m.nextWind = shiftWind(m.world.wind, rng)
+  m.world.gravity = GRAVITY * GRAVITY_MULT[rules.gravity]
+  m.hill = undefined
+  m.prize = undefined
+  m.bases = undefined
+  if (m.config.mode === 'flag') {
+    m.bases = Object.fromEntries(m.world.tanks.map(t => [t.id, { x: t.pos.x, z: t.pos.z }]))
+    placePrize(m)
+  }
+  m.rangeShots = 0
+  if (m.config.mode === 'range') {
+    // targets at a spread of distances around the one tank, wherever there is dry ground
+    const dice = makeRng((m.seed ^ Math.imul(m.round + 11, 0x27d4eb2f)) >>> 0), me = m.world.tanks[0]
+    for (let tries = 0, made = 0; tries < 400 && made < RANGE_TARGETS; tries++) {
+      const a = dice.range(0, Math.PI * 2), d = 28 + made * 13 + dice.range(-4, 4)
+      const x = me.pos.x + Math.cos(a) * d, z = me.pos.z + Math.sin(a) * d
+      if (Math.abs(x) > HALF - 8 || Math.abs(z) > HALF - 8) continue
+      const y = heightAt(terrain, x, z)
+      if (y < WATER_LEVEL + 1 && tries < 300) continue
+      made++
+      m.world.tanks.push({ id: `target${made}`, target: true, pos: { x, y, z }, hp: 30, max: 30, shield: 0, chutes: 0, fuel: 0, alive: true, heading: a + Math.PI, elevation: 30, power: 50, weapon: 'slug' })
+    }
+  }
+  if (m.config.mode === 'hill') {
+    // the highest dry spot of a handful tried near the middle of the map
+    const dice = makeRng((m.seed ^ Math.imul(m.round + 3, 0xc2b2ae35)) >>> 0), reach = compact ? 18 : 34
+    let best = { x: 0, z: 0, y: -Infinity }
+    for (let i = 0; i < 60; i++) {
+      const x = Math.round(dice.range(-reach, reach)), z = Math.round(dice.range(-reach, reach)), y = heightAt(terrain, x, z)
+      if (y > best.y && (y < 40 || best.y < WATER_LEVEL + 1)) best = { x, z, y }
+    }
+    if (best.y <= WATER_LEVEL + 1) {
+      // nothing dry near the middle: take the highest ground anywhere
+      let top = 0
+      for (let i = 1; i < terrain.h.length; i++) if (terrain.h[i] > terrain.h[top]) top = i
+      const cell = (2 * HALF) / (terrain.n - 1)
+      best = { x: (top % terrain.n) * cell - HALF, z: Math.floor(top / terrain.n) * cell - HALF, y: terrain.h[top] }
+    }
+    m.hill = { x: best.x, z: best.z, r: HILL_RADIUS }
+  }
+  // its own dice, so that adding weather did not change which maps a seed gives
+  const sky = makeRng((m.seed ^ Math.imul(m.round + 1, 0x9e3779b1)) >>> 0).next()
+  m.weather = rules.weather !== 'mixed' ? rules.weather : sky < 0.5 ? 'clear' : sky < 0.72 ? 'rain' : sky < 0.85 ? 'storm' : 'fog'
+  m.bolt = undefined
+  if (m.weather === 'rain' || m.weather === 'storm') m.world.wet = true
+  if (rules.buildings === 'on') {
+    // a few towers and walls on firm, dry, fairly level ground, away from where anyone starts
+    const dice = makeRng((m.seed ^ Math.imul(m.round + 7, 0x85ebca6b)) >>> 0), reach = compact ? HALF * 0.42 : HALF - 22
+    const want = compact ? dice.int(2, 3) : dice.int(3, 5), structs: Struct[] = []
+    for (let tries = 0; tries < 200 && structs.length < want; tries++) {
+      const x = Math.round(dice.range(-reach, reach)), z = Math.round(dice.range(-reach, reach)), y = heightAt(terrain, x, z)
+      const turned = dice.next() < 0.5, isTower = dice.next() < 0.55
+      if (y < WATER_LEVEL + 2 || normalAt(terrain, x, z).y < 0.93) continue
+      if (m.world.tanks.some(t => Math.hypot(t.pos.x - x, t.pos.z - z) < 15) || structs.some(s => Math.hypot(s.x - x, s.z - z) < 18)) continue
+      structs.push(isTower
+        ? { id: structs.length + 1, kind: 'tower', x, z, y: y - 1, w: 6, d: 6, h: 15, hp: 60, max: 60 }
+        : { id: structs.length + 1, kind: 'wall', x, z, y: y - 1, w: turned ? 3 : 16, d: turned ? 16 : 3, h: 7, hp: 45, max: 45 })
+    }
+    m.world.structs = structs
+  }
+  m.nextWind = shiftWind(m.world.wind, rng, windy)
   m.rngState = rng.state()
   m.fires = []
+  setFields(m, [])
   m.ready = []
   m.lastSurvivor = null
   m.lastTeam = null
@@ -360,7 +549,7 @@ function startRound(m: Match, now: number, fx: Effect[]): void {
   m.turnsThisRound = 0
   m.turn = -1
   m.crates = []
-  for (let i = 0; i < CRATES_PER_ROUND; i++) dropCrate(m)
+  for (let i = 0; i < CRATE_RULE[rules.crates].start; i++) dropCrate(m)
   advance(m, now, fx)
   fx.push({ e: 'state', terrain: true })
 }
@@ -370,8 +559,10 @@ function endRound(m: Match, now: number, fx: Effect[]): void {
   for (const t of m.world!.tanks) {
     const p = playerOf(m, t.id)
     if (!p) continue
-    p.items.chute = t.chutes
-    p.items.fuel = Math.floor(t.fuel)
+    // what the body gave for this round is not carried over, or it would pile up
+    const body = BODIES[p.body] ?? BODIES[0]
+    p.items.chute = Math.max(0, t.chutes - body.chutes)
+    p.items.fuel = Math.max(0, Math.floor(t.fuel) - body.fuel - (m.config.mode === 'hill' || m.config.mode === 'flag' ? HILL_FUEL : 0))
   }
   m.lastSurvivor = alive.length === 1 ? alive[0].id : null
   // whoever is still standing when only one side is left collects for surviving
@@ -382,6 +573,11 @@ function endRound(m: Match, now: number, fx: Effect[]): void {
     if (!winner) continue
     winner.money += SURVIVE_BONUS
     winner.score += 50
+  }
+  // on the range, every shot not needed is worth something
+  if (m.config.mode === 'range' && alive.length > 0 && !m.world!.tanks.some(t => t.target && t.alive)) {
+    const p = playerOf(m, alive[0].id)
+    if (p) p.score += RANGE_SHOT_BONUS * Math.max(0, RANGE_SHOTS - (m.rangeShots ?? 0))
   }
   const ranked = [...m.players].sort((a, b) => b.score - a.score)
   ranked.forEach((p, place) => {
@@ -397,9 +593,15 @@ function endRound(m: Match, now: number, fx: Effect[]): void {
     fx.push({ e: 'state' })
     return
   }
+  if (m.config.mode === 'bare') {
+    // no shop: the same kit again and straight on
+    for (const p of m.players) Object.assign(p.ammo, STARTING_KIT)
+    startRound(m, now, fx)
+    return
+  }
   m.phase = 'shop'
   m.turnEndsAt = now + SHOP_SECS * 1000
-  for (const p of m.players) if (p.bot) for (const item of botShop(m, p.id)) purchase(p, item)
+  for (const p of m.players) if (p.bot) for (const item of botShop(m, p.id)) purchase(p, item, rulesOf(m.config).banned)
   fx.push({ e: 'state' })
 }
 
@@ -429,10 +631,10 @@ function advance(m: Match, now: number, fx: Effect[]): void {
     if (m.nextWind) {
       const rng = makeRng(m.crateRng ?? m.seed)
       w.wind = m.nextWind
-      m.nextWind = shiftWind(w.wind, rng)
+      m.nextWind = shiftWind(w.wind, rng, WIND_MULT[rulesOf(m.config).wind])
       m.crateRng = rng.state()
     }
-    if (m.turnsThisRound > SUDDEN_DEATH_CYCLES * len) {
+    if (m.turnsThisRound > SUDDEN_RULE[rulesOf(m.config).sudden] * len) {
       // sudden death: the sea climbs every turn and anything under it starts to drown
       w.water = (w.water ?? WATER_LEVEL) + SEA_RISE
       const events: SimEvent[] = []
@@ -440,10 +642,39 @@ function advance(m: Match, now: number, fx: Effect[]): void {
       if (events.length) fx.push({ e: 'burn', events })
       if (roundOver(m)) continue
     }
+    if (m.weather === 'storm') {
+      if (m.bolt) {
+        // the strike that was marked last turn
+        const at = m.bolt, y = heightAt(w.terrain, at.x, at.z), events: SimEvent[] = [{ k: 'bolt', t: 0, pos: { x: at.x, y, z: at.z } }]
+        m.bolt = undefined
+        events.push({ k: 'terrain', t: 0, ...crater(w.terrain, at.x, at.z, 6, 3) })
+        for (const t of w.tanks) {
+          const d = Math.hypot(t.pos.x - at.x, t.pos.z - at.z)
+          if (t.alive && d < BOLT_RADIUS) events.push(...hurt(t, Math.round(BOLT_DAMAGE * (1 - d / BOLT_RADIUS)), '', 0))
+        }
+        events.push(...settleTanks(w, 0, ''))
+        fx.push({ e: 'burn', events })
+        if (roundOver(m)) continue
+      } else if (m.turnsThisRound % BOLT_EVERY === 0) {
+        // lightning looks for the highest ground
+        const tr = w.terrain
+        let top = 0
+        for (let i = 1; i < tr.h.length; i++) if (tr.h[i] > tr.h[top]) top = i
+        const cell = (2 * HALF) / (tr.n - 1)
+        m.bolt = { x: (top % tr.n) * cell - HALF, z: Math.floor(top / tr.n) * cell - HALF }
+      }
+    }
     for (const f of m.fires) f.turnsLeft--
     m.fires = m.fires.filter(f => f.turnsLeft > 0)
+    for (const f of m.fields ?? []) f.turnsLeft--
+    setFields(m, (m.fields ?? []).filter(f => f.turnsLeft > 0))
     const tank = tankOf(m, m.order[found])!, player = playerOf(m, m.order[found])!
     if (!tank.alive) continue
+    touchPrize(m, tank.id, true)
+    if (m.hill && Math.hypot(tank.pos.x - m.hill.x, tank.pos.z - m.hill.z) <= m.hill.r) {
+      player.score += HILL_POINTS
+      player.money += HILL_POINTS
+    }
     if (player.items.repair > 0 && tank.hp <= (tank.max ?? TANK_HP) - REPAIR_POINTS) {
       player.items.repair--
       tank.hp += REPAIR_POINTS
@@ -456,8 +687,9 @@ function advance(m: Match, now: number, fx: Effect[]): void {
       fx.push({ e: 'burn', events })
       if (!tank.alive) continue
     }
-    if ((m.crates?.length ?? 0) < CRATE_MAX) {
-      const rng = makeRng(m.crateRng ?? m.seed), drop = rng.next() < CRATE_CHANCE
+    const crateRule = CRATE_RULE[rulesOf(m.config).crates]
+    if ((m.crates?.length ?? 0) < crateRule.max) {
+      const rng = makeRng(m.crateRng ?? m.seed), drop = rng.next() < crateRule.chance
       m.crateRng = rng.state()
       if (drop) dropCrate(m)
     }
@@ -499,8 +731,17 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
   const host = !!me && by === m.hostId
   const inLobby = m.phase === 'lobby'
   const myTurn = m.phase === 'playing' && currentPlayerId(m) === by
+  // a tournament duel is played as it was set up: nobody changes the rules, adds a bot, or plays it twice
+  if (m.config.tournament && ['config', 'addBot', 'kick', 'map', 'rematch', 'start'].includes(action.a) && !sys) return 'not in a tournament match'
 
   switch (action.a) {
+    case 'seed': {
+      // the server makes a fresh room into one duel of a tournament, for two named players
+      if (!sys || !inLobby || m.players.length > 0 || m.config.tournament) return 'not allowed'
+      m.allow = action.allow.slice(0, 2)
+      m.config = { ...m.config, rounds: 3, turnSecs: 40, teams: false, open: false, mode: 'classic', size: 'full', campaign: null, daily: null, custom: false, tournament: { ...action.tournament } }
+      return null
+    }
     case 'join': {
       if (!sys || typeof action.id !== 'string') return 'not allowed'
       const known = playerOf(m, action.id)
@@ -510,11 +751,15 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
         if (wasEmpty) resume(m, now, fx)
       } else if (!inLobby) return 'match already started'
       else if (m.players.length >= MAX_PLAYERS) return 'room is full'
+      else if (m.config.daily && humansIn(m) >= 1) return 'that room is a daily challenge'
+      else if (m.allow && !m.allow.includes(action.id)) return 'that room is for a tournament match'
       else {
         const p = newPlayer(m, action.id, cleanName(action.name) || 'Player', 0)
         m.players.push(p)
         // back after a reload: the seat is as they left it
         const was = m.held?.[action.id]
+        // seats too old to give back are forgotten, so the note cannot grow for ever
+        for (const [id, seat] of Object.entries(m.held ?? {})) if (id !== action.id && now - seat.at >= SEAT_HOLD_MS) delete m.held![id]
         if (was && now - was.at < SEAT_HOLD_MS) {
           if (!m.players.some(k => k !== p && k.color === was.color)) p.color = was.color
           p.body = was.body
@@ -564,6 +809,9 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       if (action.name !== undefined) me.name = cleanName(action.name) || me.name
       if (action.color !== undefined) me.color = action.color
       if (action.body !== undefined) me.body = action.body as 0 | 1 | 2 | 3
+      // Paint is looks only. Which schemes a player has earned is kept in their browser, so it cannot be
+      // checked here and is not: anything that is not a whole number 0..5 is simply ignored.
+      if (Number.isInteger(action.paint) && action.paint! >= 0 && action.paint! <= 5) me.paint = action.paint
       fx.push({ e: 'state' })
       return null
     }
@@ -575,6 +823,21 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       if (typeof c.map === 'string' && MAPS.includes(c.map)) m.config.map = c.map
       if (c.size === 'full' || c.size === 'compact') m.config.size = c.size
       if (typeof c.open === 'boolean') m.config.open = c.open
+      if (MODES.includes(c.mode as Mode)) m.config.mode = c.mode
+      // the daily challenge is today's (or, around midnight, yesterday's): never a day picked to suit
+      if (c.daily === null) m.config.daily = null
+      else if (isDay(c.daily) && (c.daily === dayOf(now) || c.daily === dayOf(now - 86_400_000)) && humansIn(m) <= 1) m.config.daily = c.daily
+      if (c.campaign === null) m.config.campaign = null
+      else if (Number.isInteger(c.campaign) && c.campaign! >= 0 && c.campaign! < 10) m.config.campaign = c.campaign
+      if (c.rules && typeof c.rules === 'object') {
+        const next = rulesOf(m.config), given = c.rules as Partial<Record<keyof Rules, unknown>>
+        for (const key of ['gravity', 'wind', 'crates', 'sudden', 'weather', 'buildings'] as const) {
+          if ((RULE_CHOICES[key] as readonly unknown[]).includes(given[key])) (next[key] as string) = given[key] as string
+        }
+        // the plain shell can never be banned, or a tank could be left with nothing to fire
+        if (Array.isArray(given.banned)) next.banned = WEAPON_IDS.filter(id => id !== 'slug' && (given.banned as unknown[]).includes(id))
+        m.config.rules = next
+      }
       if (typeof c.cash === 'number' && CASH_CHOICES.includes(c.cash)) {
         m.config.cash = c.cash
         for (const p of m.players) p.money = c.cash
@@ -602,9 +865,36 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       fx.push({ e: 'state' })
       return null
     }
+    case 'map': {
+      if (!host || !inLobby) return 'only the host can do that'
+      if (action.data === null) { m.customMap = undefined; m.config.custom = false }
+      else if (!decodeMap(action.data)) return 'that is not a map'
+      else { m.customMap = action.data; m.config.custom = true }
+      fx.push({ e: 'state' })
+      return null
+    }
     case 'start': {
-      if (!host || !inLobby) return 'only the host can start'
-      if (m.players.length < 2) return 'need at least two players'
+      // the server itself starts a tournament duel
+      if (!(host || (sys && m.config.tournament)) || !inLobby) return 'only the host can start'
+      const day = m.config.daily
+      if (day) {
+        // the day's match is played exactly as set, whatever was changed in the lobby after choosing it:
+        // its score goes on a public table, so the rules, the map, the bots and the kit are not the browser's to pick
+        const people = m.players.filter(p => !p.bot)
+        if (people.length !== 1) return 'the daily challenge is for one player'
+        const set = dailySetup(day)
+        m.config = { ...m.config, ...set.config, custom: false }
+        m.customMap = undefined
+        m.players = people
+        m.nextBot = 1
+        for (const skill of set.bots) { const n = m.nextBot++; m.players.push(newPlayer(m, `bot${n}`, BOT_NAMES[(n - 1) % BOT_NAMES.length], skill)) }
+        for (const p of m.players) freshLoadout(p, m.config.cash)
+        // one match a day, the same for everyone: the day decides every roll
+        m.seed = dailySeed(day)
+        m.rngState = m.seed
+        m.crateRng = (m.seed ^ 0x9e3779b9) >>> 0
+      }
+      if (m.config.mode === 'range' ? m.players.length !== 1 : m.players.length < 2) return m.config.mode === 'range' ? 'the range is for one player' : 'need at least two players'
       if (m.config.teams && new Set(m.players.map(p => p.team)).size < 2) return 'both sides need a tank'
       m.round = 0
       startRound(m, now, fx)
@@ -625,6 +915,7 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       const t = tankOf(m, by)!
       fx.push({ e: 'moved', id: by, pos: { ...t.pos }, fuel: t.fuel })
       tripMines(m, fx)
+      if (touchPrize(m, by)) fx.push({ e: 'state' })
       // driving onto a mine can end the turn, or the round
       if (!t.alive) afterShot(m, now, fx)
       else if (roundOver(m)) endRound(m, now, fx)
@@ -643,6 +934,7 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
         me.items.teleport--
         fx.push({ e: 'moved', id: by, pos: { ...t.pos }, fuel: t.fuel })
         tripMines(m, fx)
+        touchPrize(m, by)
         if (!t.alive) afterShot(m, now, fx)
         else { if (roundOver(m)) endRound(m, now, fx); else fx.push({ e: 'state' }) }
       } else if (item === 'calm') {
@@ -674,12 +966,14 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       const aim: Aim = { heading, elevation, power, weapon }
       if (weapon !== 'slug') me.ammo[weapon]--
       me.idle = 0
+      m.rangeShots = (m.rangeShots ?? 0) + 1
       const mine = tankOf(m, by)
       if (mine) mine.shots = (mine.shots ?? 0) + 1
       const rng = makeRng(m.rngState)
       const events = resolveShot(m.world!, by, aim, rng)
       m.rngState = rng.state()
       award(m, events)
+      shakePrize(m, events)
       const pickups = collectCrates(m, by, events)
       // what this shot was worth, for the end-of-match table
       const st = (me.stats ??= { shots: 0, hits: 0, dmg: 0, best: 0, crates: 0 })
@@ -692,7 +986,9 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       let end = 0
       for (const e of events) {
         end = Math.max(end, e.k === 'path' ? e.t + (e.pts.length / 3 - 1) * e.dt : e.t)
-        if (e.k === 'fire') m.fires.push({ cells: e.cells, turnsLeft: living(m).length, by })
+        if (e.k === 'fire') m.fires.push({ cells: e.cells, turnsLeft: Math.max(1, living(m).length - (m.world!.wet ? 1 : 0)), by })
+        // the turn change that follows the shot takes one off straight away
+        if (e.k === 'field') setFields(m, [...(m.fields ?? []), { kind: e.kind, ...e.pos, r: e.r, turnsLeft: (e.kind === 'magnet' ? MAGNET_ROUNDS : SMOKE_ROUNDS) * living(m).length + 1 }])
       }
       // the shot that settles the round is given room to be watched
       const final = roundOver(m)
@@ -720,7 +1016,7 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
     }
     case 'buy': {
       if (!me || m.phase !== 'shop') return 'the shop is closed'
-      if (!purchase(me, action.item)) return 'cannot buy that'
+      if (!purchase(me, action.item, rulesOf(m.config).banned)) return 'cannot buy that'
       fx.push({ e: 'state' })
       return null
     }
@@ -735,7 +1031,7 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       if (!host || m.phase !== 'over') return 'only the host can do that'
       m.players = m.players.filter(p => p.bot || p.connected)
       for (const p of m.players) freshLoadout(p, m.config.cash)
-      Object.assign(m, { phase: 'lobby', world: null, round: 0, order: [], turn: 0, turnEndsAt: 0, fires: [], ready: [], lastSurvivor: null, crates: [], mines: [], lastTeam: null, nextWind: undefined })
+      Object.assign(m, { phase: 'lobby', world: null, round: 0, order: [], turn: 0, turnEndsAt: 0, fires: [], fields: [], ready: [], lastSurvivor: null, crates: [], mines: [], lastTeam: null, nextWind: undefined })
       fx.push({ e: 'state' })
       return null
     }

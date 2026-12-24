@@ -1,10 +1,10 @@
-import { FUEL_PER_UNIT, MAX_SLOPE_DRIVE, DECOY_RANGE, ELEV_MAX, ELEV_MIN, GRAVITY, HALF, MAX_SPEED, POWER_MAX, POWER_MIN, TANK_RADIUS, WATER_LEVEL } from './constants'
+import { FOG_SIGHT, FUEL_PER_UNIT, MAX_SLOPE_DRIVE, DECOY_RANGE, ELEV_MAX, ELEV_MIN, GRAVITY, HALF, MAX_SPEED, POWER_MAX, POWER_MIN, TANK_RADIUS, WATER_LEVEL } from './constants'
 import type { Action, Match } from './match'
 import type { Rng } from './rng'
-import { predictLanding } from './sim'
+import { inStruct, predictLanding } from './sim'
 import { heightAt } from './terrain'
-import type { Aim, ItemId, SimEvent, WeaponId } from './types'
-import { ITEMS, WEAPONS, WEAPON_IDS } from './weapons'
+import type { Aim, ItemId, SimEvent, UpgradeId, WeaponId } from './types'
+import { ITEMS, UPGRADES, WEAPONS, WEAPON_IDS, shellPrice } from './weapons'
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v)
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
@@ -46,7 +46,7 @@ export function botAim(m: Match, botId: string, rng: Rng): Aim {
   }
 
   const lance = weapon === 'lance'
-  const topSpeed = MAX_SPEED * (lance ? 2.2 : 1), g = GRAVITY * (lance ? 0.25 : 1)
+  const topSpeed = MAX_SPEED * (me.barrel ?? 1) * (lance ? 2.2 : 1), g = (w.gravity ?? GRAVITY) * (lance ? 0.25 : 1)
   const wanted = Math.atan2(target.pos.z - me.pos.z, target.pos.x - me.pos.x)
   const elevations = skill === 1 ? [45] : skill === 2 ? [55, 35] : [70, 60, 50, 40, 30]
   let best = fallback, bestMiss = Infinity
@@ -65,7 +65,11 @@ export function botAim(m: Match, botId: string, rng: Rng): Aim {
       heading += wrap(wanted - Math.atan2(land.z - me.pos.z, land.x - me.pos.x))
     }
   }
-  const e = Math.max(FLOOR[skill], START[skill] * 0.65 ** (me.shots ?? 0))
+  // far things are hard to judge in fog
+  const murky = m.weather === 'fog' && range > FOG_SIGHT
+  // a target in smoke is a guess
+  const hidden = (m.fields ?? []).some(f => f.kind === 'smoke' && Math.hypot(f.x - target.pos.x, f.z - target.pos.z) < f.r)
+  const e = Math.max(FLOOR[skill], START[skill] * 0.65 ** (me.shots ?? 0)) * (hidden ? 3 : 1) * (murky ? 1.8 : 1) + (hidden ? 0.03 : 0) + (murky ? 0.01 : 0)
   return {
     weapon,
     elevation: clamp(best.elevation, ELEV_MIN, ELEV_MAX),
@@ -117,7 +121,29 @@ export function botGear(m: Match, botId: string, rng: Rng): Extract<Action, { a:
 export function botDrive(m: Match, botId: string): Extract<Action, { a: 'drive' }> | null {
   const w = m.world, me = w?.tanks.find(t => t.id === botId)
   if (!w || !me || !me.alive || me.fuel < FUEL_PER_UNIT * 2) return null
-  if (me.pos.y > (w.water ?? WATER_LEVEL) + 2.5) return null
+  const wet = me.pos.y <= (w.water ?? WATER_LEVEL) + 2.5
+  // somewhere worth driving to: the hill, the prize, or home with the prize
+  const base = m.bases?.[botId]
+  const goal = m.prize
+    ? m.prize.holder === botId ? base && { ...base, r: 6 } : m.prize.holder === null ? { x: m.prize.x, z: m.prize.z, r: 5 } : null
+    : m.hill
+  const hill = goal && Math.hypot(me.pos.x - goal.x, me.pos.z - goal.z) > goal.r - 4 ? goal : null
+  if (!wet && !hill) return null
+  if (!wet && hill) {
+    // toward the hill, by whichever step it can take that closes the most ground
+    let pick: { dx: number; dz: number; d: number } | null = null
+    const now = Math.hypot(me.pos.x - hill.x, me.pos.z - hill.z)
+    for (let i = 0; i < 8; i++) {
+      const dx = Math.cos((i * Math.PI) / 4) * 2, dz = Math.sin((i * Math.PI) / 4) * 2
+      const x = me.pos.x + dx, z = me.pos.z + dz, y = heightAt(w.terrain, x, z), d = Math.hypot(x - hill.x, z - hill.z)
+      if (Math.abs(x) > HALF - 4 || Math.abs(z) > HALF - 4 || y < (w.water ?? WATER_LEVEL) + 0.5) continue
+      if (Math.abs(y - me.pos.y) / 2 > MAX_SLOPE_DRIVE * (w.wet ? 0.6 : 1)) continue
+      if ((w.structs ?? []).some(b => inStruct(b, { x, y: b.y, z }, 1))) continue
+      if (w.tanks.some(t => t !== me && t.alive && Math.hypot(t.pos.x - x, t.pos.z - z) < TANK_RADIUS * 2)) continue
+      if (d < now - 0.5 && (!pick || d < pick.d)) pick = { dx, dz, d }
+    }
+    return pick && { a: 'drive', dx: pick.dx, dz: pick.dz }
+  }
   let best: { dx: number; dz: number; y: number } | null = null
   for (let i = 0; i < 8; i++) {
     const dx = Math.cos((i * Math.PI) / 4) * 2, dz = Math.sin((i * Math.PI) / 4) * 2
@@ -132,13 +158,17 @@ export function botDrive(m: Match, botId: string): Extract<Action, { a: 'drive' 
 }
 
 /** What a bot buys between rounds: protection first, then firepower while the money lasts. */
-export function botShop(m: Match, botId: string): (WeaponId | ItemId)[] {
+export function botShop(m: Match, botId: string): (WeaponId | ItemId | UpgradeId)[] {
   const p = m.players.find(k => k.id === botId)
   if (!p) return []
   let money = p.money
-  const list: (WeaponId | ItemId)[] = []
-  const buy = (id: WeaponId | ItemId) => {
-    const price = id in WEAPONS ? WEAPONS[id as WeaponId].price : ITEMS[id as ItemId].price
+  const list: (WeaponId | ItemId | UpgradeId)[] = []
+  const levels = { ...p.upgrades }
+  const buy = (id: WeaponId | ItemId | UpgradeId) => {
+    const up = id in UPGRADES ? UPGRADES[id as UpgradeId] : null
+    if (up && (levels[up.id] ?? 0) >= up.prices.length) return false
+    const price = up ? up.prices[levels[up.id] ?? 0] : id in WEAPONS ? shellPrice(id as WeaponId, levels.loader) : ITEMS[id as ItemId].price
+    if (up && price <= money) levels[up.id] = (levels[up.id] ?? 0) + 1
     if (price > money) return false
     money -= price
     list.push(id)
@@ -149,11 +179,13 @@ export function botShop(m: Match, botId: string): (WeaponId | ItemId)[] {
   if (p.bot >= 2 && p.items.repair === 0 && money > 1400) buy('repair')
   // a little gear, chosen by which bot it is, so they do not all carry the same things
   const quirk = (m.round * 3 + botId.charCodeAt(botId.length - 1)) % 4
+  // one upgrade a round when there is money to spare: each bot favours a different one
+  if (p.bot >= 2 && money > 1800) buy((['armour', 'barrel', 'armour', 'loader'] as const)[quirk])
   // a little fuel now and then, for getting clear of the rising sea
   if (p.bot >= 2 && money > 1200 && (p.items.fuel ?? 0) === 0 && quirk % 2 === 0) buy('fuel')
   if (p.bot >= 2 && money > 1500) buy((['mine', 'decoy', 'calm', 'teleport'] as const)[quirk])
   if (p.bot === 3 && money > 2600 && (p.items.teleport ?? 0) === 0) buy('teleport')
-  const wish: WeaponId[] = ['sunfall', 'heavy', 'scatter', 'skipper', 'airburst', 'roller', 'seeker', 'burrower', 'lance', 'trident', 'ember', 'heavy']
+  const wish: WeaponId[] = ['sunfall', 'heavy', 'scatter', 'skipper', 'airburst', 'roller', 'seeker', 'burrower', 'mole', 'lance', 'trident', 'napalm', 'ember', 'heavy']
   const offset = (m.round + botId.length + botId.charCodeAt(botId.length - 1)) % wish.length
   for (let i = 0; i < wish.length; i++) {
     const id = wish[(i + offset) % wish.length]

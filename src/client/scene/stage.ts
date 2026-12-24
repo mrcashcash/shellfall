@@ -41,6 +41,7 @@ export const MOODS: Mood[] = [
   { name: 'Dusk', elev: 5, azim: 252, sun: 0xff9460, power: 2.5, fog: 0xcf8f78, haze: 0.0014, sky: 0.3, clouds: 0.45, thick: 0.6, rayleigh: 2.6, exposure: 0.82, env: 1.7 },
   { name: 'Storm', rain: true, elev: 34, azim: 140, sun: 0xc3cad6, power: 1.2, fog: 0x7f8892, haze: 0.0026, sky: 0.7, clouds: 0.92, thick: 0.95, rayleigh: 1.0, exposure: 0.78, env: 1.5 },
   { name: 'Night', night: true, elev: -7, lightElev: 38, azim: 30, sun: 0xa9bcff, power: 1.7, fog: 0x0e1626, haze: 0.0014, sky: 0.55, clouds: 0.18, thick: 0.5, rayleigh: 0.6, exposure: 1.05, env: 2.6 },
+  { name: 'Fog', elev: 32, azim: 200, sun: 0xdfe3e6, power: 1.5, fog: 0xb4bbc0, haze: 0.0075, sky: 0.6, clouds: 0.85, thick: 0.9, rayleigh: 1.0, exposure: 0.7, env: 1.4 },
 ]
 
 const Grade = {

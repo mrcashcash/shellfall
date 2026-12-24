@@ -88,7 +88,7 @@ export function normalAt(t: Terrain, x: number, z: number): Vec3 {
 }
 
 /** Runs `fn` over every grid sample within `r` of (x,z) and returns the touched patch. */
-function reshape(t: Terrain, x: number, z: number, r: number, fn: (old: number, q: number) => number): Patch {
+export function reshape(t: Terrain, x: number, z: number, r: number, fn: (old: number, q: number) => number): Patch {
   const max = t.n - 1
   const gx = (x + HALF) / t.cell, gz = (z + HALF) / t.cell, gr = r / t.cell
   const x0 = clamp(Math.floor(gx - gr), 0, max), x1 = clamp(Math.ceil(gx + gr), 0, max)

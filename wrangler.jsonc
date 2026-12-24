@@ -3,6 +3,6 @@
   "main": "src/server/index.ts",
   "compatibility_date": "2026-12-01",
   "assets": { "directory": "dist", "binding": "ASSETS", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*", "/ws/*"] },
-  "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "Room" }, { "name": "DIRECTORY", "class_name": "Directory" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }, { "tag": "v2", "new_sqlite_classes": ["Directory"] }]
+  "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "Room" }, { "name": "DIRECTORY", "class_name": "Directory" }, { "name": "REPLAYS", "class_name": "Replays" }, { "name": "RECORDS", "class_name": "Records" }, { "name": "TOURNAMENT", "class_name": "Tournament" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }, { "tag": "v2", "new_sqlite_classes": ["Directory"] }, { "tag": "v3", "new_sqlite_classes": ["Replays"] }, { "tag": "v4", "new_sqlite_classes": ["Records"] }, { "tag": "v5", "new_sqlite_classes": ["Tournament"] }]
 }

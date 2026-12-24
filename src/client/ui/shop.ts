@@ -1,9 +1,10 @@
 import type { ItemId, WeaponId } from '../../shared/types'
-import { ITEMS, ITEM_IDS, WEAPONS, WEAPON_IDS } from '../../shared/weapons'
-import { TEAM_NAMES } from '../../shared/match'
+import { FUEL_UNITS, ITEMS, ITEM_IDS, UPGRADES, UPGRADE_IDS, WEAPONS, WEAPON_IDS, shellPrice } from '../../shared/weapons'
 import { audio } from '../audio'
 import { css, h } from '../dom'
+import { nm, t } from '../i18n'
 import type { Link } from '../net'
+import { replayLinkButton } from '../replayPage'
 import { store } from '../store'
 
 export function shopScreen(link: Link): HTMLElement {
@@ -12,53 +13,66 @@ export function shopScreen(link: Link): HTMLElement {
   const ready = v.ready.includes(store.you)
   const survivor = v.lastSurvivor && store.player(v.lastSurvivor)
 
-  const card = (id: WeaponId | ItemId, name: string, desc: string, price: number, pack: string, owned: number) =>
+  const loader = me?.upgrades?.loader ?? 0
+  const buy = (price: number, pack: number, fuel = false) => (fuel ? t('shop.buy.fuel', { n: FUEL_UNITS, price }) : pack === 1 ? t('shop.buy.one', { price }) : t('shop.buy.many', { n: pack, price }))
+  const card = (id: WeaponId | ItemId, name: string, desc: string, price: number, label: string, owned: number) =>
     h('li', null,
-      h('div', { class: 'top' }, h('strong', null, name), h('span', { class: 'own' }, owned > 0 ? `have ${owned}` : '')),
+      h('div', { class: 'top' }, h('strong', null, name), h('span', { class: 'own' }, owned > 0 ? t('shop.have', { n: owned }) : '')),
       h('p', null, desc),
       h('button', {
         type: 'button', disabled: !me || ready || me.money < price,
         onclick: () => { audio.buy(); link.act({ a: 'buy', item: id }) },
-      }, `Buy ${pack} for $${price}`),
+      }, label),
     )
 
   return h('section', { class: 'panel shop' },
     h('header', null,
       h('div', null,
-        h('h2', null, `Supply stop before round ${v.round + 1} of ${v.config.rounds}`),
-        h('p', { class: 'note' }, v.lastTeam !== null && v.lastTeam !== undefined ? `The ${TEAM_NAMES[v.lastTeam]} took the last round.` : survivor ? `${survivor.name} survived the last round.` : 'Nobody survived the last round.'),
+        h('h2', null, t('shop.title', { round: v.round + 1, rounds: v.config.rounds })),
+        h('p', { class: 'note' }, v.lastTeam !== null && v.lastTeam !== undefined ? t('shop.last.team', { team: t(v.lastTeam === 0 ? 'team.0' : 'team.1') }) : survivor ? t('shop.last.survivor', { name: nm(survivor.name) }) : t('shop.last.nobody')),
       ),
       me && h('div', { class: 'money' }, `$${me.money}`),
     ),
     h('table', { class: 'recap' },
-      h('thead', null, h('tr', null, ['Last round', 'Damage', 'Kills', 'Earned', 'Score', ''].map(t => h('th', { scope: 'col' }, t)))),
+      h('thead', null, h('tr', null, [t('shop.col.last'), t('col.damage'), t('col.kills'), t('shop.col.earned'), t('col.score'), ''].map(text => h('th', { scope: 'col' }, text)))),
       h('tbody', null, [...v.players].sort((a, b) => b.score - a.score).map(p => h('tr', { class: p.id === store.you ? 'me' : '' },
-        h('th', { scope: 'row' }, h('span', { class: 'dot', style: `background:${css(p.color)}` }), p.name, p.id === v.lastSurvivor ? ' (survived)' : ''),
+        h('th', { scope: 'row' }, h('span', { class: 'dot', style: `background:${css(p.color)}` }), h('bdi', null, p.name), p.id === v.lastSurvivor ? t('shop.survived') : ''),
         h('td', null, String(p.roundDmg ?? 0)),
         h('td', null, String(p.roundKills ?? 0)),
         h('td', null, `$${p.roundEarned ?? 0}`),
         h('td', null, String(p.score)),
-        h('td', { class: 'state' }, p.bot || v.ready.includes(p.id) ? 'Ready' : p.connected ? 'Shopping' : 'Away'),
+        h('td', { class: 'state' }, p.bot || v.ready.includes(p.id) ? t('shop.state.ready') : p.connected ? t('shop.state.shopping') : t('shop.state.away')),
       ))),
     ),
+    replayLinkButton(),
     me
       ? [
-          h('h3', null, 'Shells'),
-          h('ul', { class: 'goods' }, WEAPON_IDS.filter(id => id !== 'slug').map(id => {
+          h('h3', null, t('shop.shells')),
+          h('ul', { class: 'goods' }, WEAPON_IDS.filter(id => id !== 'slug' && !(v.config.rules?.banned ?? []).includes(id)).map(id => {
             const w = WEAPONS[id]
-            return card(id, w.name, w.desc, w.price, w.pack === 1 ? 'one' : `${w.pack}`, me.ammo[id])
+            return card(id, t(`weapon.${id}.name`), t(`weapon.${id}.desc`), shellPrice(id, loader), buy(shellPrice(id, loader), w.pack), me.ammo[id])
           })),
-          h('h3', null, 'Gear'),
+          h('h3', null, t('shop.upgrades'), h('span', { class: 'note' }, t('shop.upgrades.note'))),
+          h('ul', { class: 'goods' }, UPGRADE_IDS.map(id => {
+            const up = UPGRADES[id], level = me.upgrades?.[id] ?? 0, price = up.prices[level]
+            return h('li', null,
+              h('div', { class: 'top' }, h('strong', null, t(`upgrade.${id}.name`)), h('span', { class: 'own' }, t('shop.level', { level, max: up.prices.length }))),
+              h('p', null, t(`upgrade.${id}.desc`)),
+              h('button', { type: 'button', disabled: ready || price === undefined || me.money < price, onclick: () => { audio.buy(); link.act({ a: 'buy', item: id }) } },
+                price === undefined ? t('shop.upgrade.full') : t('shop.upgrade.buy', { price })),
+            )
+          })),
+          h('h3', null, t('shop.gear')),
           h('ul', { class: 'goods' }, ITEM_IDS.map(id => {
             const it = ITEMS[id]
-            return card(id, it.name, it.desc, it.price, id === 'fuel' ? '30 units' : it.pack === 1 ? 'one' : `${it.pack}`, me.items[id] ?? 0)
+            return card(id, t(`item.${id}.name`), t(`item.${id}.desc`), it.price, buy(it.price, it.pack, id === 'fuel'), me.items[id] ?? 0)
           })),
         ]
-      : h('p', { class: 'note' }, 'You are watching this match.'),
+      : h('p', { class: 'note' }, t('shop.watching')),
     h('footer', null,
-      h('span', { class: 'clock', 'data-clock': '' }, `${store.secondsLeft()} s`),
+      h('span', { class: 'clock', 'data-clock': '' }, t('unit.secs', { n: store.secondsLeft() })),
       me && h('button', { type: 'button', class: 'primary big', disabled: ready, onclick: () => link.act({ a: 'ready' }) },
-        ready ? 'Ready. Waiting for the others' : 'Ready for the next round'),
+        ready ? t('shop.ready.done') : t('shop.ready')),
     ),
   )
 }

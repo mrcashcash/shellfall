@@ -1,12 +1,12 @@
 import {
-  CHUTE_MIN_DMG, FALL_DMG_PER_UNIT, FALL_FREE, FUEL_PER_UNIT, GRAVITY, HALF, MAX_SIM_TIME, MAX_SLOPE_DRIVE, MAX_SPEED, SIM_DT, TANK_RADIUS,
+  CHUTE_MIN_DMG, FALL_DMG_PER_UNIT, FALL_FREE, FUEL_PER_UNIT, GRAVITY, HALF, MAGNET_PULL, WET_GRIP, MOLE_REACH, MOLE_SPEED, MAX_SIM_TIME, MAX_SLOPE_DRIVE, MAX_SPEED, SIM_DT, TANK_RADIUS,
 } from './constants'
 import type { Rng } from './rng'
 import { crater, heightAt, inBounds, mound, normalAt } from './terrain'
-import type { Aim, ShellKind, SimEvent, Tank, Terrain, Vec3 } from './types'
+import type { Aim, FieldKind, ShellKind, Struct, SimEvent, Tank, Terrain, Vec3 } from './types'
 import { FIRE_CELLS, FIRE_DAMAGE, WEAPONS, type WeaponDef } from './weapons'
 
-export interface World { terrain: Terrain; tanks: Tank[]; wind: Vec3; /** height of the sea, once it has started to rise */ water?: number }
+export interface World { terrain: Terrain; tanks: Tank[]; wind: Vec3; /** height of the sea, once it has started to rise */ water?: number; /** pull on shells, when the host has changed it */ gravity?: number; /** magnets in the ground, which pull at shells */ magnets?: { x: number; y: number; z: number }[]; /** rain: slopes are harder to climb */ wet?: boolean; structs?: Struct[] }
 
 const DEG = Math.PI / 180
 const PATH_EVERY = 3
@@ -91,12 +91,14 @@ export function driveTank(w: World, tankId: string, dx: number, dz: number): boo
   const tank = w.tanks.find(k => k.id === tankId)
   const dist = Math.hypot(dx, dz)
   if (!tank || !tank.alive || !Number.isFinite(dist) || dist <= 0 || dist > 3) return false
-  const cost = dist * FUEL_PER_UNIT
+  const tracks = tank.tracks ?? 0
+  const cost = dist * FUEL_PER_UNIT * (1 - 0.25 * tracks)
   if (tank.fuel < cost) return false
   const x = tank.pos.x + dx, z = tank.pos.z + dz
   if (Math.abs(x) > HALF - 4 || Math.abs(z) > HALF - 4) return false
+  if ((w.structs ?? []).some(b => inStruct(b, { x, y: b.y, z }, 1))) return false
   const y = heightAt(w.terrain, x, z)
-  if (Math.abs(y - tank.pos.y) / dist > MAX_SLOPE_DRIVE) return false
+  if (Math.abs(y - tank.pos.y) / dist > MAX_SLOPE_DRIVE * (w.wet ? WET_GRIP : 1) + 0.15 * tracks) return false
   for (const o of w.tanks) {
     if (o === tank || !o.alive) continue
     const now = Math.hypot(o.pos.x - x, o.pos.z - z)
@@ -120,6 +122,21 @@ interface Shell {
   bounces: number
   rolling: boolean
   rollTime: number
+  /** the tank a mole is tunnelling toward */
+  digging?: Tank
+}
+
+/** Whether a point is inside a building, with some slack. */
+export function inStruct(b: Struct, p: Vec3, pad = 0): boolean {
+  return Math.abs(p.x - b.x) <= b.w / 2 + pad && Math.abs(p.z - b.z) <= b.d / 2 + pad && p.y <= b.y + b.h + pad && p.y >= b.y - 3
+}
+
+/** Drags a shell toward a magnet: hardest right beside it, nothing beyond its reach. */
+export function pull(pos: Vec3, vel: Vec3, mag: { x: number; y: number; z: number }, reach = 30): void {
+  const dx = mag.x - pos.x, dy = mag.y - pos.y, dz = mag.z - pos.z, d = Math.hypot(dx, dy, dz)
+  if (d >= reach || d < 0.5) return
+  const a = (MAGNET_PULL * (1 - d / reach) * SIM_DT) / d
+  vel.x += dx * a; vel.y += dy * a; vel.z += dz * a
 }
 
 /**
@@ -136,10 +153,11 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
   shooter.power = aim.power
   shooter.weapon = aim.weapon
 
+  const G = w.gravity ?? GRAVITY
   const def = WEAPONS[aim.weapon]
   const lance = aim.weapon === 'lance'
   const dir = aimDir(aim.heading, aim.elevation)
-  const speed = (aim.power / 100) * MAX_SPEED * (lance ? 2.2 : 1)
+  const speed = (aim.power / 100) * MAX_SPEED * (shooter.barrel ?? 1) * (lance ? 2.2 : 1)
   let nextId = 0
   let t = 0
   let landed = false
@@ -167,7 +185,18 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
         if (dist < d.blast) damage(tank, Math.round(d.dmg * (1 - dist / d.blast)), shooterId, t, out)
       }
     }
+    if (d.dmg > 0) {
+      for (const b of [...(w.structs ?? [])]) {
+        // from the blast to the nearest face of the building
+        const dist = Math.hypot(Math.max(Math.abs(at.x - b.x) - b.w / 2, 0), Math.max(at.y - (b.y + b.h), b.y - at.y, 0), Math.max(Math.abs(at.z - b.z) - b.d / 2, 0))
+        if (dist >= d.blast) continue
+        b.hp -= Math.round(d.dmg * (1 - dist / d.blast))
+        if (b.hp > 0) out.push({ k: 'struct', t, id: b.id, hp: b.hp })
+        else { out.push({ k: 'collapse', t, id: b.id }); w.structs = w.structs!.filter(k => k !== b) }
+      }
+    }
     if (s.kind === 'ember') ignite(at)
+    if (s.kind === 'napalm') strip(at, s.vel)
     out.push(...settleTanks(w, t, shooterId))
   }
 
@@ -191,6 +220,24 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
     for (const tank of w.tanks) if (tank.alive && seen.has(cellOf(tr, tank.pos.x, tank.pos.z))) damage(tank, FIRE_DAMAGE, shooterId, t, out)
   }
 
+  /** A line of fire along the way the shell was going, starting just behind where it hit. */
+  const strip = (at: Vec3, vel: Vec3) => {
+    const tr = w.terrain, sp = Math.hypot(vel.x, vel.z), ux = sp > 0.01 ? vel.x / sp : 1, uz = sp > 0.01 ? vel.z / sp : 0
+    const cell = (2 * HALF) / (tr.n - 1), seen = new Set<number>()
+    for (let i = -1; i <= 9; i++) {
+      const x = at.x + ux * i * cell, z = at.z + uz * i * cell
+      if (inBounds(x, z)) seen.add(cellOf(tr, x, z))
+    }
+    out.push({ k: 'fire', t, cells: [...seen], dur: 2 })
+    for (const tank of w.tanks) if (tank.alive && seen.has(cellOf(tr, tank.pos.x, tank.pos.z))) damage(tank, FIRE_DAMAGE, shooterId, t, out)
+  }
+
+  /** Smoke and magnets do no harm: they stay where they land. */
+  const settle = (s: Shell, at: Vec3) => {
+    landed = true
+    out.push({ k: 'field', t, kind: s.kind as FieldKind, pos: { x: r2(at.x), y: r2(heightAt(w.terrain, at.x, at.z)), z: r2(at.z) }, r: s.def.blast })
+  }
+
   const tankHit = (s: Shell, radius: number): Tank | null => {
     for (const tank of w.tanks) {
       if (!tank.alive) continue
@@ -206,15 +253,27 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
     s.steps++
     if (s.age > MAX_SIM_TIME) return false
 
+    if (s.digging) {
+      // under the ground, straight at the tank it picked
+      const to = s.digging, dx = to.pos.x - s.pos.x, dz = to.pos.z - s.pos.z, d = Math.hypot(dx, dz)
+      s.rollTime += SIM_DT
+      if (d < MOLE_SPEED * SIM_DT + 0.5 && to.alive) { explode(s, { ...to.pos }); return false }
+      if (!to.alive || s.rollTime > 3.5) { explode(s, { x: s.pos.x, y: heightAt(w.terrain, s.pos.x, s.pos.z), z: s.pos.z }); return false }
+      s.pos.x += (dx / d) * MOLE_SPEED * SIM_DT
+      s.pos.z += (dz / d) * MOLE_SPEED * SIM_DT
+      s.pos.y = heightAt(w.terrain, s.pos.x, s.pos.z) - 0.6
+      return true
+    }
     if (s.rolling) {
       s.rollTime += SIM_DT
       const n = normalAt(w.terrain, s.pos.x, s.pos.z)
-      s.vel.x = (s.vel.x + n.x * GRAVITY * SIM_DT) * 0.985
-      s.vel.z = (s.vel.z + n.z * GRAVITY * SIM_DT) * 0.985
+      s.vel.x = (s.vel.x + n.x * G * SIM_DT) * 0.985
+      s.vel.z = (s.vel.z + n.z * G * SIM_DT) * 0.985
       s.pos.x += s.vel.x * SIM_DT
       s.pos.z += s.vel.z * SIM_DT
       if (!inBounds(s.pos.x, s.pos.z)) return false
       s.pos.y = heightAt(w.terrain, s.pos.x, s.pos.z) + 0.5
+      if ((w.structs ?? []).some(b => inStruct(b, s.pos, 0.5))) { explode(s, s.pos); return false }
       const hit = tankHit(s, TANK_RADIUS + 0.5)
       const resting = s.rollTime > 0.4 && Math.hypot(s.vel.x, s.vel.z) < 1.5 && Math.hypot(n.x, n.z) < 0.08
       if (hit || resting || s.rollTime > 6) {
@@ -236,7 +295,7 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
       if (near) {
         // the sideways speed that would bring it down on the tank, reached as fast as its fins allow
         const drop = Math.max(0, s.pos.y - near.pos.y - 1)
-        const left = Math.max(0.15, (s.vel.y + Math.sqrt(s.vel.y * s.vel.y + 2 * GRAVITY * drop)) / GRAVITY)
+        const left = Math.max(0.15, (s.vel.y + Math.sqrt(s.vel.y * s.vel.y + 2 * G * drop)) / G)
         const ax = (near.pos.x - s.pos.x) / left - s.vel.x, az = (near.pos.z - s.pos.z) / left - s.vel.z
         const a = Math.hypot(ax, az), cap = 60 * SIM_DT
         const k = a > cap ? cap / a : 1
@@ -244,7 +303,8 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
         s.vel.z += az * k
       }
     }
-    s.vel.y -= GRAVITY * (isLance ? 0.25 : 1) * SIM_DT
+    for (const mag of w.magnets ?? []) pull(s.pos, s.vel, mag)
+    s.vel.y -= G * (isLance ? 0.25 : 1) * SIM_DT
     if (!isLance) {
       s.vel.x += w.wind.x * SIM_DT
       s.vel.z += w.wind.z * SIM_DT
@@ -274,7 +334,7 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
     if (s.kind === 'airburst' && s.vel.y < 0 && s.pos.y - ground <= 25 && s.pos.y > ground) {
       // the fragments carry on the way the shell was going, so they come down around the spot it was aimed at
       const drop = Math.max(1, s.pos.y - ground)
-      const fallTime = (s.vel.y + Math.sqrt(s.vel.y * s.vel.y + 2 * GRAVITY * drop)) / GRAVITY
+      const fallTime = (s.vel.y + Math.sqrt(s.vel.y * s.vel.y + 2 * G * drop)) / G
       const ring = 7 / Math.max(0.3, fallTime)
       const turn = rng.range(0, Math.PI * 2)
       spawn('frag', s.def, s.pos, { ...s.vel })
@@ -285,7 +345,13 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
       return false
     }
 
+    if ((w.structs ?? []).some(b => inStruct(b, s.pos))) {
+      if (s.kind === 'smoke' || s.kind === 'magnet') settle(s, s.pos)
+      else explode(s, s.pos)
+      return false
+    }
     const direct = tankHit(s, TANK_RADIUS)
+    if (direct && (s.kind === 'smoke' || s.kind === 'magnet')) { settle(s, direct.pos); return false }
     if (direct) {
       explode(s, { x: direct.pos.x, y: direct.pos.y + 1, z: direct.pos.z })
       return false
@@ -304,6 +370,15 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
         s.bounces++
         return true
       }
+    }
+    if (s.kind === 'smoke' || s.kind === 'magnet') { settle(s, s.pos); return false }
+    if (s.kind === 'mole') {
+      let near: Tank | undefined, best = MOLE_REACH
+      for (const k of w.tanks) {
+        const d = Math.hypot(k.pos.x - s.pos.x, k.pos.z - s.pos.z)
+        if (k.alive && k.id !== shooterId && d < best) { near = k; best = d }
+      }
+      if (near) { s.digging = near; s.rollTime = 0; return true }
     }
     if (s.kind === 'roller') {
       s.rolling = true
@@ -349,16 +424,19 @@ export function predictLanding(w: World, from: Tank, aim: Aim): Vec3 | null {
   const p = muzzle(from)
   from.heading = saved.heading; from.elevation = saved.elevation
   const d = aimDir(aim.heading, aim.elevation)
-  const sp = (aim.power / 100) * MAX_SPEED * (lance ? 2.2 : 1)
+  const sp = (aim.power / 100) * MAX_SPEED * (from.barrel ?? 1) * (lance ? 2.2 : 1)
   const v = { x: d.x * sp, y: d.y * sp, z: d.z * sp }
   for (let i = 0; i < MAX_SIM_TIME / SIM_DT; i++) {
-    v.y -= GRAVITY * (lance ? 0.25 : 1) * SIM_DT
+    for (const mag of w.magnets ?? []) pull(p, v, mag)
+    v.y -= (w.gravity ?? GRAVITY) * (lance ? 0.25 : 1) * SIM_DT
     if (!lance) { v.x += w.wind.x * SIM_DT; v.z += w.wind.z * SIM_DT }
     p.x += v.x * SIM_DT; p.y += v.y * SIM_DT; p.z += v.z * SIM_DT
     if (!inBounds(p.x, p.z)) {
       if (p.y < -5 || Math.abs(p.x) > HALF + 40 || Math.abs(p.z) > HALF + 40) return null
       continue
     }
+    // a building in the way is where the shell ends up
+    if ((w.structs ?? []).some(b => inStruct(b, p))) return p
     if (p.y <= heightAt(w.terrain, p.x, p.z)) return p
   }
   return null

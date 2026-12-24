@@ -1,9 +1,12 @@
 import { botAim, botBanter, botDrive, botGear } from '../shared/bot'
 import { SYSTEM, apply, currentPlayerId, minesFor, publicView, type Action, type Effect, type Match } from '../shared/match'
-import { MAX_CHAT, MAX_MSGS_PER_SEC, MAX_MSG_BYTES, type ClientMsg, type ServerMsg } from '../shared/protocol'
+import { EMOTE_GAP_MS, MAX_CHAT, MAX_MSGS_PER_SEC, MAX_MSG_BYTES, isEmote, type ClientMsg, type ServerMsg } from '../shared/protocol'
 import { makeRng } from '../shared/rng'
-import { MAX_PLAYERS } from '../shared/constants'
-import type { Aim } from '../shared/types'
+import { resultOf, type MatchResult } from '../shared/ranking'
+import { MAP_CHARS } from '../shared/custommap'
+import type { ReplayData } from '../shared/replay'
+import { MAX_PLAYERS, WATER_LEVEL } from '../shared/constants'
+import type { Aim, Field, SimEvent, Struct, Tank } from '../shared/types'
 
 /** A room with no human connected for this long deletes itself. */
 export const EMPTY_ROOM_MS = 10 * 60 * 1000
@@ -37,6 +40,44 @@ export interface Transport {
   setAlarm(at: number | null): void
   /** null means: delete everything */
   save(state: Saved | null): void
+  /** a match has finished: write it in the record books. Called once a match */
+  record?(result: MatchResult): void
+  /** keep the shot that ended a round where anyone can watch it; returns its code, or null if it was not kept */
+  keepReplay?(data: ReplayData): string | null
+}
+
+type Shot = Extract<Effect, { e: 'shot' }>
+/** What a replay needs of the match as it stood before a shot. */
+interface Before { tanks: Tank[]; structs: Struct[]; fires: number[][]; fields: Field[]; heights: Float32Array; wind: { x: number; y: number; z: number }; water: number }
+
+function snapshot(m: Match): Before | null {
+  const w = m.world
+  if (!w || m.phase !== 'playing') return null
+  return {
+    tanks: structuredClone(w.tanks), structs: structuredClone(w.structs ?? []), fires: m.fires.map(f => [...f.cells]), fields: structuredClone(m.fields ?? []),
+    heights: Float32Array.from(w.terrain.h), wind: { ...w.wind }, water: w.water ?? WATER_LEVEL,
+  }
+}
+
+/**
+ * The public record of a round's last shot. Anyone with the code can read it, so it carries no room code, the players
+ * get stand-in ids in place of the room's own, and their names are the ones strangers are allowed to see.
+ */
+export function buildReplay(m: Match, before: Before, shot: Shot, now: number): ReplayData {
+  const alias = new Map(m.players.map((p, i) => [p.id, `p${i + 1}`]))
+  const as = (id: string): string => (id.startsWith('decoy:') ? `decoy:${as(id.slice(6))}` : alias.get(id) ?? id)
+  const events = shot.events.map((e): SimEvent => (e.k === 'hit' || e.k === 'death' ? { ...e, tank: as(e.tank), by: as(e.by) } : e.k === 'fall' ? { ...e, tank: as(e.tank) } : e))
+  return {
+    v: 1, at: now, round: m.round, rounds: m.config.rounds, teams: !!m.config.teams, map: m.config.map ?? 'hills',
+    // the client picks the clear-weather sky from the room code and the round; the code itself stays private
+    sky: (m.code.charCodeAt(0) + m.code.charCodeAt(m.code.length - 1) + m.round) % 4,
+    weather: m.weather ?? 'clear', wind: before.wind, water: before.water,
+    players: m.players.map(p => ({ id: as(p.id), name: publicName(p.name), color: p.color, body: p.body, bot: p.bot, ...(p.team !== undefined ? { team: p.team } : {}) })),
+    tanks: before.tanks.map(t => ({ ...t, id: as(t.id), ...(t.decoy ? { decoy: as(t.decoy) } : {}) })),
+    structs: before.structs, fires: before.fires, fields: before.fields,
+    terrain: Array.from(before.heights, h => Math.round(h * 100) / 100),
+    shot: { shooter: as(shot.shooter), aim: shot.aim, events, duration: shot.duration },
+  }
 }
 
 /**
@@ -48,9 +89,16 @@ export class RoomCore {
   /** when the last human left; null while someone is here */
   emptySince: number | null
   private rate = new Map<string, { start: number; count: number }>()
+  /** when each player last sent an emote; only in memory */
+  private emoted = new Map<string, number>()
+
+  /** true once this match's result has been handed on, so it is never counted twice */
+  private recorded: boolean
 
   constructor(private io: Transport, saved: Saved) {
     this.match = saved.match
+    // a room woken from storage with its match already over reported it before it slept
+    this.recorded = saved.match.phase === 'over'
     this.emptySince = saved.emptySince
   }
 
@@ -66,6 +114,9 @@ export class RoomCore {
     this.emptySince = null
     this.io.send(id, { t: 'welcome', you: id, view: publicView(this.match, now, true, id) })
     this.dispatch(fx.filter(e => e.e !== 'reject'), now)
+    // a tournament duel begins the moment both players are in the room
+    const m = this.match
+    if (m.config.tournament && m.phase === 'lobby' && m.players.length === 2) this.dispatch(apply(m, SYSTEM, { a: 'start' }, now).filter(e => e.e !== 'reject'), now)
     this.settle(now, true)
   }
 
@@ -91,11 +142,37 @@ export class RoomCore {
       const name = this.match.players.find(p => p.id === id)?.name ?? 'Spectator'
       return this.io.broadcast({ t: 'chat', from: id, name, text })
     }
+    if (msg.t === 'emote') {
+      if (!isEmote(msg.emote) || !this.match.players.some(p => p.id === id)) return
+      const last = this.emoted.get(id)
+      if (last !== undefined && now - last < EMOTE_GAP_MS) return
+      this.emoted.set(id, now)
+      return this.io.broadcast({ t: 'emote', from: id, emote: msg.emote })
+    }
     if (msg.t === 'act') {
-      const fx = apply(this.match, id, msg.action as Action, now)
+      const fx = this.act(id, msg.action as Action, now)
       this.dispatch(fx, now)
       this.settle(now, fx.some(e => e.e !== 'reject' && e.e !== 'aim'))
     }
+  }
+
+  /** the round-ending shot that was just kept as a replay, and the code it goes out with */
+  private replay: { shot: Effect; code: string } | null = null
+
+  /** Applies an action. A shot that ends the round is also kept as a replay, as the match stood before it. */
+  private act(by: string, action: Action, now: number): Effect[] {
+    this.replay = null
+    const before = this.io.keepReplay && action && action.a === 'fire' ? snapshot(this.match) : null
+    const fx = apply(this.match, by, action, now)
+    const shot = before && fx.find((e): e is Shot => e.e === 'shot' && !!e.final)
+    if (before && shot) {
+      // a replay is a nicety: failing to keep one must never get in the way of the match
+      try {
+        const code = this.io.keepReplay!(buildReplay(this.match, before, shot, now))
+        if (code) this.replay = { shot, code }
+      } catch { /* no replay this time */ }
+    }
+    return fx
   }
 
   /** the aim a bot has shown but not yet fired; only in memory, so it is worked out again if lost */
@@ -116,7 +193,7 @@ export class RoomCore {
     if (bot && now >= this.botAt() && now < m.turnEndsAt) {
       const aim = this.planned?.turn === m.turnEndsAt ? this.planned.aim : botAim(m, bot, makeRng((m.rngState ^ now) >>> 0))
       this.planned = null
-      fx = apply(m, bot, { a: 'fire', aim }, now)
+      fx = this.act(bot, { a: 'fire', aim }, now)
       if (fx.some(e => e.e === 'reject')) fx = apply(m, SYSTEM, { a: 'timeout' }, now)
     } else if (bot && now >= this.botAt() - this.botLead() && now < m.turnEndsAt && this.planned?.turn !== m.turnEndsAt) {
       // gear first: it can change where the bot stands and what wind it shoots in
@@ -143,7 +220,8 @@ export class RoomCore {
     this.settle(now, fx.length > 0)
   }
 
-  private toldMines = false
+  // true, so a room that slept while mines were out still tells everyone when the last one goes
+  private toldMines = true
 
   private timed(): boolean {
     const p = this.match.phase
@@ -184,14 +262,22 @@ export class RoomCore {
         if (any || this.toldMines) for (const p of this.match.players) if (!p.bot && p.connected) this.io.send(p.id, { t: 'mines', mines: minesFor(this.match, p.id) })
         this.toldMines = any
       }
-      else this.io.broadcast({ t: 'fx', effect: e })
+      else this.io.broadcast({ t: 'fx', effect: e, ...(this.replay?.shot === e ? { replay: this.replay.code } : {}) })
     }
   }
 
-  private lastListing = 'null'
+  // empty, so the first change after the room wakes always reports: what it last told the list is not remembered
+  private lastListing = ''
 
   /** After any change: note whether the room is empty, persist, and set the next alarm. */
   private settle(now: number, changed: boolean): void {
+    if (this.match.phase !== 'over') this.recorded = false
+    else if (!this.recorded) {
+      this.recorded = true
+      const result = resultOf(this.match, now)
+      // the books are a nicety: failing to write in them must never get in the way of the room
+      try { if (result) this.io.record?.({ ...result, players: result.players.map(p => ({ ...p, name: publicName(p.name) })) }) } catch { /* not recorded */ }
+    }
     const anyone = this.match.players.some(p => !p.bot && p.connected)
     // an open room is listed only while it is a lobby with someone in it and a seat to spare
     const m = this.match
@@ -211,7 +297,9 @@ export class RoomCore {
 }
 
 function parse(raw: unknown): ClientMsg | null {
-  if (typeof raw !== 'string' || raw.length > MAX_MSG_BYTES) return null
+  // a drawn map is the one message allowed to be long, and it is always the same length
+  const roomy = typeof raw === 'string' && raw.length < MAP_CHARS + 200 && raw.startsWith('{"t":"act","action":{"a":"map"')
+  if (typeof raw !== 'string' || (raw.length > MAX_MSG_BYTES && !roomy)) return null
   try {
     const msg = JSON.parse(raw)
     return msg && typeof msg === 'object' && typeof msg.t === 'string' ? (msg as ClientMsg) : null

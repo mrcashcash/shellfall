@@ -10,7 +10,13 @@ export interface Link {
   close(): void
 }
 
-function token(): string {
+/** The id the server knows this browser by: a hash of its secret token, as the server makes it. */
+export async function myId(): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token()))
+  return [...new Uint8Array(digest)].slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('')
+}
+
+export function token(): string {
   let t = localStorage.getItem('shellfall.token')
   if (!t || t.length < 16) {
     t = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('')

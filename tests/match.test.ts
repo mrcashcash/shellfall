@@ -27,6 +27,7 @@ function started(...ids: string[]): Match {
 function arena(m: Match, first: string, at: Record<string, [number, number]>): void {
   const w = m.world!
   w.terrain = flatTerrain(10)
+  w.structs = []
   w.wind = { x: 0, y: 0, z: 0 }
   m.nextWind = undefined
   for (const t of w.tanks) {

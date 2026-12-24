@@ -14,6 +14,26 @@
   <body>
     <canvas id="stage" aria-label="The battlefield"></canvas>
     <div id="ui"></div>
+    <div id="splash" role="status" style="position:fixed;inset:0;z-index:20;display:grid;place-content:center;justify-items:center;gap:18px;background:#15123a;color:#f3ead8;font-family:system-ui,sans-serif;transition:opacity .5s">
+      <strong style="font-size:clamp(48px,10vw,96px);letter-spacing:.02em">Shellfall</strong>
+      <span style="width:180px;height:4px;border-radius:2px;background:rgba(243,234,216,.18);overflow:hidden"><i style="display:block;width:40%;height:100%;background:#ffc857;animation:splash 1.1s ease-in-out infinite alternate"></i></span>
+      <span id="splash-text" style="font-size:14px;opacity:.7">Loading the battlefield</span>
+      <!-- the language is settled before anything is drawn, so a Hebrew page never opens left-to-right; src/client/i18n.ts makes the same choice (tests/i18n.test.ts keeps the line below in step with the dictionaries) -->
+      <script>
+        (function () {
+          var saved = null
+          try { saved = localStorage.getItem('shellfall.lang') } catch (e) {}
+          var first = String((navigator.languages && navigator.languages[0]) || navigator.language || '').toLowerCase()
+          if (saved === 'he' || (saved !== 'en' && /^(he|iw)(-|$)/.test(first))) {
+            document.documentElement.lang = 'he'
+            document.documentElement.dir = 'rtl'
+            document.getElementById('splash-text').textContent = 'טוען את שדה הקרב'
+          }
+        })()
+      </script>
+      <style>@keyframes splash { from { transform: translateX(-20%) } to { transform: translateX(170%) } }</style>
+      <noscript>Shellfall needs JavaScript to run.<br /><span lang="he" dir="rtl">Shellfall צריך JavaScript כדי לפעול.</span></noscript>
+    </div>
     <script type="module" src="/src/client/main.ts"></script>
   </body>
 </html>

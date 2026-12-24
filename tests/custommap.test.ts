@@ -1,0 +1,119 @@
+import { describe, expect, it } from 'vitest'
+import { MAP_CHARS, brush, decodeMap, encodeMap } from '../src/shared/custommap'
+import { SYSTEM, apply, createMatch, publicView } from '../src/shared/match'
+import { flatTerrain, generateTerrain, heightAt } from '../src/shared/terrain'
+import { makeRng } from '../src/shared/rng'
+
+const T0 = 1_000_000
+function room() {
+  const m = createMatch('ABCDE', 77)
+  for (const id of ['a', 'b']) apply(m, SYSTEM, { a: 'join', id, name: id }, T0)
+  return m
+}
+
+describe('custom maps', () => {
+  it('packs a ground into text and back, to within a step', () => {
+    const t = generateTerrain(makeRng(4), 'peaks')
+    const text = encodeMap(t.h)
+    expect(text.length).toBe(MAP_CHARS)
+    const back = decodeMap(text)!
+    let worst = 0
+    for (let i = 0; i < t.h.length; i++) worst = Math.max(worst, Math.abs(back[i] - t.h[i]))
+    expect(worst).toBeLessThan(0.2)
+  })
+  it('refuses text that is not a whole map', () => {
+    expect(decodeMap('')).toBeNull()
+    expect(decodeMap('hello')).toBeNull()
+    expect(decodeMap(encodeMap(flatTerrain(10).h).slice(4))).toBeNull()
+    expect(decodeMap('!'.repeat(MAP_CHARS))).toBeNull()
+    expect(decodeMap(42 as never)).toBeNull()
+  })
+  it('plays a round on the host\'s own ground', () => {
+    const m = room(), mine = flatTerrain(30)
+    expect(apply(m, 'a', { a: 'map', data: encodeMap(mine.h) }, T0).some(e => e.e === 'reject')).toBe(false)
+    expect(m.config.custom).toBe(true)
+    apply(m, 'a', { a: 'start' }, T0)
+    // far from every tank the ground is as drawn
+    expect(heightAt(m.world!.terrain, 0, 0)).toBeCloseTo(30, 0)
+    expect(heightAt(m.world!.terrain, 120, 120)).toBeCloseTo(30, 0)
+  })
+  it('keeps the map out of what is sent round the room', () => {
+    const m = room()
+    apply(m, 'a', { a: 'map', data: encodeMap(flatTerrain(30).h) }, T0)
+    expect(JSON.stringify(publicView(m, T0, false)).length).toBeLessThan(6000)
+  })
+  it('only lets the host set it, only in the lobby, and can take it off again', () => {
+    const m = room(), text = encodeMap(flatTerrain(30).h)
+    expect(apply(m, 'b', { a: 'map', data: text }, T0).some(e => e.e === 'reject')).toBe(true)
+    expect(apply(m, 'a', { a: 'map', data: 'junk' }, T0).some(e => e.e === 'reject')).toBe(true)
+    apply(m, 'a', { a: 'map', data: text }, T0)
+    apply(m, 'a', { a: 'map', data: null }, T0)
+    expect(m.config.custom).toBe(false)
+    apply(m, 'a', { a: 'start' }, T0)
+    expect(apply(m, 'a', { a: 'map', data: text }, T0).some(e => e.e === 'reject')).toBe(true)
+  })
+  it('gives each round the map afresh, craters and all forgotten', () => {
+    const m = room()
+    apply(m, 'a', { a: 'map', data: encodeMap(flatTerrain(30).h) }, T0)
+    apply(m, 'a', { a: 'start' }, T0)
+    m.world!.terrain.h.fill(5)
+    expect(heightAt(decodeTerrain(m), 0, 0)).toBeCloseTo(30, 0)
+  })
+})
+
+function decodeTerrain(m: ReturnType<typeof room>) {
+  return { ...flatTerrain(0), h: decodeMap(m.customMap!)! }
+}
+
+describe('map brushes', () => {
+  it('raises a soft hill and leaves far ground alone', () => {
+    const t = flatTerrain(10)
+    brush(t, 'raise', 0, 0, 12, 4)
+    expect(heightAt(t, 0, 0)).toBeGreaterThan(13)
+    expect(heightAt(t, 8, 0)).toBeGreaterThan(10)
+    expect(heightAt(t, 8, 0)).toBeLessThan(heightAt(t, 0, 0))
+    expect(heightAt(t, 30, 0)).toBe(10)
+  })
+  it('lowers, but never through the floor, and raises never through the roof', () => {
+    const t = flatTerrain(3)
+    for (let i = 0; i < 50; i++) brush(t, 'lower', 0, 0, 10, 4)
+    expect(heightAt(t, 0, 0)).toBeGreaterThanOrEqual(1)
+    for (let i = 0; i < 200; i++) brush(t, 'raise', 0, 0, 10, 4)
+    expect(heightAt(t, 0, 0)).toBeLessThanOrEqual(90)
+  })
+  it('flattens toward the height under the brush centre', () => {
+    const t = flatTerrain(10)
+    brush(t, 'raise', 20, 0, 8, 10)
+    const peak = heightAt(t, 20, 0)
+    for (let i = 0; i < 30; i++) brush(t, 'flatten', 20, 0, 14, 4, peak)
+    expect(heightAt(t, 28, 0)).toBeCloseTo(peak, 0)
+  })
+  it('smooths a spike down', () => {
+    const t = flatTerrain(10)
+    brush(t, 'raise', 0, 0, 4, 20)
+    const before = heightAt(t, 0, 0)
+    for (let i = 0; i < 10; i++) brush(t, 'smooth', 0, 0, 12, 4)
+    expect(heightAt(t, 0, 0)).toBeLessThan(before - 3)
+  })
+  it('reports the patch it touched', () => {
+    const p = brush(flatTerrain(10), 'raise', 0, 0, 10, 2)
+    expect(p.w * p.d).toBe(p.h.length)
+    expect(p.w).toBeGreaterThan(5)
+  })
+})
+
+describe('the room and drawn maps', () => {
+  it('takes the long map message from the host, and still refuses other long messages', async () => {
+    const { RoomCore } = await import('../src/server/core')
+    let saved: { match: ReturnType<typeof createMatch> } | null = null
+    const io = { send: () => {}, broadcast: () => {}, setAlarm: () => {}, save: (s: never) => { saved = s } }
+    const core = new RoomCore(io as never, { match: createMatch('ABCDE', 42), emptySince: T0 })
+    core.hello('a', 'Ann', T0)
+    core.receive('a', JSON.stringify({ t: 'act', action: { a: 'map', data: encodeMap(flatTerrain(30).h) } }), T0)
+    expect(saved!.match.config.custom).toBe(true)
+    core.receive('a', JSON.stringify({ t: 'act', action: { a: 'config', config: { rounds: 9 } }, pad: 'x'.repeat(3000) }), T0 + 5000)
+    expect(saved!.match.config.rounds).not.toBe(9)
+    core.receive('a', JSON.stringify({ t: 'chat', text: 'x'.repeat(3000) }), T0 + 9000)
+    expect(saved!.match.config.custom).toBe(true)
+  })
+})

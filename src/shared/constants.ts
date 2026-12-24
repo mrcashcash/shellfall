@@ -75,6 +75,32 @@ export const DECOY_HP = 40
 export const DECOY_RANGE = 40
 
 /** the turn length for a player who has let the clock run out twice running */
+/** how hard a magnet pulls a shell right beside it, and how many times round the table fields last */
+export const MAGNET_PULL = 70
+export const MAGNET_ROUNDS = 3
+export const SMOKE_ROUNDS = 2
+export const MOLE_REACH = 20
+export const MOLE_SPEED = 16
+/** lightning in a storm: how often (in turns), how hard, how wide */
+export const BOLT_EVERY = 4
+export const BOLT_DAMAGE = 30
+export const BOLT_RADIUS = 8
+/** how much of the usual slope a tank can still climb in the wet */
+export const WET_GRIP = 0.6
+export const FOG_SIGHT = 60
+/** king of the hill: what a turn begun on the hill pays, and the fuel everyone gets to reach it */
+export const HILL_POINTS = 60
+export const HILL_FUEL = 24
+export const HILL_RADIUS = 14
+/** the target range: how many targets, how many shots, and what they pay */
+export const RANGE_TARGETS = 5
+export const RANGE_SHOTS = 10
+export const RANGE_TARGET_POINTS = 100
+export const RANGE_SHOT_BONUS = 20
+/** capture the crate: what bringing the prize home pays, and how close counts */
+export const CAPTURE_POINTS = 250
+export const CAPTURE_REACH = 9
+export const PRIZE_REACH = 4.5
 export const IDLE_TURN_SECS = 10
 /** how long a lobby seat is kept for someone who dropped out, e.g. to reload the page */
 export const SEAT_HOLD_MS = 120000

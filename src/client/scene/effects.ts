@@ -106,6 +106,8 @@ interface Ring { mesh: THREE.Mesh; age: number; span: number; r: number }
 interface Glow { sprite: THREE.Sprite; age: number; span: number; r: number }
 interface Chunk { mesh: THREE.Mesh; vel: THREE.Vector3; spin: THREE.Vector3; age: number; smoke: number }
 interface Floater { sprite: THREE.Sprite; age: number }
+interface Bubble { sprite: THREE.Sprite; anchor: THREE.Object3D; age: number }
+const BUBBLE_SECS = 3
 interface Vent { x: number; y: number; z: number; r: number; left: number; total: number }
 
 export interface Effects {
@@ -122,6 +124,8 @@ export interface Effects {
   smoulder(x: number, y: number, z: number, flame: boolean): void
   /** floating text such as damage numbers */
   number(pos: Vec3, text: string, color: string): void
+  /** a speech bubble that rides above `anchor` (a tank) for about three seconds; a new one replaces the old */
+  bubble(anchor: THREE.Object3D, text: string): void
   setFires(cells: number[][], t: Terrain | null): void
   setWind(w: Vec3): void
   shakeFrom(pos: Vec3, r: number, camera: THREE.Camera): number
@@ -145,6 +149,12 @@ export function createEffects(stage: Stage, ground: (x: number, z: number) => nu
   let fires: Vec3[] = []
   let wind: Vec3 = { x: 0, y: 0, z: 0 }
   const size = new THREE.Vector2()
+  const bubbles: Bubble[] = []
+  function dropBubble(i: number): void {
+    const s = bubbles[i].sprite
+    scene.remove(s); s.material.map?.dispose(); s.material.dispose()
+    bubbles.splice(i, 1)
+  }
 
   const TINT: Partial<Record<ShellKind, number>> = { quake: 0xb890ff, lance: 0x8ff5e6, sunfall: 0xfff4d8, skipper: 0xa8ffd9, roller: 0xbfe0ff, airburst: 0xe2c6ff }
 
@@ -318,6 +328,36 @@ export function createEffects(stage: Stage, ground: (x: number, z: number) => nu
       scene.add(sprite)
       floaters.push({ sprite, age: 0 })
     },
+    bubble(anchor, text) {
+      const old = bubbles.findIndex(b => b.anchor === anchor)
+      if (old >= 0) dropBubble(old)
+      const c = document.createElement('canvas')
+      c.width = 128; c.height = 128
+      const g = c.getContext('2d')!
+      // a round speech bubble with a small tail, then the emoji in the middle of it
+      g.fillStyle = 'rgba(250,248,255,.95)'
+      g.strokeStyle = 'rgba(12,10,30,.9)'
+      g.lineWidth = 5
+      g.beginPath()
+      g.arc(64, 54, 46, Math.PI * 0.62, Math.PI * 2.38)
+      g.lineTo(64, 122)
+      g.closePath()
+      g.fill()
+      g.stroke()
+      g.font = "58px 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif"
+      g.textAlign = 'center'
+      g.textBaseline = 'middle'
+      g.fillStyle = '#1a1630'
+      g.fillText(text, 64, 58)
+      const tex = new THREE.CanvasTexture(c)
+      tex.colorSpace = THREE.SRGBColorSpace
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true, sizeAttenuation: false, fog: false, toneMapped: false }))
+      sprite.center.set(0.5, 0)
+      sprite.scale.set(0.075, 0.075, 1)
+      sprite.renderOrder = 12
+      scene.add(sprite)
+      bubbles.push({ sprite, anchor, age: 0 })
+    },
     setFires(cells, t) {
       fires = []
       if (!t) return
@@ -396,6 +436,15 @@ export function createEffects(stage: Stage, ground: (x: number, z: number) => nu
         f.sprite.material.opacity = Math.min(1, (1.6 - f.age) * 2)
         if (f.age > 1.6) { scene.remove(f.sprite); f.sprite.material.map?.dispose(); f.sprite.material.dispose(); floaters.splice(i, 1) }
       }
+      for (let i = bubbles.length - 1; i >= 0; i--) {
+        const b = bubbles[i]
+        b.age += dt
+        // the tank it belongs to has been taken out of the scene
+        if (b.age > BUBBLE_SECS || !b.anchor.parent) { dropBubble(i); continue }
+        b.anchor.getWorldPosition(b.sprite.position)
+        b.sprite.position.y += 7 + Math.min(1, b.age * 4) * 1.5
+        b.sprite.material.opacity = Math.min(1, b.age * 6, (BUBBLE_SECS - b.age) * 2.5)
+      }
       if (fires.length) {
         const count = Math.min(30, Math.ceil(fires.length * dt * 7))
         for (let i = 0; i < count; i++) {
@@ -418,6 +467,7 @@ export function createEffects(stage: Stage, ground: (x: number, z: number) => nu
     clear() {
       for (const c of chunks) { scene.remove(c.mesh); c.mesh.geometry.dispose() }
       chunks.length = 0
+      while (bubbles.length) dropBubble(0)
       vents.length = 0
       fires = []
       fire.reset()

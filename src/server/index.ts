@@ -1,11 +1,19 @@
+import { MAP_CHARS } from '../shared/custommap'
+import { REPLAY_CODE, randomReplayCode } from '../shared/replay'
 import { Directory } from './directory'
+import { Records } from './records'
+import { Replays } from './replays'
 import { Room } from './room'
+import { Tournament } from './tournament'
 
-export { Directory, Room }
+export { Directory, Records, Replays, Room, Tournament }
 
 export interface Env {
   ROOM: DurableObjectNamespace<Room>
   DIRECTORY: DurableObjectNamespace<Directory>
+  REPLAYS: DurableObjectNamespace<Replays>
+  RECORDS: DurableObjectNamespace<Records>
+  TOURNAMENT: DurableObjectNamespace<Tournament>
   ASSETS: Fetcher
 }
 
@@ -13,9 +21,15 @@ export interface Env {
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
 const CODE = /^[A-HJ-NP-Z]{5}$/
 
-function randomCode(): string {
+export function randomCode(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(5))
   return [...bytes].map(b => LETTERS[b % LETTERS.length]).join('')
+}
+
+/** Players are known by a hash of the secret token their browser holds. */
+export async function playerId(token: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))
+  return [...new Uint8Array(digest)].slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('')
 }
 
 const room = (env: Env, code: string) => env.ROOM.get(env.ROOM.idFromName(code))
@@ -42,6 +56,74 @@ export default {
         return room(env, code).fetch('https://room/exists')
       }
       return new Response('not found', { status: 404 })
+    }
+
+    // a kept replay, by its code. Reading only: replays are written by rooms, never from here
+    if (parts[0] === 'api' && parts[1] === 'replay') {
+      const code = (parts[2] ?? '').toUpperCase()
+      if (req.method !== 'GET' || parts.length !== 3 || !REPLAY_CODE.test(code)) return Response.json({ error: 'no such replay' }, { status: 404 })
+      const res = await env.REPLAYS.get(env.REPLAYS.idFromName('main')).fetch(`https://replays/get?code=${code}`)
+      return res.ok ? res : Response.json({ error: 'no such replay' }, { status: 404 })
+    }
+
+    // drawn maps, shared by code: anyone may add one (it is checked to be a map and nothing else) or fetch one
+    if (parts[0] === 'api' && parts[1] === 'maps') {
+      const store = env.REPLAYS.get(env.REPLAYS.idFromName('main'))
+      if (req.method === 'POST' && parts.length === 2) {
+        const text = await req.text()
+        if (text.length !== MAP_CHARS) return Response.json({ error: 'that is not a map' }, { status: 400 })
+        const code = randomReplayCode()
+        const res = await store.fetch(`https://replays/putmap?code=${code}`, { method: 'POST', body: text })
+        return res.ok ? Response.json({ code }) : Response.json({ error: 'that is not a map' }, { status: 400 })
+      }
+      const code = (parts[2] ?? '').toUpperCase()
+      if (req.method !== 'GET' || parts.length !== 3 || !REPLAY_CODE.test(code)) return Response.json({ error: 'no such map' }, { status: 404 })
+      const res = await store.fetch(`https://replays/getmap?code=${code}`)
+      return res.ok ? res : Response.json({ error: 'no such map' }, { status: 404 })
+    }
+
+    // tournaments: make one, sign up, start it (the host), or look at the draw
+    if (parts[0] === 'api' && parts[1] === 'tournaments') {
+      const body = req.method === 'POST' ? ((await req.json().catch(() => null)) as { token?: unknown; name?: unknown; title?: unknown } | null) : null
+      // who is asking is proved by the secret token their browser holds, sent in the body and never in an address
+      const token = body?.token
+      const id = typeof token === 'string' && token.length >= 16 && token.length <= 64 ? await playerId(token) : ''
+      const cup = (code: string) => env.TOURNAMENT.get(env.TOURNAMENT.idFromName(code))
+      const pass = (b: unknown) => ({ method: 'POST', body: JSON.stringify(b) })
+      if (req.method === 'POST' && parts.length === 2) {
+        if (!id) return Response.json({ error: 'bad request' }, { status: 400 })
+        for (let attempt = 0; attempt < 5; attempt++) {
+          const code = randomCode()
+          const res = await cup(code).fetch(`https://cup/create?code=${code}&id=${id}`, pass({ name: body?.name, title: body?.title }))
+          if (res.ok) return res
+        }
+        return Response.json({ error: 'could not create a tournament' }, { status: 503 })
+      }
+      const code = (parts[2] ?? '').toUpperCase()
+      if (!CODE.test(code)) return Response.json({ error: 'no such tournament' }, { status: 404 })
+      if (req.method === 'GET' && parts.length === 3) return cup(code).fetch('https://cup/view')
+      // the same draw, with where the asker plays next
+      if (req.method === 'POST' && parts.length === 4 && parts[3] === 'view') return cup(code).fetch(`https://cup/view?id=${id}`)
+      if (req.method === 'POST' && parts.length === 4 && (parts[3] === 'join' || parts[3] === 'start')) {
+        if (!id) return Response.json({ error: 'bad request' }, { status: 400 })
+        return cup(code).fetch(`https://cup/${parts[3]}?id=${id}`, pass({ name: body?.name }))
+      }
+      return Response.json({ error: 'not found' }, { status: 404 })
+    }
+
+    // the record books. Reading is open; rooms do the writing; a player may erase their own entries
+    if (parts[0] === 'api' && ['leaderboard', 'daily', 'profile', 'forget'].includes(parts[1])) {
+      const books = env.RECORDS.get(env.RECORDS.idFromName('main'))
+      if (req.method === 'GET' && parts[1] === 'leaderboard' && parts.length === 2) return books.fetch(`https://records/board?span=${url.searchParams.get('span') === 'week' ? 'week' : 'all'}`)
+      if (req.method === 'GET' && parts[1] === 'daily' && parts.length === 3 && /^\d{4}-\d{2}-\d{2}$/.test(parts[2])) return books.fetch(`https://records/daily?day=${parts[2]}`)
+      if (req.method === 'GET' && parts[1] === 'profile' && parts.length === 3 && /^[0-9a-f]{16}$/.test(parts[2])) return books.fetch(`https://records/profile?id=${parts[2]}`)
+      if (req.method === 'POST' && parts[1] === 'forget' && parts.length === 2) {
+        // proof of who is asking is the secret token only that browser holds; the books know players by its hash
+        const body = (await req.json().catch(() => null)) as { token?: unknown } | null
+        if (!body || typeof body.token !== 'string' || body.token.length < 16 || body.token.length > 64) return Response.json({ error: 'bad request' }, { status: 400 })
+        return books.fetch(`https://records/forget?id=${await playerId(body.token)}`, { method: 'POST' })
+      }
+      return Response.json({ error: 'not found' }, { status: 404 })
     }
 
     if (parts[0] === 'ws' && parts.length === 2) {

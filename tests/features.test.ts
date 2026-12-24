@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { IDLE_TURN_SECS, GRAVITY, KILL_BONUS, MAX_SPEED, SEA_RISE, START_MONEY, SUDDEN_DEATH_CYCLES, SURVIVE_BONUS, WATER_LEVEL, WIND_MAX } from '../src/shared/constants'
+import { CAPTURE_POINTS, RANGE_SHOTS, RANGE_SHOT_BONUS, RANGE_TARGETS, RANGE_TARGET_POINTS, HILL_FUEL, HILL_POINTS, IDLE_TURN_SECS, SEAT_HOLD_MS, GRAVITY, KILL_BONUS, MAX_SPEED, SEA_RISE, START_MONEY, SUDDEN_DEATH_CYCLES, SURVIVE_BONUS, WATER_LEVEL, WIND_MAX } from '../src/shared/constants'
 import { botAim, botBanter, botDrive, botGear } from '../src/shared/bot'
+import { LEVELS, levelActions, stars } from '../src/shared/campaign'
 import { MAPS, SYSTEM, apply, createMatch, publicView, type Effect, type Match } from '../src/shared/match'
 import { makeRng } from '../src/shared/rng'
-import { muzzle, resolveShot } from '../src/shared/sim'
+import { muzzle, resolveShot, type World } from '../src/shared/sim'
 import { flatTerrain, generateTerrain, heightAt } from '../src/shared/terrain'
-import type { Aim, SimEvent } from '../src/shared/types'
-import { BODIES } from '../src/shared/weapons'
+import type { Aim, SimEvent, Struct } from '../src/shared/types'
+import { BODIES, UPGRADES, WEAPONS } from '../src/shared/weapons'
 import { aim, flatWorld } from './helpers'
 
 /** where a plain 45-degree, power 50 shot from the first tank comes down */
@@ -31,9 +32,11 @@ function started(...ids: string[]): Match {
 function arena(m: Match, first: string, at: Record<string, [number, number]>): void {
   const w = m.world!
   w.terrain = flatTerrain(10)
+  w.structs = []
   w.wind = { x: 0, y: 0, z: 0 }
   m.nextWind = undefined
   m.crates = []
+  w.structs = []
   for (const t of w.tanks) {
     const p = at[t.id]
     if (p) t.pos = { x: p[0], y: 10, z: p[1] }
@@ -535,6 +538,659 @@ describe('whole matches', () => {
         else if (m.phase === 'shop') { now += 200_000; apply(m, SYSTEM, { a: 'timeout' }, now) }
       }
       expect(m.phase, `map ${map}`).toBe('over')
+    }
+  })
+})
+
+describe('review fixes', () => {
+  it('gives a body its free fuel and chute each round without it piling up', () => {
+    const m = lobby('a', 'b')
+    apply(m, 'a', { a: 'setup', body: 2 }, T0)
+    apply(m, 'b', { a: 'setup', body: 3 }, T0)
+    apply(m, 'a', { a: 'start' }, T0)
+    const first = { fuel: tank(m, 'a').fuel, chutes: tank(m, 'b').chutes }
+    for (let round = 0; round < 2; round++) {
+      arena(m, 'a', { a: [0, 0], b: [100, 0] })
+      tank(m, 'a').fuel = first.fuel
+      tank(m, 'b').chutes = first.chutes
+      apply(m, 'a', { a: 'fire', aim: slug(20, 45, Math.PI) }, T0)
+      tank(m, 'b').alive = false
+      apply(m, SYSTEM, { a: 'resolved' }, T0)
+      expect(m.phase).toBe('shop')
+      apply(m, SYSTEM, { a: 'timeout' }, T0 + 500_000)
+      expect(m.phase).toBe('playing')
+      expect(tank(m, 'a').fuel).toBe(first.fuel)
+      expect(tank(m, 'b').chutes).toBe(first.chutes)
+    }
+  })
+  it('forgets held lobby seats once they are too old to give back', () => {
+    const m = lobby('a')
+    for (let i = 0; i < 5; i++) {
+      apply(m, SYSTEM, { a: 'join', id: `x${i}`, name: 'X' }, T0)
+      apply(m, SYSTEM, { a: 'connected', id: `x${i}`, on: false }, T0)
+    }
+    expect(Object.keys(m.held ?? {})).toHaveLength(5)
+    apply(m, SYSTEM, { a: 'join', id: 'late', name: 'L' }, T0 + SEAT_HOLD_MS + 1)
+    expect(Object.keys(m.held ?? {})).toHaveLength(0)
+  })
+})
+
+describe('custom rules', () => {
+  function withRules(rules: Record<string, unknown>, ...ids: string[]) {
+    const m = lobby(...(ids.length ? ids : ['a', 'b']))
+    expect(rejects(apply(m, 'a', { a: 'config', config: { rules } as never }, T0))).toBe(0)
+    apply(m, 'a', { a: 'start' }, T0)
+    return m
+  }
+  it('makes a shell fly further in low gravity and shorter in high', () => {
+    const reach = (gravity: string) => {
+      const m = withRules({ gravity })
+      arena(m, 'a', { a: [0, 0], b: [0, 100] })
+      const fx = apply(m, 'a', { a: 'fire', aim: slug(40) }, T0)
+      const shot = fx.find(e => e.e === 'shot') as Extract<Effect, { e: 'shot' }>
+      return (shot.events.find(e => e.k === 'blast') as Extract<SimEvent, { k: 'blast' }>).pos.x
+    }
+    expect(reach('low')).toBeGreaterThan(reach('normal') * 1.3)
+    expect(reach('high')).toBeLessThan(reach('normal') * 0.8)
+  })
+  it('has no wind at all, ever, when wind is switched off', () => {
+    const m = withRules({ wind: 'none' })
+    expect(Math.hypot(m.world!.wind.x, m.world!.wind.z)).toBe(0)
+    for (let i = 0; i < 6; i++) apply(m, SYSTEM, { a: 'timeout' }, T0)
+    expect(Math.hypot(m.world!.wind.x, m.world!.wind.z)).toBe(0)
+  })
+  it('drops no crates when crates are off, and more when there are many', () => {
+    expect(withRules({ crates: 'none' }).crates).toHaveLength(0)
+    expect(withRules({ crates: 'many' }).crates!.length).toBeGreaterThan(withRules({}).crates!.length)
+  })
+  it('never raises the sea when sudden death is off, and raises it sooner when early', () => {
+    const turns = (sudden: string) => {
+      const m = withRules({ sudden })
+      arena(m, 'a', { a: [0, 0], b: [100, 0] })
+      for (let i = 0; i < 40; i++) { apply(m, SYSTEM, { a: 'timeout' }, T0); if ((m.world!.water ?? WATER_LEVEL) > WATER_LEVEL) return i }
+      return Infinity
+    }
+    expect(turns('off')).toBe(Infinity)
+    expect(turns('early')).toBeLessThan(turns('normal'))
+  })
+  it("takes banned shells out of the starting kit, the shop and what bots buy", () => {
+    const m = withRules({ banned: ['heavy', 'sunfall', 'slug', 'nonsense'] })
+    expect(m.config.rules!.banned).toEqual(['heavy', 'sunfall'])
+    expect(player(m, 'a').ammo.heavy).toBe(0)
+    expect(player(m, 'a').ammo.slug).toBeGreaterThan(0)
+    m.phase = 'shop'
+    player(m, 'a').money = 9000
+    expect(rejects(apply(m, 'a', { a: 'buy', item: 'heavy' }, T0))).toBe(1)
+    expect(rejects(apply(m, 'a', { a: 'buy', item: 'lance' }, T0))).toBe(0)
+  })
+  it('refuses rule values it does not know and keeps the old ones', () => {
+    const m = lobby('a', 'b')
+    apply(m, 'a', { a: 'config', config: { rules: { gravity: 'high' } } as never }, T0)
+    apply(m, 'a', { a: 'config', config: { rules: { gravity: 'sideways', wind: 7 } } as never }, T0)
+    expect(m.config.rules).toMatchObject({ gravity: 'high', wind: 'normal' })
+  })
+})
+
+describe('tank upgrades', () => {
+  function shopping(...ids: string[]) {
+    const m = lobby(...(ids.length ? ids : ['a', 'b']))
+    apply(m, 'a', { a: 'start' }, T0)
+    m.phase = 'shop'
+    for (const p of m.players) p.money = 9000
+    return m
+  }
+  const nextRound = (m: Match) => { apply(m, SYSTEM, { a: 'timeout' }, T0 + 500_000); expect(m.phase).toBe('playing') }
+
+  it('sells each upgrade three times at rising prices and no more', () => {
+    const m = shopping()
+    for (const price of UPGRADES.armour.prices) {
+      const before = player(m, 'a').money
+      expect(rejects(apply(m, 'a', { a: 'buy', item: 'armour' }, T0))).toBe(0)
+      expect(before - player(m, 'a').money).toBe(price)
+    }
+    expect(player(m, 'a').upgrades!.armour).toBe(3)
+    expect(rejects(apply(m, 'a', { a: 'buy', item: 'armour' }, T0))).toBe(1)
+  })
+  it('gives armour as extra hull in every later round', () => {
+    const m = shopping()
+    apply(m, 'a', { a: 'buy', item: 'armour' }, T0)
+    apply(m, 'a', { a: 'buy', item: 'armour' }, T0)
+    nextRound(m)
+    expect(tank(m, 'a').hp).toBe(BODIES[player(m, 'a').body].hp + 2 * UPGRADES.armour.step)
+    expect(tank(m, 'a').max).toBe(tank(m, 'a').hp)
+  })
+  it('throws a shell further from a longer barrel', () => {
+    const reach = (levels: number) => {
+      const m = shopping()
+      for (let i = 0; i < levels; i++) apply(m, 'a', { a: 'buy', item: 'barrel' }, T0)
+      nextRound(m)
+      arena(m, 'a', { a: [0, 0], b: [0, 100] })
+      const fx = apply(m, 'a', { a: 'fire', aim: slug(50) }, T0)
+      const shot = fx.find(e => e.e === 'shot') as Extract<Effect, { e: 'shot' }>
+      return (shot.events.find(e => e.k === 'blast') as Extract<SimEvent, { k: 'blast' }>).pos.x
+    }
+    expect(reach(3)).toBeGreaterThan(reach(0) * 1.2)
+  })
+  it('burns less fuel on better tracks', () => {
+    const burnt = (levels: number) => {
+      const m = shopping()
+      for (let i = 0; i < levels; i++) apply(m, 'a', { a: 'buy', item: 'tracks' }, T0)
+      apply(m, 'a', { a: 'buy', item: 'fuel' }, T0)
+      nextRound(m)
+      arena(m, 'a', { a: [0, 0], b: [100, 0] })
+      const before = tank(m, 'a').fuel
+      expect(rejects(apply(m, 'a', { a: 'drive', dx: 2, dz: 0 }, T0))).toBe(0)
+      return before - tank(m, 'a').fuel
+    }
+    expect(burnt(2)).toBeLessThan(burnt(0) * 0.7)
+  })
+  it('makes shells cheaper with a loader', () => {
+    const m = shopping()
+    apply(m, 'a', { a: 'buy', item: 'loader' }, T0)
+    const before = player(m, 'a').money
+    apply(m, 'a', { a: 'buy', item: 'heavy' }, T0)
+    expect(before - player(m, 'a').money).toBe(Math.round(WEAPONS.heavy.price * 0.9))
+  })
+  it('keeps upgrades for the match and clears them for a rematch', () => {
+    const m = shopping()
+    apply(m, 'a', { a: 'buy', item: 'armour' }, T0)
+    nextRound(m)
+    expect(player(m, 'a').upgrades!.armour).toBe(1)
+    m.phase = 'over'
+    apply(m, 'a', { a: 'rematch' }, T0)
+    expect(player(m, 'a').upgrades?.armour ?? 0).toBe(0)
+  })
+})
+
+describe('phase one shells', () => {
+  const blastOf = (ev: SimEvent[]) => ev.find(e => e.k === 'blast') as Extract<SimEvent, { k: 'blast' }>
+  const give = (m: Match, id: string, weapon: Aim['weapon']) => { player(m, id).ammo[weapon] = 3 }
+
+  it('lays a napalm strip of fire along the way the shell was flying', () => {
+    const w = flatWorld(['a', 0, 0], ['b', 0, 100])
+    const ev = resolveShot(w, 'a', aim('napalm', 50), makeRng(1))
+    const fire = ev.find(e => e.k === 'fire') as Extract<SimEvent, { k: 'fire' }>
+    const n = w.terrain.n
+    const xs = new Set(fire.cells.map(c => c % n)), zs = new Set(fire.cells.map(c => Math.floor(c / n)))
+    expect(xs.size).toBeGreaterThanOrEqual(8)
+    expect(zs.size).toBeLessThanOrEqual(3)
+  })
+  it('sends a mole underground to come up beneath a tank it landed short of', () => {
+    const short = (weapon: Aim['weapon']) => {
+      const w = flatWorld(['a', 0, 0], ['b', 0, 0])
+      w.tanks[1].pos.x = simLanding(flatWorld(['a', 0, 0])) + 14
+      const ev = resolveShot(w, 'a', aim(weapon, 50), makeRng(1))
+      return { hurt: 100 - w.tanks[1].hp, at: blastOf(ev).pos.x, target: w.tanks[1].pos.x }
+    }
+    expect(short('slug').hurt).toBe(0)
+    const mole = short('mole')
+    expect(mole.hurt).toBeGreaterThan(15)
+    expect(Math.abs(mole.at - mole.target)).toBeLessThan(2)
+  })
+  it('lets a mole give up and blow where it is when nothing is in reach', () => {
+    const w = flatWorld(['a', 0, 0], ['b', -100, 100])
+    const ev = resolveShot(w, 'a', aim('mole', 50), makeRng(1))
+    expect(blastOf(ev)).toBeTruthy()
+    expect(w.tanks[1].hp).toBe(100)
+  })
+  it('bends a passing shell toward a magnet', () => {
+    const land = (magnets?: World['magnets']) => {
+      const w: World = { ...flatWorld(['a', 0, 0], ['b', 0, 100]), magnets }
+      return blastOf(resolveShot(w, 'a', aim('slug', 50), makeRng(1))).pos
+    }
+    const x = simLanding(flatWorld(['a', 0, 0]))
+    expect(Math.abs(land().z)).toBeLessThan(0.01)
+    expect(land([{ x: x * 0.8, y: 10, z: 12 }]).z).toBeGreaterThan(2.5)
+    // one too far away does nothing
+    expect(Math.abs(land([{ x: x * 0.5, y: 10, z: 90 }]).z)).toBeLessThan(0.01)
+  })
+  it('plants a magnet that lasts three times round and then goes', () => {
+    const m = started('a', 'b')
+    arena(m, 'a', { a: [0, 0], b: [0, 100] })
+    give(m, 'a', 'magnet')
+    apply(m, 'a', { a: 'fire', aim: { ...slug(50), weapon: 'magnet' } }, T0)
+    expect(tank(m, 'b').hp).toBe(tank(m, 'b').max ?? 100)
+    apply(m, SYSTEM, { a: 'resolved' }, T0)
+    expect(m.fields).toHaveLength(1)
+    expect(m.fields![0].kind).toBe('magnet')
+    expect(m.world!.magnets).toHaveLength(1)
+    expect(publicView(m, T0, false).fields).toHaveLength(1)
+    for (let i = 0; i < 5; i++) apply(m, SYSTEM, { a: 'timeout' }, T0)
+    expect(m.fields).toHaveLength(1)
+    apply(m, SYSTEM, { a: 'timeout' }, T0)
+    expect(m.fields).toHaveLength(0)
+    expect(m.world!.magnets ?? []).toHaveLength(0)
+  })
+  it('puts down smoke that hurts nobody and clears after two times round', () => {
+    const m = started('a', 'b')
+    arena(m, 'a', { a: [0, 0], b: [landingX(m, 'a', 50), 0] })
+    give(m, 'a', 'smoke')
+    const hp = tank(m, 'b').hp
+    apply(m, 'a', { a: 'fire', aim: { ...slug(50), weapon: 'smoke' } }, T0)
+    apply(m, SYSTEM, { a: 'resolved' }, T0)
+    expect(tank(m, 'b').hp).toBe(hp)
+    expect(m.fields!.map(f => f.kind)).toEqual(['smoke'])
+    for (let i = 0; i < 3; i++) apply(m, SYSTEM, { a: 'timeout' }, T0)
+    expect(m.fields).toHaveLength(1)
+    apply(m, SYSTEM, { a: 'timeout' }, T0)
+    expect(m.fields).toHaveLength(0)
+  })
+  it('makes a bot shoot worse at a tank standing in smoke', () => {
+    const spread = (smoked: boolean) => {
+      const m = lobby('a')
+      apply(m, 'a', { a: 'addBot', skill: 3 }, T0)
+      apply(m, 'a', { a: 'start' }, T0)
+      const bot = m.players.find(p => p.bot)!.id
+      arena(m, bot, { a: [60, 0], [bot]: [0, 0] })
+      tank(m, bot).shots = 9
+      if (smoked) m.fields = [{ kind: 'smoke', x: 60, y: 10, z: 0, r: 12, turnsLeft: 4 }]
+      const powers = Array.from({ length: 40 }, (_, i) => botAim(m, bot, makeRng(i + 1)).power)
+      const mean = powers.reduce((s, p) => s + p, 0) / powers.length
+      return Math.sqrt(powers.reduce((s, p) => s + (p - mean) ** 2, 0) / powers.length)
+    }
+    expect(spread(true)).toBeGreaterThan(spread(false) * 2)
+  })
+})
+
+describe('weather', () => {
+  function inWeather(weather: string, ...ids: string[]) {
+    const m = lobby(...(ids.length ? ids : ['a', 'b']))
+    expect(rejects(apply(m, 'a', { a: 'config', config: { rules: { weather } } as never }, T0))).toBe(0)
+    apply(m, 'a', { a: 'start' }, T0)
+    return m
+  }
+  it('is whatever the host fixed, and varies when left mixed', () => {
+    expect(inWeather('rain').weather).toBe('rain')
+    expect(inWeather('fog').weather).toBe('fog')
+    const seen = new Set<string>()
+    for (let seed = 1; seed <= 60; seed++) {
+      const m = createMatch('ABCDE', seed)
+      for (const id of ['a', 'b']) apply(m, SYSTEM, { a: 'join', id, name: id }, T0)
+      apply(m, 'a', { a: 'start' }, T0)
+      seen.add(m.weather!)
+    }
+    expect(seen.size).toBe(4)
+    expect(publicView(inWeather('storm'), T0, false).weather).toBe('storm')
+  })
+  it('puts fires out a turn sooner in rain', () => {
+    const turns = (weather: string) => {
+      const m = inWeather(weather, 'a', 'b', 'c')
+      arena(m, 'a', { a: [0, 0], b: [0, 100], c: [0, -100] })
+      player(m, 'a').ammo.ember = 1
+      apply(m, 'a', { a: 'fire', aim: { ...slug(50), weapon: 'ember' } }, T0)
+      return m.fires[0].turnsLeft
+    }
+    expect(turns('rain')).toBe(turns('clear') - 1)
+  })
+  it('makes a slope too slippery to drive in rain that is fine when dry', () => {
+    const drive = (weather: string) => {
+      const m = inWeather(weather)
+      arena(m, 'a', { a: [0, 0], b: [100, 0] })
+      const tr = m.world!.terrain
+      for (let i = 0; i < tr.h.length; i++) tr.h[i] = 10 + (i % tr.n) * 2
+      for (const t of m.world!.tanks) t.pos.y = heightAt(tr, t.pos.x, t.pos.z)
+      tank(m, 'a').fuel = 30
+      return rejects(apply(m, 'a', { a: 'drive', dx: 2, dz: 0 }, T0))
+    }
+    expect(drive('clear')).toBe(0)
+    expect(drive('rain')).toBe(1)
+  })
+  it('warns of a lightning strike on the highest ground a turn ahead, then strikes', () => {
+    const m = inWeather('storm')
+    arena(m, 'a', { a: [0, 0], b: [100, 0] })
+    const tr = m.world!.terrain, peak = 40 * tr.n + 90
+    tr.h[peak] = 30
+    let warned = false, struck = false
+    for (let i = 0; i < 12 && !struck; i++) {
+      if (m.bolt && !warned) {
+        warned = true
+        expect(publicView(m, T0, false).bolt).toEqual(m.bolt)
+        // park a tank on the marked spot
+        tank(m, 'b').pos = { x: m.bolt.x, y: heightAt(tr, m.bolt.x, m.bolt.z), z: m.bolt.z }
+        const hp = tank(m, 'b').hp
+        const fx = apply(m, SYSTEM, { a: 'timeout' }, T0)
+        expect(tank(m, 'b').hp).toBeLessThan(hp)
+        expect(fx.some(e => e.e === 'burn' && e.events.some(ev => ev.k === 'bolt'))).toBe(true)
+        expect(tr.h[peak]).toBeLessThan(30)
+        struck = true
+      } else apply(m, SYSTEM, { a: 'timeout' }, T0)
+    }
+    expect(struck).toBe(true)
+    expect(inWeather('clear').bolt).toBeUndefined()
+  })
+  it('makes a bot less sure of a far target in fog', () => {
+    const spread = (weather: string) => {
+      const m = lobby('a')
+      apply(m, 'a', { a: 'config', config: { rules: { weather } } as never }, T0)
+      apply(m, 'a', { a: 'addBot', skill: 3 }, T0)
+      apply(m, 'a', { a: 'start' }, T0)
+      const bot = m.players.find(p => p.bot)!.id
+      arena(m, bot, { a: [90, 0], [bot]: [0, 0] })
+      tank(m, bot).shots = 9
+      const powers = Array.from({ length: 40 }, (_, i) => botAim(m, bot, makeRng(i + 1)).power)
+      const mean = powers.reduce((s, p) => s + p, 0) / powers.length
+      return Math.sqrt(powers.reduce((s, p) => s + (p - mean) ** 2, 0) / powers.length)
+    }
+    expect(spread('fog')).toBeGreaterThan(spread('clear') * 1.4)
+  })
+})
+
+describe('buildings', () => {
+  const tower = (x: number, z = 0, hp = 60): Struct => ({ id: 1, kind: 'tower', x, z, y: 10, w: 6, d: 6, h: 14, hp, max: 60 })
+  it('stops a shell that flies into a tower, and the tank behind it is safe', () => {
+    const open = flatWorld(['a', 0, 0], ['b', 0, 0])
+    const x = simLanding(flatWorld(['a', 0, 0]))
+    open.tanks[1].pos.x = x
+    resolveShot(open, 'a', aim('slug', 50, 20), makeRng(1))
+    const w: World = { ...flatWorld(['a', 0, 0], ['b', x, 0]), structs: [tower(12)] }
+    const ev = resolveShot(w, 'a', aim('slug', 50, 20), makeRng(1))
+    const blast = ev.find(e => e.k === 'blast') as Extract<SimEvent, { k: 'blast' }>
+    expect(blast.pos.x).toBeLessThan(16)
+    expect(w.tanks[1].hp).toBe(100)
+    expect(w.structs![0].hp).toBeLessThan(60)
+    expect(ev.some(e => e.k === 'struct' && e.id === 1)).toBe(true)
+  })
+  it('brings a tower down once it has taken enough, and then shells pass', () => {
+    const w: World = { ...flatWorld(['a', 0, 0], ['b', 0, 100]), structs: [tower(12, 0, 5)] }
+    const ev = resolveShot(w, 'a', aim('slug', 50, 20), makeRng(1))
+    expect(ev.some(e => e.k === 'collapse' && e.id === 1)).toBe(true)
+    expect(w.structs).toHaveLength(0)
+    const next = resolveShot(w, 'a', aim('slug', 50, 20), makeRng(1)).find(e => e.k === 'blast') as Extract<SimEvent, { k: 'blast' }>
+    expect(next.pos.x).toBeGreaterThan(20)
+  })
+  it('will not let a tank drive into a building', () => {
+    const m = started('a', 'b')
+    arena(m, 'a', { a: [0, 0], b: [100, 0] })
+    tank(m, 'a').fuel = 30
+    m.world!.structs = [tower(5)]
+    expect(rejects(apply(m, 'a', { a: 'drive', dx: 2.5, dz: 0 }, T0))).toBe(1)
+    expect(rejects(apply(m, 'a', { a: 'drive', dx: -2.5, dz: 0 }, T0))).toBe(0)
+  })
+  it('puts a few buildings on each map, on dry ground and clear of every tank', () => {
+    for (let seed = 1; seed <= 12; seed++) {
+      const m = createMatch('ABCDE', seed)
+      for (const id of ['a', 'b', 'c', 'd']) apply(m, SYSTEM, { a: 'join', id, name: id }, T0)
+      apply(m, 'a', { a: 'config', config: { map: MAPS[seed % MAPS.length] } }, T0)
+      apply(m, 'a', { a: 'start' }, T0)
+      const w = m.world!
+      expect(w.structs!.length).toBeGreaterThanOrEqual(1)
+      for (const s of w.structs!) {
+        expect(s.y).toBeGreaterThan(WATER_LEVEL + 0.5)
+        for (const t of w.tanks) expect(Math.hypot(t.pos.x - s.x, t.pos.z - s.z)).toBeGreaterThan(12)
+      }
+      expect(publicView(m, T0, false).structs).toEqual(w.structs)
+    }
+  })
+  it('leaves the map bare when the host turns buildings off', () => {
+    const m = lobby('a', 'b')
+    apply(m, 'a', { a: 'config', config: { rules: { buildings: 'off' } } as never }, T0)
+    apply(m, 'a', { a: 'start' }, T0)
+    expect(m.world!.structs ?? []).toHaveLength(0)
+  })
+})
+
+describe('game modes', () => {
+  function inMode(mode: string, ...ids: string[]) {
+    const m = lobby(...(ids.length ? ids : ['a', 'b']))
+    expect(rejects(apply(m, 'a', { a: 'config', config: { mode } as never }, T0))).toBe(0)
+    apply(m, 'a', { a: 'start' }, T0)
+    return m
+  }
+  it('takes only the modes it knows', () => {
+    const m = lobby('a', 'b')
+    apply(m, 'a', { a: 'config', config: { mode: 'hill' } }, T0)
+    apply(m, 'a', { a: 'config', config: { mode: 'chess' } as never }, T0)
+    expect(m.config.mode).toBe('hill')
+  })
+  it('marks a hill on dry ground in king of the hill, and gives everyone fuel to reach it', () => {
+    for (const map of MAPS) {
+      const m = lobby('a', 'b')
+      apply(m, 'a', { a: 'config', config: { mode: 'hill', map } }, T0)
+      apply(m, 'a', { a: 'start' }, T0)
+      expect(heightAt(m.world!.terrain, m.hill!.x, m.hill!.z)).toBeGreaterThan(WATER_LEVEL + 1)
+      expect(publicView(m, T0, false).hill).toEqual(m.hill)
+      for (const t of m.world!.tanks) expect(t.fuel).toBeGreaterThanOrEqual(HILL_FUEL)
+    }
+    expect(inMode('classic').hill).toBeUndefined()
+  })
+  it('pays a tank that starts its turn on the hill, and nobody else', () => {
+    const m = inMode('hill')
+    arena(m, 'a', { a: [50, 50], b: [0, 0] })
+    m.hill = { x: 0, z: 0, r: 14 }
+    const before = { a: player(m, 'a').score, b: player(m, 'b').score }
+    apply(m, SYSTEM, { a: 'timeout' }, T0) // b's turn begins, on the hill
+    expect(player(m, 'b').score).toBe(before.b + HILL_POINTS)
+    apply(m, SYSTEM, { a: 'timeout' }, T0) // a's turn begins, off it
+    expect(player(m, 'a').score).toBe(before.a)
+  })
+  it('drives a bot toward the hill when it has the fuel', () => {
+    const m = lobby('a')
+    apply(m, 'a', { a: 'config', config: { mode: 'hill' } }, T0)
+    apply(m, 'a', { a: 'addBot', skill: 2 }, T0)
+    apply(m, 'a', { a: 'start' }, T0)
+    const bot = m.players.find(p => p.bot)!.id
+    arena(m, bot, { a: [90, 90], [bot]: [40, 0] })
+    m.hill = { x: 0, z: 0, r: 14 }
+    tank(m, bot).fuel = 20
+    const step = botDrive(m, bot)!
+    expect(step.dx).toBeLessThan(-1)
+    tank(m, bot).pos.x = 3
+    expect(botDrive(m, bot)).toBeNull()
+  })
+  it('skips the shop in a bare-knuckle match and hands out the same kit every round', () => {
+    const m = inMode('bare')
+    arena(m, 'a', { a: [0, 0], b: [100, 0] })
+    player(m, 'a').ammo.heavy = 0
+    apply(m, 'a', { a: 'fire', aim: slug(20, 45, Math.PI) }, T0)
+    tank(m, 'b').alive = false
+    apply(m, SYSTEM, { a: 'resolved' }, T0)
+    expect(m.phase).toBe('playing')
+    expect(m.round).toBe(1)
+    expect(player(m, 'a').ammo.heavy).toBe(2)
+    expect(rejects(apply(m, 'a', { a: 'buy', item: 'heavy' }, T0))).toBe(1)
+  })
+})
+
+describe('campaign', () => {
+  it('has ten levels and sets each one up as described, ready to play', () => {
+    expect(LEVELS).toHaveLength(10)
+    LEVELS.forEach((level, i) => {
+      const m = lobby('a')
+      for (const act of levelActions(i)) expect(rejects(apply(m, 'a', act, T0))).toBe(0)
+      expect(m.phase).toBe('playing')
+      expect(m.config.campaign).toBe(i)
+      expect(m.players.filter(p => p.bot).map(p => p.bot)).toEqual(level.bots)
+      expect(m.config.map).toBe(level.config.map)
+      expect(m.config.mode ?? 'classic').toBe(level.config.mode ?? 'classic')
+      if (level.rules?.weather) expect(m.weather).toBe(level.rules.weather)
+    })
+  })
+  it('forgets the campaign level when the host changes it by hand', () => {
+    const m = lobby('a')
+    apply(m, 'a', { a: 'config', config: { campaign: 3 } }, T0)
+    apply(m, 'a', { a: 'config', config: { campaign: 99 } }, T0)
+    expect(m.config.campaign).toBe(3)
+    apply(m, 'a', { a: 'config', config: { campaign: null } }, T0)
+    expect(m.config.campaign ?? null).toBeNull()
+  })
+  it('gives stars for winning, for winning by a street, and for shooting straight', () => {
+    const p = (id: string, score: number, shots: number, hits: number) => ({ id, score, stats: { shots, hits, dmg: 0, best: 0, crates: 0 } }) as Match['players'][number]
+    expect(stars({ players: [p('a', 100, 10, 1), p('b', 300, 10, 9)] }, 'a')).toBe(0)
+    expect(stars({ players: [p('a', 310, 10, 1), p('b', 300, 10, 9)] }, 'a')).toBe(1)
+    expect(stars({ players: [p('a', 510, 10, 1), p('b', 300, 10, 9)] }, 'a')).toBe(2)
+    expect(stars({ players: [p('a', 510, 10, 4), p('b', 300, 10, 9)] }, 'a')).toBe(3)
+  })
+})
+
+describe('target range', () => {
+  function range() {
+    const m = lobby('a')
+    expect(rejects(apply(m, 'a', { a: 'config', config: { mode: 'range' } }, T0))).toBe(0)
+    expect(rejects(apply(m, 'a', { a: 'start' }, T0))).toBe(0)
+    return m
+  }
+  const targets = (m: Match) => m.world!.tanks.filter(t => t.target)
+  it('is for one player alone', () => {
+    const m = lobby('a', 'b')
+    apply(m, 'a', { a: 'config', config: { mode: 'range' } }, T0)
+    expect(rejects(apply(m, 'a', { a: 'start' }, T0))).toBe(1)
+    const solo = lobby('a')
+    expect(rejects(apply(solo, 'a', { a: 'start' }, T0))).toBe(1) // any other mode still needs two
+  })
+  it('sets out five targets on dry ground at a spread of ranges', () => {
+    const m = range()
+    expect(m.phase).toBe('playing')
+    expect(targets(m)).toHaveLength(RANGE_TARGETS)
+    const me = tank(m, 'a')
+    for (const t of targets(m)) {
+      const d = Math.hypot(t.pos.x - me.pos.x, t.pos.z - me.pos.z)
+      expect(d).toBeGreaterThan(20)
+      expect(t.pos.y).toBeGreaterThan(WATER_LEVEL)
+    }
+    expect(publicView(m, T0, false).tanks.filter(t => t.target)).toHaveLength(RANGE_TARGETS)
+  })
+  it('keeps the turn with the player after a miss and counts the shot', () => {
+    const m = range()
+    arena(m, 'a', { a: [0, 0] })
+    for (const [i, t] of targets(m).entries()) t.pos = { x: -60, y: 10, z: i * 12 }
+    apply(m, 'a', { a: 'fire', aim: slug(30) }, T0)
+    apply(m, SYSTEM, { a: 'resolved' }, T0)
+    expect(m.phase).toBe('playing')
+    expect(m.order[m.turn]).toBe('a')
+    expect(m.rangeShots).toBe(1)
+  })
+  it('scores a knocked-out target and ends the round when the last one goes, paying for shots saved', () => {
+    const m = range()
+    arena(m, 'a', { a: [0, 0] })
+    const x = landingX(m, 'a', 50)
+    for (const t of targets(m)) { t.pos = { x, y: 10, z: 0 }; t.hp = 1 }
+    const before = player(m, 'a').score
+    apply(m, 'a', { a: 'fire', aim: slug(50) }, T0)
+    apply(m, SYSTEM, { a: 'resolved' }, T0)
+    expect(targets(m).filter(t => t.alive)).toHaveLength(0)
+    expect(m.phase).toBe('shop')
+    expect(player(m, 'a').score).toBeGreaterThanOrEqual(before + RANGE_TARGETS * RANGE_TARGET_POINTS + (RANGE_SHOTS - 1) * RANGE_SHOT_BONUS)
+  })
+  it('ends the round when the shots run out', () => {
+    const m = range()
+    arena(m, 'a', { a: [0, 0] })
+    for (const [i, t] of targets(m).entries()) t.pos = { x: -60, y: 10, z: i * 12 }
+    for (let i = 0; i < RANGE_SHOTS; i++) {
+      expect(m.phase).toBe('playing')
+      apply(m, 'a', { a: 'fire', aim: slug(30) }, T0)
+      apply(m, SYSTEM, { a: 'resolved' }, T0)
+    }
+    expect(m.phase).toBe('shop')
+  })
+})
+
+describe('capture the crate', () => {
+  function flagMatch() {
+    const m = lobby('a', 'b')
+    apply(m, 'a', { a: 'config', config: { mode: 'flag' } }, T0)
+    apply(m, 'a', { a: 'start' }, T0)
+    return m
+  }
+  it('puts a prize on dry ground, remembers where everyone started, and gives fuel', () => {
+    const m = flagMatch()
+    expect(heightAt(m.world!.terrain, m.prize!.x, m.prize!.z)).toBeGreaterThan(WATER_LEVEL + 1)
+    expect(m.prize!.holder).toBeNull()
+    for (const t of m.world!.tanks) {
+      expect(m.bases![t.id]).toEqual({ x: t.pos.x, z: t.pos.z })
+      expect(t.fuel).toBeGreaterThanOrEqual(HILL_FUEL)
+    }
+    expect(publicView(m, T0, false).prize).toEqual(m.prize)
+    expect(publicView(m, T0, false).bases).toEqual(m.bases)
+  })
+  it('hands the prize to a tank that drives onto it', () => {
+    const m = flagMatch()
+    arena(m, 'a', { a: [0, 0], b: [100, 0] })
+    m.prize = { x: 4, z: 0, holder: null }
+    tank(m, 'a').fuel = 20
+    apply(m, 'a', { a: 'drive', dx: 2.5, dz: 0 }, T0)
+    expect(m.prize.holder).toBe('a')
+  })
+  it('makes a carrier who is hit drop it where they stand', () => {
+    const m = flagMatch()
+    arena(m, 'b', { a: [60, 0], b: [0, 0] })
+    tank(m, 'a').pos.x = landingX(m, 'b', 50)
+    m.prize = { x: 0, z: 0, holder: 'a' }
+    apply(m, 'b', { a: 'fire', aim: slug(50) }, T0)
+    expect(m.prize.holder).toBeNull()
+    expect(Math.hypot(m.prize.x - tank(m, 'a').pos.x, m.prize.z - tank(m, 'a').pos.z)).toBeLessThan(6)
+  })
+  it('scores when the carrier begins a turn at their own base, and sets out a new prize', () => {
+    const m = flagMatch()
+    arena(m, 'b', { a: [0, 0], b: [100, 0] })
+    m.bases = { a: { x: 3, z: 0 }, b: { x: 100, z: 0 } }
+    m.prize = { x: 0, z: 0, holder: 'a' }
+    const before = player(m, 'a').score
+    apply(m, SYSTEM, { a: 'timeout' }, T0) // a's turn begins
+    expect(player(m, 'a').score).toBe(before + CAPTURE_POINTS)
+    expect(m.prize.holder).toBeNull()
+    expect(Math.hypot(m.prize.x, m.prize.z)).toBeGreaterThan(0)
+  })
+  it('sends a bot for the prize, and home with it', () => {
+    const m = lobby('a')
+    apply(m, 'a', { a: 'config', config: { mode: 'flag' } }, T0)
+    apply(m, 'a', { a: 'addBot', skill: 2 }, T0)
+    apply(m, 'a', { a: 'start' }, T0)
+    const bot = m.players.find(p => p.bot)!.id
+    arena(m, bot, { a: [90, 90], [bot]: [0, 0] })
+    tank(m, bot).fuel = 20
+    m.bases = { a: { x: 90, z: 90 }, [bot]: { x: -40, z: 0 } }
+    m.prize = { x: 30, z: 0, holder: null }
+    expect(botDrive(m, bot)!.dx).toBeGreaterThan(1)
+    m.prize = { x: 0, z: 0, holder: bot }
+    expect(botDrive(m, bot)!.dx).toBeLessThan(-1)
+  })
+})
+
+describe('bots and buildings', () => {
+  it('lobs a shell over a tower that stands between a sharp bot and its target', () => {
+    const m = lobby('a')
+    apply(m, 'a', { a: 'addBot', skill: 3 }, T0)
+    apply(m, 'a', { a: 'start' }, T0)
+    const bot = m.players.find(p => p.bot)!.id
+    arena(m, bot, { a: [70, 0], [bot]: [0, 0] })
+    tank(m, bot).shots = 12
+    player(m, bot).ammo = { ...player(m, bot).ammo, heavy: 0, mud: 0, skipper: 0 }
+    m.world!.structs = [{ id: 1, kind: 'tower', x: 35, z: 0, y: 9, w: 6, d: 6, h: 15, hp: 60, max: 60 }]
+    const aimed = botAim(m, bot, makeRng(3))
+    resolveShot(m.world!, bot, aimed, makeRng(1))
+    expect(m.world!.structs![0].hp).toBe(60)
+    expect(aimed.elevation).toBeGreaterThanOrEqual(50)
+  })
+})
+
+describe('whole matches in every mode', () => {
+  it('plays hill, crate and bare knuckle matches to the end with bots', () => {
+    for (const [i, mode] of (['hill', 'flag', 'bare'] as const).entries()) {
+      let now = T0
+      const m = createMatch('ABCDE', 900 + i * 53)
+      apply(m, SYSTEM, { a: 'join', id: 'h', name: 'H' }, now)
+      for (let k = 0; k < 3; k++) apply(m, 'h', { a: 'addBot', skill: ((k % 3) + 1) as 1 | 2 | 3 }, now)
+      apply(m, 'h', { a: 'config', config: { mode, rounds: 3 } }, now)
+      m.players[0].bot = 2
+      apply(m, 'h', { a: 'start' }, now)
+      let guard = 0
+      while (m.phase !== 'over' && guard++ < 3000) {
+        now += 1000
+        if (m.phase === 'playing') {
+          const id = m.order[m.turn]
+          for (let s = 0; s < 6; s++) {
+            const move = m.phase === 'playing' && m.order[m.turn] === id ? botDrive(m, id) : null
+            if (!move || rejects(apply(m, id, move, now))) break
+          }
+          if (m.phase !== 'playing' || m.order[m.turn] !== id) continue
+          const fx = apply(m, id, { a: 'fire', aim: botAim(m, id, makeRng(guard * 7)) }, now)
+          if (rejects(fx)) apply(m, SYSTEM, { a: 'timeout' }, now)
+          expect(JSON.stringify(fx)).not.toMatch(/NaN|null,null/)
+        } else if (m.phase === 'resolving') apply(m, SYSTEM, { a: 'resolved' }, now)
+        else if (m.phase === 'shop') { now += 200_000; apply(m, SYSTEM, { a: 'timeout' }, now) }
+      }
+      expect(m.phase, `mode ${mode}`).toBe('over')
+      if (mode === 'flag') expect(m.prize, 'a prize is always out').toBeTruthy()
     }
   })
 })
