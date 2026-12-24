@@ -205,6 +205,12 @@ async function admin(req: Request, env: Env, url: URL, parts: string[]): Promise
       return json({ ok: true })
     }
     case 'matches': return get ? ((await may()) ? records.fetch('https://records/admin/matches') : denied()) : none()
+    // crash reports from players' browsers: a moderator may read them, an admin may clear them
+    case 'errors': {
+      if (get && parts.length === 3) return (await may()) ? records.fetch('https://records/admin/oops') : denied()
+      if (post && parts.length === 4 && parts[3] === 'clear') return (await may('cleared the crash reports', 'admin')) ? records.fetch('https://records/admin/oops/clear', { method: 'POST' }) : denied()
+      return none()
+    }
     case 'maps': {
       if (get && parts.length === 3) return (await may()) ? store.fetch('https://replays/allmaps') : denied()
       const code = id.toUpperCase()
@@ -331,6 +337,14 @@ export default {
     }
 
     // how the game is being run just now: the operator's notice, and whether guests may play
+    // a browser says the game broke on it: a few dozen an hour from one address, small, and stored without anything about who
+    if (parts[0] === 'api' && parts[1] === 'oops' && parts.length === 2 && req.method === 'POST') {
+      if (!(await allowed(env, req, 'oops', 30))) return Response.json({ error: 'too many, try later' }, { status: 429 })
+      const body = await bodyOf(req, 6000).catch(() => null)
+      if (!body) return Response.json({ error: 'bad request' }, { status: 400 })
+      const res = await env.RECORDS.get(env.RECORDS.idFromName('main')).fetch('https://records/oops', { method: 'POST', body: JSON.stringify(body) })
+      return res.ok ? json({ ok: true }) : Response.json({ error: 'bad request' }, { status: 400 })
+    }
     if (parts[0] === 'api' && parts[1] === 'status' && req.method === 'GET') return json(await accounts(env).status())
 
     // accounts: made by an admin only, so there is logging in and out here and no signing up

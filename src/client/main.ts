@@ -10,6 +10,7 @@ import { createCup, cupScreen, tablesScreen } from './ui/tables'
 import { campaignStars, dailyBest, medalsWon } from './progress'
 import './style.css'
 import { keepAwake } from './awake'
+import { watchForCrashes } from './oops'
 import { EMOTES, type ServerMsg } from '../shared/protocol'
 import { audio } from './audio'
 import { h } from './dom'
@@ -30,6 +31,7 @@ import './ui/joining.css'
 import { shopScreen } from './ui/shop'
 import './ui/theme.css'
 
+watchForCrashes()
 const canvas = document.getElementById('stage') as HTMLCanvasElement
 const ui = document.getElementById('ui')!
 const game = createGame(canvas)

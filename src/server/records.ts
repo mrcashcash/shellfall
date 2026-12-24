@@ -1,3 +1,4 @@
+import { OOPS_KEPT, tidyOops } from '../shared/oops'
 import { gainsOf, levelOf, metIn, startXp } from '../shared/level'
 import { DurableObject } from 'cloudflare:workers'
 import { isChallenge } from '../shared/daily'
@@ -28,6 +29,7 @@ export class Records extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS seats (id TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (id, n));
       CREATE TABLE IF NOT EXISTS progress (id TEXT PRIMARY KEY, xp INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS oops (key TEXT PRIMARY KEY, msg TEXT NOT NULL, stack TEXT NOT NULL, page TEXT NOT NULL, ua TEXT NOT NULL, build TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 1, first INTEGER NOT NULL, last INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS friends (id TEXT NOT NULL, other TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (id, other));
       CREATE TABLE IF NOT EXISTS met (id TEXT NOT NULL, other TEXT NOT NULL, name TEXT NOT NULL, games INTEGER NOT NULL DEFAULT 0, last INTEGER NOT NULL, PRIMARY KEY (id, other));
       CREATE INDEX IF NOT EXISTS players_rating ON players (rating DESC);
@@ -120,6 +122,17 @@ export class Records extends DurableObject<Env> {
       const xps = new Map(this.sql.exec('SELECT id, xp FROM progress').toArray().map(r => [r.id as string, r.xp as number]))
       return Response.json({ players: rows.map(p => { const xp = xps.get(p.id as string) ?? startXp(p.played as number, p.won as number); return { ...p, xp, level: levelOf(xp).level } }) })
     }
+    // a browser reports that the game broke on it. The same fault is counted, not stored again; the report names nobody
+    if (req.method === 'POST' && url.pathname === '/oops') {
+      const r = tidyOops(await req.json().catch(() => null))
+      if (!r) return new Response('bad report', { status: 400 })
+      const now = Date.now()
+      this.sql.exec('INSERT INTO oops (key, msg, stack, page, ua, build, n, first, last) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?) ON CONFLICT (key) DO UPDATE SET n = n + 1, last = excluded.last, ua = excluded.ua, build = excluded.build, page = excluded.page', r.key, r.msg, r.stack, r.page, r.ua, r.build, now, now)
+      this.sql.exec('DELETE FROM oops WHERE key NOT IN (SELECT key FROM oops ORDER BY last DESC LIMIT ?)', OOPS_KEPT)
+      return new Response('ok')
+    }
+    if (req.method === 'GET' && url.pathname === '/admin/oops') return Response.json({ errors: this.sql.exec('SELECT key, msg, stack, page, ua, build, n, first, last FROM oops ORDER BY last DESC LIMIT ?', OOPS_KEPT).toArray() })
+    if (req.method === 'POST' && url.pathname === '/admin/oops/clear') { this.sql.exec('DELETE FROM oops'); return Response.json({ ok: true }) }
     if (req.method === 'GET' && url.pathname === '/admin/matches') {
       const rows = this.sql.exec('SELECT n, at, mode, map, ranked, players FROM matches ORDER BY n DESC LIMIT 100').toArray()
         .map(m => ({ ...m, ranked: !!m.ranked, players: JSON.parse(m.players as string) as unknown }))
