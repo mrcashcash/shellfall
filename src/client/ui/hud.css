@@ -1,0 +1,123 @@
+/* The match screen: who is in it, whose turn, the wind, the gunner's controls and the rack.
+   Everything here sits over the 3D scene, so panels are small, dark and quiet until they are needed. */
+
+/* ---------- the players ---------- */
+.strip li { position: relative; grid-template-columns: auto 1fr; column-gap: 8px; align-items: center; padding: 5px 10px 6px 6px; min-width: 150px; border-radius: 12px; backdrop-filter: blur(8px); transition: border-color 0.15s, transform 0.15s; }
+.strip li:hover { border-color: rgba(243, 234, 216, 0.5); }
+.strip li .face { grid-row: 1 / span 3; width: 48px; height: 32px; object-fit: contain; filter: brightness(1.25) drop-shadow(0 2px 2px rgba(0, 0, 0, 0.5)); }
+.strip li .who, .strip li .bar, .strip li .pts { grid-column: 2; }
+.strip li .who { font-weight: 600; }
+.strip li .who .dot { display: none; }
+.strip li .bar { height: 6px; }
+.strip li .pts { font-size: 12px; }
+.strip li.now { background: rgba(255, 200, 87, 0.16); box-shadow: 0 0 0 1px var(--amber), 0 4px 14px rgba(0, 0, 0, 0.35); }
+.strip li.now::before { content: ''; position: absolute; inset-inline-start: -1px; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--amber); }
+.strip li.dead .face { filter: grayscale(1) brightness(0.7); }
+.strip li.team-total { min-width: 0; grid-template-columns: 1fr; padding: 6px 10px; }
+
+/* ---------- whose turn ---------- */
+.banner { position: relative; overflow: hidden; padding: 9px 22px 12px; border-radius: 14px; backdrop-filter: blur(10px); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35); }
+.banner .time { position: absolute; inset-inline-start: 0; bottom: 0; height: 4px; background: var(--mint); transition: width 1s linear; }
+.banner .time.low { background: var(--coral); }
+.banner.mine .time { background: var(--ink); opacity: 0.55; }
+.banner.mine .time.low { background: #b3200a; opacity: 1; }
+
+/* ---------- wind and the corner buttons ---------- */
+.wind { border-radius: 14px; padding: 6px 14px 6px 6px; backdrop-filter: blur(10px); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3); }
+.corner { gap: 5px; padding: 4px; border-radius: 12px; background: var(--glass); border: 1px solid var(--line); backdrop-filter: blur(10px); }
+.corner button.tool { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; min-width: 34px; padding: 4px 7px; border: 0; background: none; border-radius: 8px; }
+.corner button.tool:hover { background: rgba(243, 234, 216, 0.12); }
+.corner button.tool span { display: none; }
+.corner button.tool.off { position: relative; opacity: 0.5; }
+.corner button.tool.off::after { content: ''; position: absolute; left: 8px; right: 8px; top: 50%; height: 2px; border-radius: 1px; background: var(--coral); transform: rotate(-38deg); }
+
+/* ---------- the gunner's controls ---------- */
+.gunner, .rack { border-radius: 18px; padding: 14px 16px; background: rgba(21, 18, 58, 0.82); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4); }
+.gunner { gap: 8px; }
+.ctl .name { font-size: 13px; font-weight: 600; }
+.ctl output { min-width: 2.4em; }
+.ctl input[type='range'] { -webkit-appearance: none; appearance: none; height: 22px; margin: 0; padding: 0; background: none; border: 0; min-height: 0; cursor: pointer; }
+.ctl input[type='range']::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: rgba(243, 234, 216, 0.2); }
+.ctl input[type='range']::-moz-range-track { height: 6px; border-radius: 3px; background: rgba(243, 234, 216, 0.2); }
+.ctl input[type='range']::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; margin-top: -6px; border-radius: 50%; background: var(--amber); border: 2px solid var(--ink); box-shadow: 0 0 0 1px var(--amber); }
+.ctl input[type='range']::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: var(--amber); border: 2px solid var(--ink); box-shadow: 0 0 0 1px var(--amber); }
+.ctl input[type='range']:disabled { cursor: default; }
+.ctl input[type='range']:disabled::-webkit-slider-thumb { background: rgba(243, 234, 216, 0.5); box-shadow: none; }
+.ctl input[type='range']:focus-visible { outline: 2px solid var(--bone); outline-offset: 2px; border-radius: 6px; }
+.nudge { border-radius: 8px; background: rgba(243, 234, 216, 0.07); }
+
+/* ---------- the rack: readings, shells, gear, driving and the trigger ---------- */
+.rack { gap: 10px; }
+.vitals { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px 14px; align-items: end; }
+.gauge { display: grid; grid-template-columns: 1fr auto; gap: 3px 6px; align-items: baseline; font-size: 12px; }
+.gauge span:first-child { opacity: 0.7; }
+.gauge b { font: 700 17px/1 var(--display); font-variant-numeric: tabular-nums; }
+.gauge .meter, .fuel .meter { grid-column: 1 / -1; display: block; height: 6px; border-radius: 3px; background: rgba(243, 234, 216, 0.14); overflow: hidden; }
+.gauge .meter i, .fuel .meter i { display: block; height: 100%; border-radius: 3px; transition: width 0.3s; }
+.gauge.hull.ok .meter i { background: var(--mint); }
+.gauge.hull.ok b { color: var(--mint); }
+.gauge.hull.warn .meter i { background: var(--amber); }
+.gauge.hull.warn b { color: var(--amber); }
+.gauge.hull.low .meter i { background: var(--coral); }
+.gauge.hull.low b { color: var(--coral); }
+.gauge.shield .meter i { background: #6fb8ff; }
+.gauge.shield b { color: #6fb8ff; }
+.gauge.shield.none { opacity: 0.45; }
+.gauge.shield.none b { color: inherit; }
+.vitals .cash { display: grid; justify-items: end; gap: 3px; font-size: 12px; }
+.vitals .cash span { opacity: 0.7; }
+.vitals .cash b { font: 700 19px/1 var(--display); color: var(--mint); font-variant-numeric: tabular-nums; }
+.rack .kit { margin: 0; }
+.rack .kit:empty { display: none; }
+
+.weapons { gap: 6px; scrollbar-width: thin; }
+.weapons button { position: relative; grid-template-columns: 34px 1fr; grid-template-rows: auto auto; column-gap: 8px; align-items: center; justify-items: start; padding: 4px 8px 4px 4px; text-align: start; border-radius: 10px; }
+.weapons button img { grid-row: 1 / span 2; width: 34px; height: 34px; border-radius: 7px; }
+.weapons button span { align-self: end; font-size: 13px; font-weight: 600; line-height: 1.1; }
+.weapons button small { align-self: start; }
+.weapons button.on { box-shadow: 0 0 0 1px var(--amber), 0 3px 10px rgba(255, 200, 87, 0.25); }
+.about { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 10px; background: rgba(8, 6, 28, 0.35); }
+.about p { margin: 0; }
+
+.drive { gap: 10px; }
+.drive button { border-radius: 9px; }
+.fuel { flex: 1; display: grid; gap: 4px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+.fuel .meter i { background: var(--amber); }
+
+.fire { position: relative; min-height: 60px; border-radius: 14px; background: linear-gradient(180deg, #ff7a5a, #f05a3c); border-color: #ff8a6c; box-shadow: 0 5px 0 #a8351d, 0 10px 22px rgba(240, 90, 60, 0.35); transition: transform 0.06s, box-shadow 0.06s, opacity 0.2s; }
+.fire:hover:not(:disabled) { background: linear-gradient(180deg, #ff8d70, #f46a4c); }
+.fire:active:not(:disabled) { transform: translateY(3px); box-shadow: 0 2px 0 #a8351d, 0 5px 12px rgba(240, 90, 60, 0.35); }
+.fire:disabled { background: rgba(243, 234, 216, 0.14); border-color: transparent; color: rgba(243, 234, 216, 0.5); box-shadow: none; }
+.fire kbd { position: absolute; inset-inline-end: 12px; top: 50%; transform: translateY(-50%); padding: 2px 8px; border-radius: 6px; border: 1px solid rgba(21, 18, 58, 0.45); font: 600 11px/1.4 var(--body, inherit); letter-spacing: 0; opacity: 0.7; }
+.fire:disabled kbd { display: none; }
+
+/* ---------- phones: the old compact layout stays; only the gauges and the look are new ---------- */
+@media (max-width: 860px), (max-height: 520px) {
+  .strip li { min-width: 0; grid-template-columns: 1fr; padding: 3px 8px 4px; }
+  .strip li .face { display: none; }
+  .strip li .who, .strip li .bar, .strip li .pts { grid-column: 1; }
+  .strip li .who .dot { display: inline-block; }
+  .banner { padding: 5px 14px 8px; }
+  .gunner, .rack { border-radius: 14px; padding: 8px 10px; }
+  .rack { gap: 6px; }
+  .about { display: none; }
+  .vitals { grid-column: 1 / -1; grid-template-columns: 1fr 1fr auto; gap: 4px 10px; }
+  .gauge { font-size: 11px; }
+  .gauge b { font-size: 14px; }
+  .gauge .meter { height: 4px; }
+  .vitals .cash { font-size: 11px; }
+  .vitals .cash b { font-size: 15px; }
+  .rack .kit { grid-column: 1 / -1; }
+  .weapons button { grid-template-columns: 24px 1fr; column-gap: 6px; padding: 3px 6px 3px 3px; }
+  .weapons button img { width: 24px; height: 24px; }
+  .weapons button span { font-size: 12px; }
+  .fuel .meter { display: none; }
+  .fire { min-height: 46px; box-shadow: 0 3px 0 #a8351d; }
+  .fire kbd { display: none; }
+}
+@media (max-height: 520px) {
+  .rack .kit { display: none; }
+  .fire { min-height: 40px; box-shadow: none; }
+}
+@media (hover: none) { .fire kbd { display: none; } }
+@media (prefers-reduced-motion: reduce) { .banner .time { transition: none; } .fire { transition: none; } }

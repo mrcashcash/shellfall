@@ -765,4 +765,5 @@ export const en = {
   "shop.wallet": "Your cash",
   "shop.pack": "{n} in a pack",
   "shop.waiting": "{n} of {total} ready",
+  "hud.fire.hint": "Space",
 }

@@ -12,6 +12,9 @@ import { nm, t, td } from '../i18n'
 import type { Game } from '../game'
 import { grain, shotCam } from '../scene/show/setting'
 import { store } from '../store'
+import { portrait } from '../scene/portrait'
+import { turnShare, vitalTone } from '../../shared/hudBits'
+import './hud.css'
 
 export interface Hud { el: HTMLElement; /** kept outside the HUD so messages also show in the lobby and shop */ toasts: HTMLElement; update(): void; toast(text: string): void; tick(): void }
 
@@ -23,12 +26,27 @@ function svg(tag: string, attrs: Record<string, string | number>): SVGElement {
   return el
 }
 
+/** A small line drawing for a button that has no room for words. */
+function icon(d: string): SVGElement {
+  const el = svg('svg', { viewBox: '0 0 20 20', width: 18, height: 18, 'aria-hidden': 'true', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.7, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })
+  el.append(svg('path', { d }))
+  return el
+}
+const ICON = {
+  keys: 'M7.6 7.6a2.5 2.5 0 1 1 3.6 2.2c-.8.5-1.2 1-1.2 1.9M10 14.6v.2M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16z',
+  sound: 'M3 7.8h2.6L10 4.4v11.2l-4.4-3.4H3zM13.2 7.4a3.6 3.6 0 0 1 0 5.2M15.3 5.2a6.6 6.6 0 0 1 0 9.6',
+  music: 'M7.5 15.2V5l8-1.8v10M7.5 15.2a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM15.5 13.2a2 2 0 1 1-4 0 2 2 0 0 1 4 0z',
+  leave: 'M8 3.5H4.5v13H8M12.5 6.5 16 10l-3.5 3.5M16 10H8',
+}
+
 /** The in-match overlay: who is alive, whose turn, the wind, and the gunner's controls. */
 export function createHud(game: Game, leave: () => void, pick: (target: string) => void = () => {}): Hud {
   const strip = h('ul', { class: 'strip' })
   const bannerText = h('span', null)
   const clock = h('span', { class: 'clock' })
-  const banner = h('div', { class: 'banner', 'aria-live': 'polite' }, bannerText, clock)
+  // the turn's time drains along the foot of the banner
+  const timeBar = h('i', { class: 'time' })
+  const banner = h('div', { class: 'banner', 'aria-live': 'polite' }, bannerText, clock, timeBar)
 
   const arrow = svg('g', {})
   arrow.append(svg('path', { d: 'M0 -22 L9 -6 L3 -6 L3 22 L-3 22 L-3 -6 L-9 -6 Z', fill: 'currentColor' }))
@@ -79,24 +97,27 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
   const weapons = h('div', { class: 'weapons', role: 'group', 'aria-label': t('hud.shell') })
   const aboutText = h('p', null), aboutShot = picture('shell', 'slug', 'shot')
   const about = h('div', { class: 'about' }, aboutShot, aboutText)
-  const fuel = h('span', { class: 'fuel' })
+  const fuelText = h('span', null), fuelBar = h('i', null)
+  const fuel = h('span', { class: 'fuel' }, fuelText, h('span', { class: 'meter' }, fuelBar))
+  // the two readings a gunner checks every turn, as bars; the rest of the kit stays as chips
+  const vitals = h('div', { class: 'vitals' })
   const kit = h('ul', { class: 'kit', 'aria-label': t('hud.yourTank') })
   const back = h('button', { type: 'button', class: 'quiet', title: t('hud.back.key'), ...hold(() => game.drive(-1)) }, t('hud.back'))
   const fwd = h('button', { type: 'button', class: 'quiet', title: t('hud.forward.key'), ...hold(() => game.drive(1)) }, t('hud.forward'))
   const drive = h('div', { class: 'drive' }, back, fuel, fwd)
-  const fire = h('button', { type: 'button', class: 'fire', title: t('hud.fire.key'), onclick: () => game.fire() }, t('hud.fire'))
+  const fire = h('button', { type: 'button', class: 'fire', title: t('hud.fire.key'), onclick: () => game.fire() }, t('hud.fire'), h('kbd', null, t('hud.fire.hint')))
   const gear = h('div', { class: 'gear', role: 'group', 'aria-label': t('hud.gear') })
-  const rack = h('div', { class: 'rack' }, kit, weapons, about, gear, drive, fire)
+  const rack = h('div', { class: 'rack' }, vitals, kit, weapons, about, gear, drive, fire)
 
   const toasts = h('div', { class: 'toasts', 'aria-live': 'polite' })
-  const mute: HTMLButtonElement = h('button', {
-    type: 'button', class: 'quiet',
-    onclick: () => { audio.setMuted(!audio.isMuted()); mute.textContent = t(audio.isMuted() ? 'hud.sound.off' : 'hud.sound.on') },
-  }, t(audio.isMuted() ? 'hud.sound.off' : 'hud.sound.on'))
-  const tune: HTMLButtonElement = h('button', {
-    type: 'button', class: 'quiet',
-    onclick: () => { audio.setMusicOn(!audio.isMusicOn()); tune.textContent = t(audio.isMusicOn() ? 'hud.music.on' : 'hud.music.off') },
-  }, t(audio.isMusicOn() ? 'hud.music.on' : 'hud.music.off'))
+  /** a corner button: a drawing, with its words kept for the tooltip, for screen readers and for narrow screens that show them */
+  const tool = (d: string, label: string, act: () => void | Promise<void>, title = label): HTMLButtonElement =>
+    h('button', { type: 'button', class: 'quiet tool', title, 'aria-label': label, onclick: () => void act() }, icon(d), h('span', null, label))
+  const relabel = (b: HTMLButtonElement, label: string, on: boolean) => { b.lastElementChild!.textContent = label; b.title = label; b.setAttribute('aria-label', label); b.classList.toggle('off', !on) }
+  const mute: HTMLButtonElement = tool(ICON.sound, t(audio.isMuted() ? 'hud.sound.off' : 'hud.sound.on'), () => { audio.setMuted(!audio.isMuted()); relabel(mute, t(audio.isMuted() ? 'hud.sound.off' : 'hud.sound.on'), !audio.isMuted()) })
+  mute.classList.toggle('off', audio.isMuted())
+  const tune: HTMLButtonElement = tool(ICON.music, t(audio.isMusicOn() ? 'hud.music.on' : 'hud.music.off'), () => { audio.setMusicOn(!audio.isMusicOn()); relabel(tune, t(audio.isMusicOn() ? 'hud.music.on' : 'hud.music.off'), audio.isMusicOn()) })
+  tune.classList.toggle('off', !audio.isMusicOn())
   const camText = () => t(shotCam.on() ? 'help.shotcam.on' : 'help.shotcam.off')
   const cam: HTMLButtonElement = h('button', {
     type: 'button', class: 'quiet', 'aria-pressed': String(shotCam.on()),
@@ -133,7 +154,8 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
     if (e.key === 'h' || e.key === 'H' || e.key === '?') toggleHelp()
     else if (e.key === 'Escape') help.hidden = true
   })
-  const corner = h('div', { class: 'corner' }, h('button', { type: 'button', class: 'quiet', title: t('hud.keys.key'), onclick: toggleHelp }, t('hud.keys')), mute, tune, h('button', { type: 'button', class: 'quiet', onclick: async () => { if (await confirmBox(t('hud.leave.confirm'), t('hud.leave'), { cancel: t('dialog.stay'), danger: true })) leave() } }, t('hud.leave')))
+  const corner = h('div', { class: 'corner' }, tool(ICON.keys, t('hud.keys'), toggleHelp, t('hud.keys.key')), mute, tune,
+    tool(ICON.leave, t('hud.leave'), async () => { if (await confirmBox(t('hud.leave.confirm'), t('hud.leave'), { cancel: t('dialog.stay'), danger: true })) leave() }))
 
   // a few pointers on a player's first turn ever, one at a time
   // each step waits for the player to do the thing; reading the wind is the one they tick off themselves
@@ -198,10 +220,12 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
       const totals = v.config.teams ? ([0, 1] as const).map(side =>
         h('li', { class: 'team-total' }, h('span', { class: 'who' }, h('span', { class: `side side${side}` }, td(`team.${side}`))),
           h('span', { class: 'pts' }, t('hud.pts', { n: v.players.filter(p => p.team === side).reduce((sum, p) => sum + p.score, 0) })))) : []
+      const face = (body: number, color: number, paint: number) => { const src = portrait(body, color, paint); return src ? h('img', { class: 'face', src, alt: '', width: 288, height: 192 }) : null }
       strip.replaceChildren(...totals, ...v.order.map(id => {
         const p = store.player(id), unit = v.tanks.find(k => k.id === id)
         if (!p || !unit) return ''
         return h('li', { class: [id === v.turn ? 'now' : '', unit.alive ? '' : 'dead', p.connected || p.bot ? '' : 'away'].join(' '), title: t('hud.lookAt', { name: nm(p.name) }), onclick: () => game.lookAt(id) },
+          face(p.body, p.color, p.paint ?? 0),
           h('span', { class: 'who' }, h('span', { class: 'dot', style: `background:${css(p.color)}` }), h('bdi', null, p.name), id === store.you ? h('span', { class: 'you' }, t('hud.you')) : '',
             v.config.teams && p.team !== undefined ? h('span', { class: `side side${p.team}`, title: td(`team.${p.team}`) }, td(`team.${p.team}.short`)) : null),
           h('span', { class: 'bar' }, h('i', { style: `width:${unit.alive ? Math.min(100, (unit.hp * 100) / (unit.max ?? 100)) : 0}%;background:${css(p.color)}` })),
@@ -260,17 +284,23 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
       }, picture('gear', id, 'thumb'), t(`item.${id}.name`), h('small', null, ` ${me!.items[id]}`))))
       if (me && tank) {
         const chip = (label: string, value: string, on: boolean) => h('li', { class: on ? '' : 'none' }, h('span', null, label), h('b', null, value))
+        const max = tank.max ?? 100, hp = Math.max(0, Math.round(tank.hp))
+        const gauge = (cls: string, label: string, value: number, share: number) => h('div', { class: 'gauge ' + cls },
+          h('span', null, label), h('b', null, String(value)), h('span', { class: 'meter' }, h('i', { style: `width:${Math.max(0, Math.min(100, share))}%` })))
+        vitals.replaceChildren(
+          gauge('hull ' + vitalTone(hp, max), t('kit.hull'), hp, (hp * 100) / max),
+          gauge('shield' + (tank.shield > 0 ? '' : ' none'), t('kit.shield'), Math.round(tank.shield), tank.shield),
+          h('div', { class: 'cash' }, h('span', null, t('kit.cash')), h('b', null, `$${me.money.toLocaleString('en-US')}`)),
+        )
         kit.replaceChildren(
-          chip(t('kit.hull'), String(Math.max(0, Math.round(tank.hp))), tank.hp > 30),
-          chip(t('kit.shield'), String(Math.round(tank.shield)), tank.shield > 0),
           chip(t('kit.chutes'), String(tank.chutes), tank.chutes > 0),
           chip(t('kit.repair'), String(me.items.repair), me.items.repair > 0),
-          chip(t('kit.cash'), `$${me.money}`, true),
           ...UPGRADE_IDS.filter(id => (me.upgrades?.[id] ?? 0) > 0).map(id => chip(t(`upgrade.${id}.name`), String(me.upgrades![id]), true)),
         )
       }
       const f = tank ? Math.floor(tank.fuel) : 0
-      fuel.textContent = f > 0 ? t('hud.fuel', { n: f }) : t('hud.noFuel')
+      fuelText.textContent = f > 0 ? t('hud.fuel', { n: f }) : t('hud.noFuel')
+      fuelBar.style.width = `${Math.min(100, f)}%`
       back.disabled = fwd.disabled = !can || f < 2
       fire.disabled = !can
       rack.hidden = gunner.hidden = !me || !tank
@@ -282,6 +312,9 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
       const s = store.secondsLeft()
       clock.textContent = v.phase === 'playing' && !game.busy() ? t('unit.secs', { n: s }) : ''
       clock.classList.toggle('low', s <= 5)
+      const ticking = v.phase === 'playing' && !game.busy()
+      timeBar.style.width = `${ticking ? turnShare(s, v.config.turnSecs) : 0}%`
+      timeBar.classList.toggle('low', s <= 5)
       if (v.phase === 'playing' && v.turn === store.you && s !== lastSecond && s <= 5 && s > 0) audio.tick()
       lastSecond = s
       const force = Math.hypot(v.wind.x, v.wind.z)

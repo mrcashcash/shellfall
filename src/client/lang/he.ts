@@ -914,4 +914,5 @@ export const he: Record<keyof typeof en, string> = {
   "shop.wallet": "הכסף שלך",
   "shop.pack": "{n} בחבילה",
   "shop.waiting": "{n} מתוך {total} מוכנים",
+  "hud.fire.hint": "רווח",
 }
