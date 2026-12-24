@@ -130,11 +130,32 @@ export function editorScreen(game: Game, canvas: HTMLCanvasElement, act: { back(
   const share: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', onclick: async () => {
     share.disabled = true
     try {
-      const r = (await (await fetch('/api/maps', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: token(), data: encodeMap(terrain.h) }) })).json()) as { code?: string }
-      say(r.code ? t('editor.shared', { code: r.code }) : t('editor.share.failed'))
+      const r = (await (await fetch('/api/maps', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: token(), data: encodeMap(terrain.h), ...(listIt.checked ? { name: name.value } : {}) }) })).json()) as { code?: string; listed?: boolean }
+      say(r.code ? t(r.listed ? 'editor.shared.listed' : listIt.checked ? 'editor.shared.unlisted' : 'editor.shared', { code: r.code }) : t('editor.share.failed'))
     } catch { say(t('editor.share.failed')) }
     share.disabled = false
   } }, t('editor.share'))
+  const listIt = h('input', { type: 'checkbox' }) as HTMLInputElement
+  // maps other people chose to list: open one, say you like it, or report it
+  const shelf = h('div', { class: 'shelf', hidden: true })
+  let sort: 'new' | 'liked' = 'new'
+  const vote = (code: string, kind: 'like' | 'report') => fetch(`/api/maps/${code}/${kind}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: token() }) })
+  async function loadShelf(): Promise<void> {
+    try {
+      const maps = ((await (await fetch(`/api/maps?sort=${sort}`)).json()) as { maps?: { code: string; name: string; likes: number }[] }).maps ?? []
+      shelf.replaceChildren(
+        h('div', { class: 'row' }, (['new', 'liked'] as const).map(s => h('button', { type: 'button', class: s === sort ? 'quiet on' : 'quiet', onclick: () => { sort = s; void loadShelf() } }, t(`editor.shelf.${s}`)))),
+        maps.length === 0 ? h('p', { class: 'note' }, t('editor.shelf.empty')) : h('ul', null, maps.map(m => {
+          const likes = h('span', null, String(m.likes))
+          return h('li', null, h('bdi', null, m.name),
+            h('span', { class: 'row' },
+              h('button', { type: 'button', class: 'quiet', onclick: () => { codeBox.value = m.code; openCode.click() } }, t('editor.shelf.open')),
+              h('button', { type: 'button', class: 'quiet', onclick: async () => { const r = (await (await vote(m.code, 'like')).json().catch(() => ({}))) as { likes?: number }; if (typeof r.likes === 'number') likes.textContent = String(r.likes) } }, t('editor.shelf.like'), ' ', likes),
+              h('button', { type: 'button', class: 'link', onclick: async (e: Event) => { await vote(m.code, 'report'); (e.target as HTMLButtonElement).disabled = true; say(t('editor.shelf.reported')) } }, t('editor.shelf.report'))))
+        })))
+    } catch { shelf.replaceChildren(h('p', { class: 'note' }, t('editor.share.failed'))) }
+  }
+  const browse = h('button', { type: 'button', class: 'quiet', onclick: () => { shelf.hidden = !shelf.hidden; if (!shelf.hidden) void loadShelf() } }, t('editor.shelf'))
   const codeBox = h('input', { id: 'ed-code', maxlength: '8', autocomplete: 'off', dir: 'ltr', spellcheck: 'false' }) as HTMLInputElement
   const openCode: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', onclick: async () => {
     const code = codeBox.value.trim().toUpperCase()
@@ -157,7 +178,10 @@ export function editorScreen(game: Game, canvas: HTMLCanvasElement, act: { back(
     h('label', { for: 'ed-from' }, t('editor.from')), h('div', { class: 'row' }, from, fresh),
     h('label', { for: 'ed-name' }, t('editor.name')), h('div', { class: 'row' }, name, save),
     list,
+    h('label', { class: 'pick check' }, listIt, ' ', t('editor.listIt')),
     share,
+    browse,
+    shelf,
     h('label', { for: 'ed-code' }, t('editor.code')), h('div', { class: 'row' }, codeBox, openCode),
     h('button', { type: 'button', class: 'primary', onclick: () => { close(); act.play(encodeMap(terrain.h)) } }, t('editor.play')),
     h('button', { type: 'button', class: 'quiet', onclick: () => {

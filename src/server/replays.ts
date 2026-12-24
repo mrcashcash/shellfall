@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import { MAX_REPLAY_CHARS, REPLAY_CODE, admitReplay } from '../shared/replay'
-import { admitMap, decodeMap, type SharedMap } from '../shared/custommap'
+import { admitMap, decodeMap, mapName, publicMaps, vote, type SharedMap } from '../shared/custommap'
 import { hit, prune } from '../shared/limit'
 import type { Env } from './index'
 
@@ -17,6 +17,10 @@ export class Replays extends DurableObject<Env> {
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url)
     const code = url.searchParams.get('code') ?? ''
+    // the maps their makers listed for everyone
+    if (url.pathname === '/maps' && req.method === 'GET') {
+      return Response.json({ maps: publicMaps((await this.ctx.storage.get<SharedMap[]>('mapindex')) ?? [], url.searchParams.get('sort') === 'liked' ? 'liked' : 'new') })
+    }
     // a counter others ask before letting the public make something: so many per key per hour. Kept in memory only
     if (url.pathname === '/allow') {
       const key = url.searchParams.get('key') ?? '', r = hit(this.hits.get(key) ?? [], Date.now(), Number(url.searchParams.get('max')) || 1, 3600_000)
@@ -33,14 +37,31 @@ export class Replays extends DurableObject<Env> {
       if (!decodeMap(text)) return new Response('not a map', { status: 400 })
       const owner = url.searchParams.get('owner') ?? ''
       if (!/^[0-9a-f]{16}$/.test(owner)) return new Response('who is sharing?', { status: 400 })
-      const { index, dropped, refused } = admitMap((await this.ctx.storage.get<SharedMap[]>('mapindex')) ?? [], owner, code, Date.now())
+      // a name means its maker wants it on the list for everyone
+      const { index, dropped, refused } = admitMap((await this.ctx.storage.get<SharedMap[]>('mapindex')) ?? [], owner, code, Date.now(), undefined, mapName(url.searchParams.get('name')) ?? undefined)
       if (refused) return new Response('full', { status: 507 })
       // one transaction, so the index never names a map that is gone or forgets one that is still stored
       await this.ctx.storage.transaction(async txn => {
-        if (dropped.length) await txn.delete(dropped.slice(0, 128).map(c => `m:${c}`))
+        if (dropped.length) await txn.delete(dropped.slice(0, 40).flatMap(c => [`m:${c}`, `l:${c}`, `r:${c}`]))
         await txn.put({ [`m:${code}`]: text, mapindex: index })
       })
       return new Response('ok')
+    }
+    // a like or a report on a listed map: one a person
+    if (url.pathname === '/vote' && req.method === 'POST') {
+      const kind = url.searchParams.get('kind') === 'report' ? 'report' : 'like', who = url.searchParams.get('who') ?? ''
+      if (!/^[0-9a-f]{16}$/.test(who)) return new Response('who is voting?', { status: 400 })
+      const index = (await this.ctx.storage.get<SharedMap[]>('mapindex')) ?? []
+      const map = index.find(m => m.code === code && m.name)
+      if (!map) return new Response('no such map', { status: 404 })
+      const key = `${kind === 'like' ? 'l' : 'r'}:${code}`
+      const { voters, added } = vote((await this.ctx.storage.get<string[]>(key)) ?? [], who)
+      if (added) {
+        if (kind === 'like') map.likes = voters.length
+        else map.reports = voters.length
+        await this.ctx.storage.put({ [key]: voters, mapindex: index })
+      }
+      return Response.json({ likes: map.likes ?? 0 })
     }
     if (url.pathname === '/getmap' && req.method === 'GET') {
       const text = await this.ctx.storage.get<string>(`m:${code}`)

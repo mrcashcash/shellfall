@@ -546,3 +546,19 @@ aside.side > *, .cup-in > * { min-width: 0; }
 aside.side .table-body { overflow-x: auto; }
 .help .close { float: inline-end; }
 @media (max-width: 520px) { .strip li .you { display: none; } }
+.picks { position: absolute; inset-inline-start: var(--pad); bottom: var(--pad); max-width: min(320px, 80vw); padding: 10px 12px; border-radius: 10px; background: rgba(20, 18, 44, 0.86); border: 1px solid var(--line); pointer-events: auto; font-size: 14px; }
+.picks[hidden] { display: none; }
+.picks p { margin: 0 0 6px; }
+.picks .row { display: flex; flex-wrap: wrap; gap: 6px; }
+.picks ol { margin: 6px 0 0; padding-inline-start: 20px; font-size: 13px; opacity: 0.9; }
+.editor .shelf ul { list-style: none; margin: 6px 0 0; padding: 0; max-height: 180px; overflow-y: auto; }
+.editor .shelf li { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 4px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.editor .shelf[hidden] { display: none; }
+aside.side.privacy h2 { margin: 10px 0 2px; font-size: 15px; }
+aside.side.privacy p { margin: 0; font-size: 14px; line-height: 1.5; max-width: 62ch; }
+
+/* kill cam: the shot that knocked you out, shown once more from the shooter's side */
+body.killcam::before, body.killcam::after { height: 11vh; }
+body.killcam .hud { opacity: 0; }
+#ui > .killcam-bar { position: absolute; left: 50%; bottom: calc(11vh + 18px); transform: translateX(-50%); width: max-content; max-width: 92vw; padding-block: 8px; padding-inline: 18px 10px; display: flex; align-items: center; gap: 14px; background: var(--glass); border: 1px solid var(--line); border-radius: 14px; backdrop-filter: blur(10px); pointer-events: auto; z-index: 5; }
+.killcam-bar p { margin: 0; font-weight: 600; overflow-wrap: anywhere; }

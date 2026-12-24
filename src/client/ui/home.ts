@@ -21,6 +21,7 @@ export interface HomeActions {
   editor(): void
   /** the record books */
   tables(): void
+  privacy(): void
   /** start a tournament and go to its page */
   cup(name: string): Promise<string | null>
   /** alone on the target range */
@@ -152,6 +153,7 @@ export function homeScreen(act: HomeActions, invited: string | null, notice: str
       h('button', { type: 'button', class: 'quiet', onclick: () => act.editor() }, t('home.editor')),
       cupBtn,
       h('button', { type: 'button', class: 'quiet', onclick: () => act.tables() }, t('home.tables')),
+      h('button', { type: 'button', class: 'link', onclick: () => act.privacy() }, t('privacy.title')),
       err,
       levels,
     ),

@@ -167,6 +167,9 @@ export interface Match {
   nextWind?: Vec3
   mines: Mine[]
   nextMine: number
+  /** who each watcher has named to win this round, and the points watchers have for right calls. Worth nothing: a pastime for those waiting */
+  picks?: Record<string, string>
+  watchers?: Record<string, { name: string; points: number }>
   /** when the turn would have ended, had its player not dropped: given back if they return in time */
   turnWas?: number
   /** the side that won the last round, in a team match */
@@ -183,6 +186,7 @@ export type Action =
   | { a: 'use'; item: GearId; x?: number; z?: number }
   | { a: 'map'; data: string | null }
   | { a: 'seed'; allow: string[]; tournament: { code: string; round: number; slot: number } }
+  | { a: 'pick'; target: string; name?: string }
   | { a: 'config'; config: Partial<Config> } | { a: 'addBot'; skill: 1 | 2 | 3 } | { a: 'kick'; target: string }
   | { a: 'start' } | { a: 'aim'; aim: Aim } | { a: 'drive'; dx: number; dz: number } | { a: 'fire'; aim: Aim }
   | { a: 'buy'; item: WeaponId | ItemId | UpgradeId } | { a: 'ready' } | { a: 'timeout' } | { a: 'resolved' } | { a: 'rematch' }
@@ -197,6 +201,11 @@ export type Effect =
 
 export interface MatchView {
   code: string
+  /** tallies of those watching, best first; their own call this round; and whether a call can still be made */
+  watchers?: { name: string; points: number }[]
+  picked?: string
+  picks?: Record<string, string>
+  pickOpen?: boolean
   phase: Phase
   config: Config
   hostId: string
@@ -255,6 +264,12 @@ export function publicView(m: Match, now: number, withTerrain: boolean, viewer?:
     now, fires: m.fires.map(f => f.cells), fields: m.fields ?? [], structs: m.world?.structs ?? [], weather: m.weather ?? 'clear', bolt: m.bolt ?? null, ...(m.hill ? { hill: m.hill } : {}), ...(m.prize ? { prize: m.prize, bases: m.bases } : {}), ...(m.config.mode === 'range' ? { rangeShots: m.rangeShots ?? 0 } : {}), ready: m.ready, lastSurvivor: m.lastSurvivor,
     crates: m.world ? (m.crates ?? []).map(c => ({ ...c, y: heightAt(m.world!.terrain, c.x, c.z) })) : [],
     nextWind: m.nextWind ?? null, water: m.world?.water ?? WATER_LEVEL, mines: minesFor(m, viewer), lastTeam: m.lastTeam ?? null,
+    // each watcher sees their own call only; the tallies are for all
+    ...(m.watchers && Object.keys(m.watchers).length ? { watchers: Object.values(m.watchers).sort((a, b) => b.points - a.points) } : {}),
+    ...(viewer && m.picks?.[viewer] ? { picked: m.picks[viewer] } : {}),
+    // state goes to everyone as one message, so the calls travel with it; nothing rides on them, so nothing is lost by their being seen
+    ...(m.picks && Object.keys(m.picks).length ? { picks: m.picks } : {}),
+    pickOpen: m.phase === 'playing' && (m.turnsThisRound ?? 0) <= 1,
   }
   if (withTerrain && m.world) v.terrain = Array.from(m.world.terrain.h, h => Math.round(h * 100) / 100)
   return v
@@ -570,6 +585,19 @@ function startRound(m: Match, now: number, fx: Effect[]): void {
   fx.push({ e: 'state', terrain: true })
 }
 
+/** how many watchers' tallies a room keeps */
+const MAX_WATCHER_TALLIES = 30
+
+/** Round over: every watcher who named the last tank standing (or its side) gets a point, and the calls are wiped. */
+export function settlePicks(m: Match): void {
+  const side = (id: string) => playerOf(m, id)?.team
+  for (const [who, target] of Object.entries(m.picks ?? {})) {
+    const right = m.lastSurvivor === target || (m.config.teams && m.lastTeam != null && side(target) === m.lastTeam)
+    if (right && m.watchers?.[who]) m.watchers[who].points++
+  }
+  m.picks = {}
+}
+
 function endRound(m: Match, now: number, fx: Effect[]): void {
   const alive = living(m)
   for (const t of m.world!.tanks) {
@@ -595,6 +623,7 @@ function endRound(m: Match, now: number, fx: Effect[]): void {
     const p = playerOf(m, alive[0].id)
     if (p) p.score += RANGE_SHOT_BONUS * Math.max(0, RANGE_SHOTS - (m.rangeShots ?? 0))
   }
+  settlePicks(m)
   const ranked = [...m.players].sort((a, b) => b.score - a.score)
   ranked.forEach((p, place) => {
     p.money += ROUND_STIPEND + CATCH_UP * Math.min(4, place)
@@ -752,6 +781,23 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
   if (m.config.tournament && ['config', 'addBot', 'kick', 'map', 'rematch', 'start'].includes(action.a) && !sys) return 'not in a tournament match'
 
   switch (action.a) {
+    case 'pick': {
+      // someone watching names the round's winner: once, before the first shot, for a point that buys nothing
+      if (sys || me) return 'only for those watching'
+      if (m.phase !== 'playing' || (m.turnsThisRound ?? 0) > 1) return 'the round is under way'
+      if (m.picks?.[by]) return 'already chosen'
+      const target = m.world?.tanks.find(t => t.id === action.target && t.alive && !t.decoy && !t.target)
+      if (!target || !playerOf(m, target.id)) return 'no such tank'
+      const tallies = (m.watchers ??= {})
+      if (!tallies[by]) {
+        if (Object.keys(tallies).length >= MAX_WATCHER_TALLIES) return 'the watcher list is full'
+        const name = (typeof action.name === 'string' ? action.name : '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 16) || 'Watcher'
+        tallies[by] = { name, points: 0 }
+      }
+      (m.picks ??= {})[by] = target.id
+      fx.push({ e: 'state' })
+      return null
+    }
     case 'seed': {
       // the server makes a fresh room into one duel of a tournament, for two named players
       if (!sys || !inLobby || m.players.length > 0 || m.config.tournament) return 'not allowed'

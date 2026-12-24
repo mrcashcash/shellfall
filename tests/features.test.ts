@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { CAPTURE_POINTS, RANGE_SHOTS, RANGE_SHOT_BONUS, RANGE_TARGETS, RANGE_TARGET_POINTS, HILL_FUEL, HILL_POINTS, IDLE_TURN_SECS, SEAT_HOLD_MS, GRAVITY, KILL_BONUS, MAX_SPEED, SEA_RISE, START_MONEY, SUDDEN_DEATH_CYCLES, SURVIVE_BONUS, WATER_LEVEL, WIND_MAX } from '../src/shared/constants'
 import { botAim, botBanter, botDrive, botGear } from '../src/shared/bot'
 import { LEVELS, levelActions, stars } from '../src/shared/campaign'
-import { MAPS, SYSTEM, apply, createMatch, publicView, type Effect, type Match } from '../src/shared/match'
+import { MAPS, SYSTEM, apply, createMatch, publicView, settlePicks, type Effect, type Match } from '../src/shared/match'
 import { makeRng } from '../src/shared/rng'
 import { muzzle, resolveShot, type World } from '../src/shared/sim'
 import { flatTerrain, generateTerrain, heightAt } from '../src/shared/terrain'
@@ -1239,5 +1239,45 @@ describe('friendly fire rule', () => {
     apply(solo, 'a', { a: 'config', config: { rules: { friendly: 'off' } as never } }, T0)
     apply(solo, 'a', { a: 'start' }, T0)
     expect(solo.world!.sides).toBeUndefined()
+  })
+})
+
+describe('spectator predictions', () => {
+  const watched = () => {
+    const m = started('a', 'b')
+    arena(m, 'a', { a: [0, 0], b: [60, 0] })
+    return m
+  }
+  const reject = (fx: Effect[]) => (fx.some(e => e.e === 'reject') ? 'refused' : null)
+  it('lets someone watching name the round winner once, before the first shot', () => {
+    const m = watched()
+    expect(reject(apply(m, 'w', { a: 'pick', target: 'a', name: 'Wendy' }, T0))).toBeNull()
+    expect(publicView(m, T0, false, 'w').picked).toBe('a')
+    expect(publicView(m, T0, false, 'a').picked ?? null).toBeNull()
+    expect(reject(apply(m, 'w', { a: 'pick', target: 'b', name: 'Wendy' }, T0))).not.toBeNull()
+    expect(reject(apply(m, 'a', { a: 'pick', target: 'a', name: 'A' }, T0))).not.toBeNull()
+    expect(reject(apply(m, 'x', { a: 'pick', target: 'nobody', name: 'X' }, T0))).not.toBeNull()
+    // the first turn is over: too late
+    m.turnsThisRound = 2
+    expect(reject(apply(m, 'y', { a: 'pick', target: 'a', name: 'Y' }, T0))).not.toBeNull()
+  })
+  it('gives a point for a right call and nothing for a wrong one, and starts afresh next round', () => {
+    const m = watched()
+    apply(m, 'w', { a: 'pick', target: 'a', name: 'Wendy' }, T0)
+    apply(m, 'v', { a: 'pick', target: 'b', name: 'Vic' }, T0)
+    m.lastSurvivor = 'a'
+    settlePicks(m)
+    const list = publicView(m, T0, false).watchers!
+    expect(list.find(k => k.name === 'Wendy')!.points).toBe(1)
+    expect(list.find(k => k.name === 'Vic')!.points).toBe(0)
+    expect(publicView(m, T0, false, 'w').picked ?? null).toBeNull()
+  })
+  it('keeps the list of watchers short and their names clean', () => {
+    const m = watched()
+    for (let i = 0; i < 60; i++) apply(m, 'w' + i, { a: 'pick', target: 'a', name: 'N\u0000ame' + 'x'.repeat(50) }, T0)
+    const list = publicView(m, T0, false).watchers!
+    expect(list.length).toBeLessThanOrEqual(30)
+    expect(list[0].name.length).toBeLessThanOrEqual(16)
+    expect(list[0].name).not.toMatch(/[\u0000-\u001f]/)
   })
 })

@@ -196,3 +196,37 @@ describe('connections are charged to the address they come from', () => {
     expect(mayConnect(held, 'c', 4, 5)).toBe(false)
   })
 })
+
+describe('community maps', () => {
+  const base = { owner: 'o', at: 1 }
+  it('shows only maps their makers chose to list, and hides one that enough people reported', async () => {
+    const { publicMaps, REPORTS_TO_HIDE } = await import('../src/shared/custommap')
+    const index = [
+      { ...base, code: 'PRIVATE1' },
+      { ...base, code: 'LISTED01', name: 'Twin peaks', likes: 2, at: 5 },
+      { ...base, code: 'REPORTED', name: 'Bad one', reports: REPORTS_TO_HIDE },
+      { ...base, code: 'LISTED02', name: 'Bowl', likes: 9, at: 3 },
+    ]
+    expect(publicMaps(index, 'new').map(m => m.code)).toEqual(['LISTED01', 'LISTED02'])
+    expect(publicMaps(index, 'liked').map(m => m.code)).toEqual(['LISTED02', 'LISTED01'])
+    expect(publicMaps(index, 'new')[0]).toEqual({ code: 'LISTED01', name: 'Twin peaks', likes: 2, at: 5 })
+  })
+  it('counts one vote a person, however often they press', async () => {
+    const { vote } = await import('../src/shared/custommap')
+    const a = vote([], 'ann')
+    expect(a).toEqual({ voters: ['ann'], added: true })
+    expect(vote(a.voters, 'ann')).toEqual({ voters: ['ann'], added: false })
+    expect(vote(a.voters, 'bob').voters).toEqual(['ann', 'bob'])
+  })
+  it('stops counting when the list of voters is full, rather than growing for ever', async () => {
+    const { vote } = await import('../src/shared/custommap')
+    expect(vote(['a', 'b'], 'c', 2)).toEqual({ voters: ['a', 'b'], added: false })
+  })
+  it('keeps a map name short and plain, and refuses one with nothing in it', async () => {
+    const { mapName } = await import('../src/shared/custommap')
+    expect(mapName('  Twin   peaks!! <b> ')).toBe('Twin peaks b')
+    expect(mapName('x'.repeat(80))!.length).toBe(24)
+    expect(mapName('   ')).toBeNull()
+    expect(mapName(42)).toBeNull()
+  })
+})

@@ -1,4 +1,5 @@
-import { MAP_CHARS } from '../shared/custommap'
+import { MAP_CHARS, mapName } from '../shared/custommap'
+import { publicName } from './core'
 import { netKey } from '../shared/limit'
 import { REPLAY_CODE, randomReplayCode } from '../shared/replay'
 import { Directory } from './directory'
@@ -94,15 +95,29 @@ export default {
       const store = env.REPLAYS.get(env.REPLAYS.idFromName('main'))
       if (req.method === 'POST' && parts.length === 2) {
         // a shared map has an owner (each may keep a few) and uploads are counted per address
-        const body = (await req.json().catch(() => null)) as { token?: unknown; data?: unknown } | null
+        const body = (await req.json().catch(() => null)) as { token?: unknown; data?: unknown; name?: unknown } | null
         if (!body || typeof body.token !== 'string' || body.token.length < 16 || body.token.length > 64) return Response.json({ error: 'bad request' }, { status: 400 })
         if (typeof body.data !== 'string' || body.data.length !== MAP_CHARS) return Response.json({ error: 'that is not a map' }, { status: 400 })
         if (!(await allowed(env, req, 'map', 10))) return Response.json({ error: 'too many, try later' }, { status: 429 })
         const code = randomReplayCode()
-        const res = await store.fetch(`https://replays/putmap?code=${code}&owner=${await playerId(body.token)}`, { method: 'POST', body: body.data })
-        return res.ok ? Response.json({ code }) : Response.json({ error: res.status === 507 ? 'no room for more maps' : 'that is not a map' }, { status: res.status === 507 ? 507 : 400 })
+        // a name lists the map for everyone to browse; one the name filter dislikes is shared by code only
+        const raw = typeof body.name === 'string' ? body.name.slice(0, 80) : '', named = mapName(raw)
+        // judged as typed, before the punctuation is taken out, so a link cannot slip through as plain words
+        const listed = named && publicName(raw) === raw && publicName(named) === named ? named : null
+        const res = await store.fetch(`https://replays/putmap?code=${code}&owner=${await playerId(body.token)}${listed ? `&name=${encodeURIComponent(listed)}` : ''}`, { method: 'POST', body: body.data })
+        return res.ok ? Response.json({ code, listed: !!listed }) : Response.json({ error: res.status === 507 ? 'no room for more maps' : 'that is not a map' }, { status: res.status === 507 ? 507 : 400 })
       }
+      if (req.method === 'GET' && parts.length === 2) return store.fetch(`https://replays/maps?sort=${url.searchParams.get('sort') === 'liked' ? 'liked' : 'new'}`)
       const code = (parts[2] ?? '').toUpperCase()
+      if (req.method === 'POST' && parts.length === 4 && (parts[3] === 'like' || parts[3] === 'report') && REPLAY_CODE.test(code)) {
+        const body = (await req.json().catch(() => null)) as { token?: unknown } | null
+        if (!body || typeof body.token !== 'string' || body.token.length < 16 || body.token.length > 64) return Response.json({ error: 'bad request' }, { status: 400 })
+        if (!(await allowed(env, req, 'vote', 60))) return Response.json({ error: 'too many, try later' }, { status: 429 })
+        // a browser can make itself a new key whenever it likes, so a vote is counted by the network it comes from: one a map per address
+        const voter = await playerId(`vote:${netKey(req.headers.get('cf-connecting-ip') ?? 'local')}`)
+        const res = await store.fetch(`https://replays/vote?code=${code}&kind=${parts[3]}&who=${voter}`, { method: 'POST' })
+        return res.ok ? res : Response.json({ error: 'no such map' }, { status: 404 })
+      }
       if (req.method !== 'GET' || parts.length !== 3 || !REPLAY_CODE.test(code)) return Response.json({ error: 'no such map' }, { status: 404 })
       const res = await store.fetch(`https://replays/getmap?code=${code}`)
       return res.ok ? res : Response.json({ error: 'no such map' }, { status: 404 })

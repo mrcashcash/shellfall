@@ -20,7 +20,7 @@ function svg(tag: string, attrs: Record<string, string | number>): SVGElement {
 }
 
 /** The in-match overlay: who is alive, whose turn, the wind, and the gunner's controls. */
-export function createHud(game: Game, leave: () => void): Hud {
+export function createHud(game: Game, leave: () => void, pick: (target: string) => void = () => {}): Hud {
   const strip = h('ul', { class: 'strip' })
   const bannerText = h('span', null)
   const clock = h('span', { class: 'clock' })
@@ -133,7 +133,10 @@ export function createHud(game: Game, leave: () => void): Hud {
         h('button', { type: 'button', class: 'quiet', onclick: () => { tip++; stepFrom = snap(); if (tip >= TIPS.length) endTips(); else hud.update() } }, t('tip.next')))))
 
   const watchNote = h('p', { class: 'watch-note', hidden: true }, t('hud.watchNote'))
-  const el = h('div', { class: 'hud' }, watchNote, h('div', { class: 'topbar' }, strip, banner, h('div', { class: 'topright' }, wind, corner)), h('div', { class: 'deck' }, gunner, rack), help, coach)
+  // for those watching: call the round's winner before the first shot, for points that buy nothing
+  const picks = h('div', { class: 'picks', hidden: true })
+  let picksKey = ''
+  const el = h('div', { class: 'hud' }, watchNote, picks, h('div', { class: 'topbar' }, strip, banner, h('div', { class: 'topright' }, wind, corner)), h('div', { class: 'deck' }, gunner, rack), help, coach)
   let weaponKey = ''
   let lastSecond = -1
 
@@ -154,6 +157,22 @@ export function createHud(game: Game, leave: () => void): Hud {
       const watching = !store.me()
       el.classList.toggle('watching', watching)
       watchNote.hidden = !watching
+      picks.hidden = !watching
+      if (watching) {
+        const alive = v.tanks.filter(k => k.alive && !k.decoy && !k.target && store.player(k.id))
+        const called = v.picks?.[store.you ?? ''] ?? v.picked
+        const key = JSON.stringify([v.round, v.pickOpen, called, alive.map(k => k.id), v.watchers])
+        if (key !== picksKey) {
+          picksKey = key
+          const mine = called ? store.player(called)?.name : null
+          picks.replaceChildren(
+            mine ? h('p', null, t('picks.mine', { name: nm(mine) }))
+              : v.pickOpen ? h('div', null, h('p', null, t('picks.ask')), h('div', { class: 'row' }, alive.map(k => h('button', { type: 'button', class: 'quiet', onclick: () => pick(k.id) }, h('bdi', null, store.player(k.id)!.name)))))
+              : h('p', null, t('picks.closed')),
+            v.watchers?.length ? h('ol', null, v.watchers.slice(0, 5).map(w => h('li', null, h('bdi', null, w.name), ' ', t('picks.points', { n: w.points })))) : '',
+          )
+        }
+      }
 
       // in a team match the two sides' totals lead the list
       const totals = v.config.teams ? ([0, 1] as const).map(side =>

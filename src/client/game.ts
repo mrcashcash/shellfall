@@ -10,6 +10,8 @@ import { WEAPONS } from '../shared/weapons'
 import { audio } from './audio'
 // many things here are called `t` (a tank), so the dictionary lookup goes by another name
 import { crateText, nm, t as say, td } from './i18n'
+import { h } from './dom'
+import { KILLCAM_TAIL, planKillCam, type KillCamPlan } from './killcam'
 import type { Link } from './net'
 import { createCameraRig } from './scene/camera'
 import { createEffects } from './scene/effects'
@@ -24,7 +26,7 @@ import { attachTouchAim } from './touchAim'
 
 type PathEvent = Extract<SimEvent, { k: 'path' }>
 interface Flying { ev: PathEvent; obj: THREE.Object3D; prev: THREE.Vector3; whistled: boolean }
-interface Playback { events: SimEvent[]; idx: number; time: number; end: number; flying: Flying[]; done: () => void; pickups: Pickup[]; final: boolean; /** a second showing: pictures and sound only, nothing changes */ replay?: boolean }
+interface Playback { events: SimEvent[]; idx: number; time: number; end: number; flying: Flying[]; done: () => void; pickups: Pickup[]; final: boolean; /** a second showing: pictures and sound only, nothing changes */ replay?: boolean; /** shot seconds per real second, for a second showing */ speed?: number; /** a kill cam: the view rides with the shell */ cam?: boolean }
 interface Unit { wreck?: boolean; lamp?: THREE.SpotLight; model: TankModel; fall: { from: number; to: number; age: number; span: number } | null }
 
 export interface Game {
@@ -460,7 +462,11 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         if (e.shooter === store.you) keepTrace(e.events)
         skipped = false
         await run(e.events, e.pickups, !!e.final)
-        if (e.final && !skipped && !document.hidden) await replay(e.events)
+        // by now the server may be a turn ahead; whatever it sent waits its turn behind this, so the match itself is untouched
+        const cam = planKillCam({ effect: e, you: store.you, phase: store.view?.phase, tanks: store.view?.tanks ?? [], skipped, hidden: document.hidden, reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches })
+        // one second showing at most: the player it knocked out gets the kill cam in place of the round's replay
+        if (cam) await killCam(cam)
+        else if (e.final && !skipped && !document.hidden) await replay(e.events)
       }
     },
   }
@@ -522,8 +528,53 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       play = { events: shown, idx: 0, time: start, end: death.t + 1.3, flying: [], done: () => { endReplay(); done() }, pickups: [], final: false, replay: true }
     })
   }
+  /**
+   * The kill cam: the shot that knocked the local player out, once more, from the shooter's side of the field and
+   * riding with the shell. Like the round's replay it is pictures and sound only.
+   */
+  let camBar: HTMLElement | null = null
+  let yawBefore = 0
+  function killCam(plan: KillCamPlan): Promise<void> {
+    const u = units.get(plan.victim), from = tankOf(plan.shooter), host = document.getElementById('ui')
+    if (!u || !from || !host) return Promise.resolve()
+    return new Promise(done => {
+      u.model.setWreck(false)
+      u.wreck = false
+      slowLeft = 0
+      document.body.classList.remove('finale')
+      document.body.classList.add('killcam')
+      const who = store.player(plan.shooter)
+      camBar = h('div', { class: 'killcam-bar' },
+        h('p', { role: 'status' }, say('killcam.by', { name: who ? nm(who.name) : say('someone') })),
+        h('button', { type: 'button', class: 'tiny', onclick: () => game.skip() }, say('killcam.skip')))
+      host.append(camBar)
+      // the camera stands on the shooter's side of the tank that was hit, so the shell flies away from it
+      const p = u.model.group.position
+      yawBefore = rig.yaw
+      const yaw = Math.atan2(from.pos.z - p.z, from.pos.x - p.x)
+      rig.behind(yaw + Math.PI)
+      rig.yaw = yaw
+      rig.follow(null)
+      if (plan.start === 0) {
+        const gun = muzzle(from)
+        rig.target(gun.x, gun.y, gun.z, true)
+        fx.muzzle(gun, aimDir(from.heading, from.elevation))
+        units.get(plan.shooter)?.model.recoil()
+      } else rig.target(p.x, p.y + 2, p.z, true)
+      rig.frame(36, 0.3)
+      play = { events: plan.events, idx: 0, time: plan.start, end: plan.end, flying: [], done: () => { endReplay(); done() }, pickups: [], final: false, replay: true, speed: plan.speed, cam: true }
+    })
+  }
   function endReplay(): void {
-    if (!document.body.classList.contains('replay')) return
+    if (document.body.classList.contains('killcam')) {
+      document.body.classList.remove('killcam')
+      camBar?.remove()
+      camBar = null
+      // back to the view the player had
+      rig.follow(null)
+      rig.behind(yawBefore + Math.PI)
+      rig.frame(46, 0.5)
+    } else if (!document.body.classList.contains('replay')) return
     document.body.classList.remove('replay')
     // whatever the replay stood back up is a wreck again
     for (const t of store.view?.tanks ?? []) {
@@ -557,6 +608,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
           u.model.setWreck(true)
           u.wreck = true
           audio.blast(14, heardFrom(p.x, p.y, p.z))
+          if (play.cam) { rig.follow(null); rig.target(p.x, p.y + 2, p.z) }
         }
       }
       return
@@ -723,6 +775,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       if (f.ev.kind !== 'frag') fx.spark(f.prev, SHELL_COLOR[f.ev.kind])
     }
     if (!p.replay) rig.follow(p.flying[0]?.obj ?? null)
+    else if (p.cam && p.time < p.end - KILLCAM_TAIL) rig.follow(p.flying[0]?.obj ?? null)
     if (p.idx >= p.events.length && p.flying.length === 0 && p.time >= p.end) {
       play = null
       rig.follow(null)
@@ -940,7 +993,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   stage.onFrame((real, time) => {
     // the shot that settles a round plays its last moments slowly
     if (slowLeft > 0) { slowLeft -= real; if (slowLeft <= 0) document.body.classList.remove('finale') }
-    const dt = real * (slowLeft > 0 ? 0.18 : play?.replay ? 0.5 : 1)
+    const dt = real * (slowLeft > 0 ? 0.18 : play?.replay ? play.speed ?? 0.5 : 1)
     stepPlayback(dt)
     const shell = play?.flying[0]?.obj
     tracer.intensity = shell ? (stage.night() ? 420 : 90) : 0

@@ -1,3 +1,4 @@
+import { privacyScreen } from './ui/privacy'
 import { MEDALS, earned } from '../shared/achievements'
 import type { Action } from '../shared/match'
 import { levelActions, stars } from '../shared/campaign'
@@ -34,7 +35,7 @@ let homeEl: HTMLElement | null = null
 let lastPhase = ''
 
 const screen = h('div', { class: 'screen' })
-const hud = createHud(game, leave)
+const hud = createHud(game, leave, target => link?.act({ a: 'pick', target, name: localStorage.getItem('shellfall.name') ?? '' }))
 const chat = createChat()
 const offline = h('p', { class: 'offline', hidden: true, role: 'status' }, t('net.lost'))
 // the words the page itself carries, in the player's language
@@ -102,6 +103,11 @@ const cupCodeOf = () => /^\/t\/([A-Za-z]{5})\/?$/.exec(location.pathname)?.[1].t
 function openTables(): void {
   homeEl = null
   editorEl = tablesScreen({ back: closePanel })
+  screen.replaceChildren(editorEl)
+}
+function openPrivacy(): void {
+  homeEl = null
+  editorEl = privacyScreen({ back: closePanel, tables: openTables })
   screen.replaceChildren(editorEl)
 }
 function closePanel(): void {
@@ -303,7 +309,7 @@ function render(): void {
     lastPhase = ''
     if (editorEl) return
     if (!link && !homeEl) {
-      homeEl = homeScreen({ create, join, seat, practice, campaign, range: name => campaign(name, -1), daily: name => campaign(name, -2), weekly: name => campaign(name, -3), editor: openEditor, tables: openTables, cup: startCup }, invitedCode(), notice)
+      homeEl = homeScreen({ create, join, seat, practice, campaign, range: name => campaign(name, -1), daily: name => campaign(name, -2), weekly: name => campaign(name, -3), editor: openEditor, tables: openTables, privacy: openPrivacy, cup: startCup }, invitedCode(), notice)
       notice = null
       screen.replaceChildren(homeEl)
     } else if (link && !homeEl) screen.replaceChildren(h('p', { class: 'joining' }, t('net.joining')))

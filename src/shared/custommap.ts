@@ -72,18 +72,41 @@ export const MAPS_EACH = 5, MAPS_ALL = 2000
 export const MAP_LIFE_MS = 60 * 86_400_000
 /** how many lapsed maps one upload clears away */
 export const LAPSE_BATCH = 100
-export interface SharedMap { code: string; owner: string; at: number }
+export interface SharedMap { code: string; owner: string; at: number; /** given by its maker when they chose to list it for everyone */ name?: string; likes?: number; reports?: number }
 
 /**
  * Adds a shared map to the list. A person over their allowance loses their own oldest, never anyone else's;
  * when the store is full of other people's maps the new one is refused.
  */
-export function admitMap(index: readonly SharedMap[], owner: string, code: string, at: number, most = MAPS_ALL): { index: SharedMap[]; dropped: string[]; refused?: boolean } {
+export function admitMap(index: readonly SharedMap[], owner: string, code: string, at: number, most = MAPS_ALL, name?: string): { index: SharedMap[]; dropped: string[]; refused?: boolean } {
   // oldest first, and only a batch at a time: storage deletes a limited number of keys in one go
   const lapsed = index.filter(m => at - m.at > MAP_LIFE_MS).sort((a, b) => a.at - b.at).slice(0, LAPSE_BATCH).map(m => m.code)
   const mine = index.filter(m => m.owner === owner && !lapsed.includes(m.code)).sort((a, b) => a.at - b.at)
   const dropped = [...lapsed, ...mine.slice(0, Math.max(0, mine.length - MAPS_EACH + 1)).map(m => m.code)]
   const kept = index.filter(m => !dropped.includes(m.code))
   if (kept.length >= most) return { index: [...index], dropped: [], refused: true }
-  return { index: [...kept, { code, owner, at }], dropped }
+  return { index: [...kept, { code, owner, at, ...(name ? { name } : {}) }], dropped }
+}
+
+/** this many different people reporting a listed map takes it off the list until someone has looked */
+export const REPORTS_TO_HIDE = 3
+
+/** A name for a listed map: letters, digits and spaces of any language, single-spaced, at most 24 long. Null if nothing is left. */
+export function mapName(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const plain = raw.replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 24).trim()
+  return plain || null
+}
+
+/** The maps anyone may browse: listed by their makers and not reported away. Newest or best liked first. */
+export function publicMaps(index: readonly SharedMap[], sort: 'new' | 'liked', most = 30): { code: string; name: string; likes: number; at: number }[] {
+  return index.filter(m => m.name && (m.reports ?? 0) < REPORTS_TO_HIDE)
+    .map(m => ({ code: m.code, name: m.name!, likes: m.likes ?? 0, at: m.at }))
+    .sort((a, b) => (sort === 'liked' ? b.likes - a.likes || b.at - a.at : b.at - a.at)).slice(0, most)
+}
+
+/** One more voter on a like or a report: counted once a person, and not at all once the list is full. */
+export function vote(voters: readonly string[], who: string, most = 500): { voters: string[]; added: boolean } {
+  if (voters.includes(who) || voters.length >= most) return { voters: [...voters], added: false }
+  return { voters: [...voters, who], added: true }
 }
