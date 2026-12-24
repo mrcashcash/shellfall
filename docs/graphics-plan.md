@@ -218,8 +218,9 @@ Added on 2026-12-24, after the six stages:
 - The canyon map ends on a rounded, wandering line (rules version 3).
 - The low setting's sea has shallows and a foam line.
 
+Also added: track links run with the wheels, and the player's own tank shows as a faint outline when a hill stands in front of it.
+Checked in the browser: the film look switch, lightning in a storm round, the map editor's brush.
+
 Still open:
-- Hills and rocks can still hide your own tank.
-- Track links do not move, only the wheels.
-- Not seen by eye yet: pressed grass and falling leaves (tested in code only), the wheels actually turning (stills only).
-- Not checked: reduced motion, phones, the map editor, lightning, the automatic step down to low.
+- Not seen by eye: the outline behind a hill (the camera kept the tank in view), pressed grass, falling leaves, wheels and tracks in motion.
+- Not checked: reduced motion, phones and narrow windows (the browser would not shrink), a replay page, the automatic step down to low.

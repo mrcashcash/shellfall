@@ -23,6 +23,7 @@ import { createStructures } from './scene/structures'
 import { createStage, MOODS, WATER_Y } from './scene/stage'
 import { skyFor } from './scene/sky/pick'
 import { rushAt } from './scene/show/shock'
+import { hiddenBy } from './scene/show/sight'
 import { createTerrainMesh } from './scene/terrainMesh'
 import { surveyCanopy } from './scene/show/canopy'
 import { createLens, NAMES, setApartName } from './scene/show/lens'
@@ -110,6 +111,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   /** what a camera must not be put inside of, trees and all; made afresh for each piece of filming */
   const survey = () => surveyCanopy(stage.scene, built)
   /** the openings and closings now being filmed, and the phase the closing was made for */
+  let ghostShown = 0
   let sweep: Take | null = null, hero: Take | null = null, heroKey = ''
   /** shots seen since the page was opened, so the camera does not film them all alike */
   let shotsSeen = 0
@@ -1081,6 +1083,12 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     structures.update(dt, time, store.view?.wind ?? { x: 2, z: 1 }, stage.night())
     for (const c of crates.values()) (c.userData.beam as THREE.Mesh).scale.x = (c.userData.beam as THREE.Mesh).scale.z = 0.8 + Math.sin(time * 2.2 + c.rotation.y) * 0.2
     const own = mode === 'match' ? units.get(store.you) : undefined
+    if (own) {
+      // behind a hill, the player's own tank still shows as a faint outline
+      const p = own.model.group.position, lost = own.model.group.visible && !play && hiddenBy(ground, stage.camera.position, { x: p.x, y: p.y + 2.2, z: p.z })
+      ghostShown += ((lost ? 1 : 0) - ghostShown) * (1 - Math.exp(-dt * 6))
+      own.model.setGhost(ghostShown)
+    }
     trees.update(stage.time(), store.view?.wind ?? { x: 1.4, z: 0.8 }, stage.camera, [...units.values()].map(u => u.model.group.position), own?.model.group.visible ? own.model.group.position : null)
     rig.update(real)
     dress(real)

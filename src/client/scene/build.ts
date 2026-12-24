@@ -18,7 +18,7 @@ export class Builder {
   lights: [number, number, number][] = []
   /** antenna rods, which are drawn apart from the rest because they bend */
   whips: { at: [number, number, number]; h: number; lean: number }[] = []
-  /** while set, parts added belong to a wheel that turns about this point (x, y) with this radius */
+  /** while set, parts added belong to a wheel that turns about this point (x, y) with this radius; with a radius below zero they are a track link, and (x, y) is the step to the link behind, that far away */
   axle: [number, number, number] | null = null
 
   add(geo: THREE.BufferGeometry, mat: Mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0): this {
@@ -157,7 +157,7 @@ export function turning(mat: THREE.Material, roll: { value: number }): void {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 axle; uniform float uRoll;\nvec2 rolled( vec2 p ) { float a = - uRoll / axle.z, c = cos( a ), s = sin( a ); return vec2( c * p.x - s * p.y, s * p.x + c * p.y ); }')
       .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nif ( axle.z > 0.0 ) objectNormal.xy = rolled( objectNormal.xy );')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nif ( axle.z > 0.0 ) transformed.xy = axle.xy + rolled( transformed.xy - axle.xy );')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nif ( axle.z > 0.0 ) transformed.xy = axle.xy + rolled( transformed.xy - axle.xy ); else if ( axle.z < 0.0 ) transformed.xy += axle.xy * fract( uRoll / - axle.z );')
   }
 }
 
@@ -196,6 +196,7 @@ export function trackSet(b: Builder, z: number, side: number, xRear: number, xFr
     const len = Math.hypot(x1 - x0, y1 - y0), ang = Math.atan2(y1 - y0, x1 - x0)
     for (let d = carry; d < len; d += pitch) {
       const k = d / len, px = x0 + (x1 - x0) * k, py = y0 + (y1 - y0) * k
+      b.axle = [-Math.cos(ang) * pitch, -Math.sin(ang) * pitch, -pitch]
       b.add(box(pitch * 0.9, 0.06, width), 'rubber', px, py, z, 0, 0, ang)
       b.add(box(0.05, 0.11, width * 0.94), 'steel', px, py, z, 0, 0, ang)
       b.add(box(0.07, 0.13, 0.08), 'steel', px, py, z + side * 0.12, 0, 0, ang)
@@ -203,6 +204,7 @@ export function trackSet(b: Builder, z: number, side: number, xRear: number, xFr
     carry = (carry - len) % pitch
     if (carry < 0) carry += pitch
   }
+  b.axle = null
 }
 
 export function antenna(b: Builder, x: number, y: number, z: number, h: number, lean = 0): void {

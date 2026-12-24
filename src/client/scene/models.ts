@@ -39,6 +39,8 @@ export interface TankModel {
   setLabel(name: string, hp: number, shield: number, active: boolean): void
   /** in smoke: the name and hull bar are not shown, nor any light that would give it away */
   setHidden(on: boolean): void
+  /** how strongly its outline shows through whatever hides it, 0 to 1: for the player's own tank behind a hill */
+  setGhost(amount: number): void
   /** kick the gun back as it fires */
   recoil(): void
   /** struck from a point in the world: the hull is knocked away from it, or the shield ripples there */
@@ -581,6 +583,8 @@ export function buildTank(body: number, color: number, paintScheme = 0, world: T
   let nose = 0, wantNose = 0, pace = 0, stride = 0
   let kick = 0, slide = 0, rx = 0, rz = 0, vrx = 0, vrz = 0, clock = seed, wreckAge = 99, groundAge = 9
   let puffIn = 0, sparkIn = 2, fumeIn = Math.random()
+  // drawn only where something nearer is in the way
+  const ghosts: THREE.Mesh[] = [], ghostMat = new THREE.MeshBasicMaterial({ color: tint.clone().lerp(new THREE.Color(0xffffff), 0.35), transparent: true, opacity: 0, depthFunc: THREE.GreaterDepth, depthWrite: false, fog: false })
   const last = new THREE.Vector3(NaN), underAt = new THREE.Vector3(NaN)
   const tilt = new THREE.Quaternion(), goal = new THREE.Quaternion(), q = new THREE.Quaternion(), a3 = new THREE.Vector3(), b3 = new THREE.Vector3(), aim3 = new THREE.Vector3()
   const ground = world.ground ?? null
@@ -690,6 +694,21 @@ export function buildTank(body: number, color: number, paintScheme = 0, world: T
         rx = rz = vrx = vrz = 0
         damage = 0
       }
+    },
+    setGhost(amount) {
+      if (amount > 0.01 && !ghosts.length) {
+        const made: THREE.Mesh[] = []
+        group.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && m.userData.mat && m.userData.mat !== 'lamp' && m.userData.mat !== 'beacon') made.push(m) })
+        for (const m of made) {
+          const g = new THREE.Mesh(m.geometry, ghostMat)
+          g.position.copy(m.position); g.quaternion.copy(m.quaternion); g.scale.copy(m.scale)
+          g.renderOrder = 9
+          m.parent!.add(g)
+          ghosts.push(g)
+        }
+      }
+      ghostMat.opacity = amount * 0.32
+      for (const g of ghosts) g.visible = amount > 0.01 && !wreck
     },
     exhaust(dt) {
       if (!group.visible || hidden || wreck || kind === 2 || chute.visible) return null
@@ -885,7 +904,7 @@ export function buildTank(body: number, color: number, paintScheme = 0, world: T
     },
     dispose() {
       group.traverse(o => { const g = (o as THREE.Mesh).geometry; if (g && g !== hexGeo && g !== beamGeo) g.dispose() })
-      for (const m of [hullMats.steel, hullMats.rubber, hullMats.bright, mats.paint, mats.duct, mats.beacon, mats.lamp, under.material, shieldMat, pit.material as THREE.Material, canopy.material as THREE.Material]) m.dispose()
+      for (const m of [ghostMat, hullMats.steel, hullMats.rubber, hullMats.bright, mats.paint, mats.duct, mats.beacon, mats.lamp, under.material, shieldMat, pit.material as THREE.Material, canopy.material as THREE.Material]) m.dispose()
       sparks.dispose()
       spot?.dispose()
       label.sprite.material.map?.dispose()
