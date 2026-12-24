@@ -22,6 +22,7 @@ import { createTracks } from './scene/tracks'
 import { createStructures } from './scene/structures'
 import { createStage, MOODS, WATER_Y } from './scene/stage'
 import { skyFor } from './scene/sky/pick'
+import { rushAt } from './scene/show/shock'
 import { createTerrainMesh } from './scene/terrainMesh'
 import { surveyCanopy } from './scene/show/canopy'
 import { createLens, NAMES, setApartName } from './scene/show/lens'
@@ -638,6 +639,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       case 'blast':
         lastBlast = e.pos
         fx.blast(e.pos, e.r, e.kind)
+        for (const p of trees.shed(e.pos.x, e.pos.z, e.r * 2.4 + 8)) fx.leaves(p.x, p.y, p.z)
         if (e.pos.y < WATER_Y + 0.6 && ground(e.pos.x, e.pos.z) < WATER_Y + 0.4) audio.splash(heardFrom(e.pos.x, e.pos.y, e.pos.z))
         audio.blast(e.r, heardFrom(e.pos.x, e.pos.y, e.pos.z), e.kind)
         jolt(e.pos, e.r)
@@ -790,6 +792,10 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         const left = (count - 1 - at) * f.ev.dt
         const drawn = p.slow && p.time < p.slow.from ? (p.slow.to - p.slow.from) * (1 / SLOW_RATE - 1) : 0
         if (left > 0.7) audio.whistle(left + drawn, heardFrom(pts[pts.length - 3], pts[pts.length - 2], pts[pts.length - 1]))
+      }
+      if (i === 0 && dir.y < 0 && !calm.matches) {
+        const rush = rushAt((count - 1 - at) * f.ev.dt)
+        if (rush > 0) stage.rush(f.obj.position, rush)
       }
       const body = f.obj.userData.body as THREE.Object3D
       if (f.obj.userData.spin) body.rotation.z -= dt * 9

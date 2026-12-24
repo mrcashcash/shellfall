@@ -28,3 +28,8 @@ export function onScreen(clip: { x: number; y: number; z: number; w: number }, s
   if (clip.w <= 0.01) return null
   return { x: clip.x / clip.w * 0.5 + 0.5, y: clip.y / clip.w * 0.5 + 0.5, radius: (size * focal) / clip.w / 2 }
 }
+
+/** How strongly the picture streaks toward a falling shell, 0 to 1, given the seconds it has left to fly. */
+export function rushAt(left: number): number {
+  return smooth(0, 1, 1 - Math.max(0, left) / 0.6)
+}

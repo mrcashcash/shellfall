@@ -6,7 +6,7 @@ import type { Terrain } from '../../shared/types'
 import { broadleafGeometry, bushGeometry, deadTreeGeometry, foliageMaterials, pineGeometry } from './foliage'
 import { createGrass, DETAIL_LAYER, type Presser } from './grass'
 import { groundField } from './ground/field'
-import { choosePlant, KINDS, type Kind } from './ground/plant'
+import { choosePlant, KINDS, shedders, type Kind } from './ground/plant'
 import { flowerGeometry, reedGeometry, sprigMaterial } from './ground/plants'
 import { boulderGeometry, outcropGeometry, screeGeometry } from './ground/stones'
 import { surfaceUniforms, stoneMaterial } from './ground/surfaces'
@@ -22,6 +22,8 @@ export interface Scenery {
   onPatch(p: Patch, t: Terrain, splinter: (x: number, y: number, z: number, leafy: boolean) => void): void
   /** Moves the wind through everything that grows. `wind` is the match's wind; grass is drawn around the camera and parts around `pressers`. */
   update(time: number, wind: { x: number; z: number }, camera: THREE.Camera, pressers: Iterable<Presser>, see?: { x: number; y: number; z: number } | null): void
+  /** A blast went off here: the crowns of the trees near enough to be shaken by it. */
+  shed(x: number, z: number, r: number): { x: number; y: number; z: number }[]
   /** Fire has reached these cells: trees standing in them char. Returns where the newly lit ones are. */
   burn(cells: number[], t: Terrain): { x: number; y: number; z: number }[]
 }
@@ -153,6 +155,7 @@ export function createScenery(scene: THREE.Scene, low: boolean): Scenery {
       foliage.tick(time, 0.25 + Math.min(1, Math.hypot(wind.x, wind.z) / 8) * 1.1)
       grass?.update(time, wind, camera, pressers)
     },
+    shed: (x, z, r) => shedders(items, x, z, r, low ? 4 : 10).map(it => ({ x: it.x, y: it.y + 6.5 * it.s, z: it.z })),
     burn(cells, t) {
       const hot = new Set(cells), lit: { x: number; y: number; z: number }[] = []
       groundField.singe(cells)

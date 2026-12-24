@@ -21,6 +21,8 @@ export interface GroundField {
   /** Draws one triangle of land into the margin. The playable square is never touched. */
   triangle(a: FieldPoint, b: FieldPoint, c: FieldPoint): void
   clearMargin(): void
+  /** A tank drove over this place: the grass there is left thin and short. */
+  tread(x: number, z: number): void
   /** Height of the drawn ground, margin included. */
   height(x: number, z: number): number
   /** How grassy the drawn ground is, 0..1. */
@@ -74,6 +76,12 @@ export function createGroundField(): GroundField {
     },
     clearMargin() {
       for (let iz = 0; iz < N; iz++) for (let ix = 0; ix < N; ix++) if (!inside(ix) || !inside(iz)) this.set(ix, iz, SEA_FLOOR, 0, 0, 1)
+    },
+    tread(x, z) {
+      const ix = Math.floor((x - FIELD_ORIGIN) / CELL), iz = Math.floor((z - FIELD_ORIGIN) / CELL)
+      if (ix < 0 || iz < 0 || ix >= N - 1 || iz >= N - 1) return
+      for (const i of [iz * N + ix, iz * N + ix + 1, (iz + 1) * N + ix, (iz + 1) * N + ix + 1]) data[i * 4 + 1] = Math.min(data[i * 4 + 1], 0.5)
+      texture.needsUpdate = true
     },
     height: (x, z) => sample(x, z, 0),
     grass: (x, z) => sample(x, z, 1),

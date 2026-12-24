@@ -55,3 +55,18 @@ describe('onScreen: where a ring lands in the picture', () => {
     expect(onScreen({ x: 0, y: 0, z: 100, w: -100 }, 10, focal)).toBeNull()
   })
 })
+
+import { rushAt } from '../src/client/scene/show/shock'
+
+describe('rushAt: the picture streaks toward a shell in its last moment', () => {
+  it('is nothing until six tenths of a second before it lands', () => {
+    expect(rushAt(2)).toBe(0)
+    expect(rushAt(0.6)).toBe(0)
+  })
+  it('builds to full as it lands, and stays in range', () => {
+    expect(rushAt(0.3)).toBeGreaterThan(0)
+    expect(rushAt(0.1)).toBeGreaterThan(rushAt(0.3))
+    expect(rushAt(0)).toBe(1)
+    expect(rushAt(-1)).toBe(1)
+  })
+})

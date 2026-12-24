@@ -29,6 +29,8 @@ export interface Effects {
   splinter(x: number, y: number, z: number): void
   /** a breath of engine exhaust; `hard` when the engine is working */
   exhaust(x: number, y: number, z: number, hard: boolean): void
+  /** leaves shaken out of a tree's crown, to drift down on the wind */
+  leaves(x: number, y: number, z: number): void
   /** one wisp from something still burning: call it now and then */
   smoulder(x: number, y: number, z: number, flame: boolean): void
   /** floating text such as damage numbers */
@@ -222,6 +224,12 @@ export function createEffects(stage: Stage, ground: (x: number, z: number) => nu
         if (i % 3) col.setRGB(0.06, 0.13, 0.04).multiplyScalar(rnd(0.7, 1.3))
         else col.setRGB(0.16, 0.1, 0.05)
         puffs.add({ x: x + rnd(-1, 1), y: y + rnd(-2, 2), z: z + rnd(-1, 1), vx: rnd(-9, 9), vy: rnd(4, 16), vz: rnd(-9, 9), s0: 0.3, s1: rnd(0.4, 0.9), life: rnd(0.8, 1.7), c: col, op: 0.95, grav: 22, drag: 0.6, stretch: 0.04, rag: 1.5 })
+      }
+    },
+    leaves(x, y, z) {
+      for (let i = 0; i < (low ? 4 : 9); i++) {
+        col.setRGB(0.07, 0.14, 0.04).multiplyScalar(rnd(0.7, 1.4))
+        puffs.add({ x: x + rnd(-1.6, 1.6), y: y + rnd(-2.5, 1), z: z + rnd(-1.6, 1.6), vx: rnd(-2.5, 2.5), vy: rnd(-0.5, 2.5), vz: rnd(-2.5, 2.5), s0: 0.16, s1: rnd(0.16, 0.26), life: rnd(1.8, 3.6), c: col, op: 0.95, grav: 3.2, drag: 1.6, stretch: 0.02, rag: 1.5 })
       }
     },
     number(pos, text, color) {

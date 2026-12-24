@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { heightAt, normalAt } from '../../shared/terrain'
 import type { Terrain } from '../../shared/types'
+import { groundField } from './ground/field'
 import { normalTexture, tileNoise } from './textures'
 
 export interface Tracks {
@@ -104,6 +105,7 @@ export function createTracks(scene: THREE.Scene): Tracks {
         const px = x - Math.sin(heading) * side + Math.cos(heading) * fore, pz = z + Math.cos(heading) * side + Math.sin(heading) * fore
         const i = k.next % CAP, mark = { x: px, y: heightAt(t, px, pz), z: pz, heading }
         k.marks[i] = mark
+        if (kind !== 2) groundField.tread(px, pz)
         lay(t, mark, k.mesh, i, true)
         k.age.setX(i, k.next)
         k.next++

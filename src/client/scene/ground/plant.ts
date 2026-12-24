@@ -47,3 +47,9 @@ export function choosePlant({ y, up, forest, meadow, roll, band }: Spot): Kind |
   if (meadow > 0.54 && up > 0.88 && roll > 0.25 && y < 38) return 'flower'
   return null
 }
+
+/** Of everything standing on the land, the living leafy trees within `r` of a place, nearest first and no more than `cap`. */
+export function shedders<T extends { kind: Kind; x: number; z: number; alive: boolean; burnt?: boolean }>(items: readonly T[], x: number, z: number, r: number, cap: number): T[] {
+  const far = (t: T) => (t.x - x) ** 2 + (t.z - z) ** 2
+  return items.filter(t => t.alive && !t.burnt && (t.kind === 'pine' || t.kind === 'broadleaf') && far(t) <= r * r).sort((a, b) => far(a) - far(b)).slice(0, cap)
+}

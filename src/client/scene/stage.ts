@@ -30,6 +30,8 @@ export interface Stage {
   onFrame(fn: (dt: number, time: number) => void): void
   /** a brief white-out, for the biggest blasts */
   flash(strength: number): void
+  /** call every frame while a shell is about to land there: the picture streaks toward it, 0 to 1 */
+  rush(pos: { x: number; y: number; z: number }, strength: number): void
   /** a blast of radius `r` went off there: its pressure wave bends the picture, and the picture darkens a moment after the flash */
   shock(pos: { x: number; y: number; z: number }, r: number): void
   /** Changes the time of day and weather: an index into MOODS. */
@@ -78,12 +80,30 @@ export const MOODS: Mood[] = [
 ]
 
 const Grade = {
-  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, uAspect: { value: 1 }, uDip: { value: 0 }, uGrain: { value: 1 }, uWave: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] } },
+  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, uAspect: { value: 1 }, uDip: { value: 0 }, uGrain: { value: 1 }, uDrops: { value: 0 }, uRush: { value: new THREE.Vector3() }, uWave: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] } },
   vertexShader: /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse; uniform float time, uAspect, uDip, uGrain; uniform vec4 uWave[3]; varying vec2 vUv;
+    uniform sampler2D tDiffuse; uniform float time, uAspect, uDip, uGrain, uDrops; uniform vec3 uRush; uniform vec4 uWave[3]; varying vec2 vUv;
+    float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+    // rain on the glass: each drop is a small lens that shows what is behind it upside down, lives a few seconds and creeps down
+    vec2 drops(vec2 at) {
+      vec2 off = vec2(0.0);
+      for (int l = 0; l < 2; l++) {
+        float sc = l == 0 ? 5.0 : 9.0, shift = float(l) * 17.0;
+        vec2 g = vec2(at.x * uAspect, at.y) * sc, cell = floor(g);
+        float seed = hash(cell + shift), beat = time * (0.1 + seed * 0.12) + seed * 7.0, life = fract(beat);
+        cell += floor(beat) * 0.37;
+        if (hash(cell + shift + 1.3) > 0.3) continue;
+        vec2 mid = vec2(0.25 + 0.5 * hash(cell + 3.1), 0.35 + 0.4 * hash(cell + 9.7) - life * life * 0.12);
+        vec2 d = fract(g) - mid;
+        float r = 0.07 + 0.1 * hash(cell + 5.3);
+        off -= d / sc * smoothstep(r, r * 0.15, length(d * vec2(1.0, 0.85))) * smoothstep(0.0, 0.04, life) * smoothstep(1.0, 0.75, life) * 1.7;
+      }
+      return off;
+    }
     void main() {
       vec2 uv = vUv;
+      if (uDrops > 0.0) uv += drops(vUv) * uDrops;
       // the pressure wave of a blast bends what is seen through it: squeezed at its front, thin behind
       for (int i = 0; i < 3; i++) {
         vec4 w = uWave[i];
@@ -93,6 +113,13 @@ const Grade = {
         uv -= d / max(far, 0.0001) / vec2(uAspect, 1.0) * off * exp(-off * off * 2.0) * w.w * clamp(w.z * 0.3, 0.004, 0.03);
       }
       vec4 c = texture2D(tDiffuse, uv);
+      // in a shell's last moment the picture streaks toward it
+      if (uRush.z > 0.0) {
+        vec2 to = uRush.xy - uv;
+        float k = uRush.z * 0.07 * smoothstep(0.08, 0.6, length(to * vec2(uAspect, 1.0)));
+        for (int i = 1; i < 6; i++) c += texture2D(tDiffuse, uv + to * k * float(i) / 5.0);
+        c /= 6.0;
+      }
       vec2 p = vUv - 0.5;
       c.rgb *= mix(1.0, mix(0.66, 1.0, smoothstep(0.82, 0.28, length(p * vec2(1.0, 0.86)))), uGrain);
       c.rgb *= 1.0 - uDip;
@@ -339,7 +366,8 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   }
 
   const waves: { pos: THREE.Vector3; r: number; age: number }[] = []
-  const clip = new THREE.Vector4()
+  const clip = new THREE.Vector4(), rushAtPos = new THREE.Vector3()
+  let rushing = 0
   const bend = (dt: number) => {
     const u = grade.uniforms, slots = u.uWave.value as THREE.Vector4[]
     let dip = 0
@@ -353,6 +381,13 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       if (w) dip = Math.max(dip, dipAt(w.age, w.r) * Math.min(1, (w.r * 7) / Math.max(1, camera.position.distanceTo(w.pos))))
     }
     u.uDip.value = dip
+    // asked for again every frame it is wanted, so it ends by itself
+    const to = rushing > 0 ? onScreen(clip.set(rushAtPos.x, rushAtPos.y, rushAtPos.z, 1).applyMatrix4(camera.matrixWorldInverse).applyMatrix4(camera.projectionMatrix), 1, 1) : null
+    ;(u.uRush.value as THREE.Vector3).set(to?.x ?? 0.5, to?.y ?? 0.5, to ? rushing : 0)
+    rushing = 0
+    const wet = !low && !!MOODS[Math.max(0, mood)].rain ? 1 : 0
+    u.uDrops.value += (wet - u.uDrops.value) * (1 - Math.exp(-dt * 0.8))
+    if (u.uDrops.value < 0.01 && !wet) u.uDrops.value = 0
     u.uAspect.value = camera.aspect
     u.uGrain.value = grain.on() ? 1 : 0
   }
@@ -406,6 +441,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     time: () => time,
     onFrame: fn => { frames.push(fn) },
     flash: strength => { veilLevel = Math.max(veilLevel, strength) },
+    rush: (pos, strength) => { rushAtPos.set(pos.x, pos.y, pos.z); rushing = Math.max(rushing, strength) },
     shock: (pos, r) => {
       if (r < 4) return
       if (waves.length >= 3) waves.shift()

@@ -51,3 +51,41 @@ describe('the ground field', () => {
     expect(createGroundField().height(HALF + 80, HALF + 80)).toBeLessThan(-5)
   })
 })
+
+import { shedders } from '../src/client/scene/ground/plant'
+
+describe('tread: grass stays down where a tank has driven', () => {
+  const centre = FIELD_PAD + (GRID - 1) / 2
+  it('thins the grass under the tracks and leaves the height alone', () => {
+    const f = createGroundField()
+    for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) f.set(centre + dx, centre + dz, 12, 1, 0, 1)
+    f.tread(0, 0)
+    expect(f.grass(0, 0)).toBeLessThan(0.6)
+    expect(f.height(0, 0)).toBeCloseTo(12)
+  })
+  it('never makes bare ground grassier', () => {
+    const f = createGroundField()
+    for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) f.set(centre + dx, centre + dz, 12, 0.2, 0, 1)
+    f.tread(0, 0)
+    expect(f.grass(0, 0)).toBeCloseTo(0.2)
+  })
+  it('ignores a place off the map', () => {
+    const f = createGroundField()
+    expect(() => f.tread(HALF * 40, -HALF * 40)).not.toThrow()
+  })
+})
+
+describe('shedders: trees close enough to a blast to lose leaves', () => {
+  const tree = (x: number, z: number, over: object = {}) => ({ kind: 'pine' as const, x, y: 10, z, s: 1, alive: true, ...over })
+  it('picks living leafy trees inside the reach, nearest first', () => {
+    const got = shedders([tree(30, 0), tree(5, 0), tree(0, 12), tree(100, 0)], 0, 0, 40, 8)
+    expect(got.map(t => t.x)).toEqual([5, 0, 30])
+  })
+  it('leaves out stones, bare trees, burnt trees and trees already down', () => {
+    const got = shedders([tree(1, 0, { kind: 'boulder' }), tree(2, 0, { kind: 'dead' }), tree(3, 0, { burnt: true }), tree(4, 0, { alive: false }), tree(5, 0, { kind: 'broadleaf' })], 0, 0, 40, 8)
+    expect(got.map(t => t.x)).toEqual([5])
+  })
+  it('takes no more than it is allowed', () => {
+    expect(shedders(Array.from({ length: 30 }, (_, i) => tree(i, 0)), 0, 0, 40, 6)).toHaveLength(6)
+  })
+})
