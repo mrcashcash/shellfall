@@ -58,6 +58,20 @@ The first admin is the built-in `admin` account. Its password is the secret `ADM
 
 Without the secret nobody can get in until it is set.
 
+## Ranks and shooting
+
+Every player has a rank that says how good they are at winning. Behind it is a skill estimate and a measure of how sure the game is of it: a new player moves fast and settles within a few matches, a settled player moves a little, and time away makes the game less sure again. The number shown, rank points, is the cautious figure (the estimate less twice the doubt), so a lucky newcomer cannot top the table.
+
+- The first 5 rated matches are placement. After that a player holds one of seven ranks (Recruit, Gunner, Sergeant, Captain, Major, Colonel, General), each but the last in three divisions.
+- A match is rated when it has at least one person and two players. The range, the daily and weekly challenges, the campaign, and a match someone brought banked money to are not rated.
+- Bots count as opponents of fixed strength at half weight. Someone who leaves is placed last. Team matches are judged by the team's result. A pair who keep meeting, or a player who keeps playing bots, count for less after the third match of the day.
+- A win goes on the weekly and season tables only when another person was beaten.
+- A new month no longer pulls ratings back to the start: everyone's rank loosens a little instead.
+
+Shooting is kept apart from rank. Each player has lifetime figures (hit rate, direct hits, first-shot hits, long shots, hits in strong wind, damage per shot, and a line per shell) and a Marksman grade from 0 to 100 built from their last 200 aimed shots. The grade never moves the rank.
+
+The rules are in `src/shared/skill.ts`, `tiers.ts`, `rated.ts` and `shooting.ts`.
+
 ## Other commands
 
 - `npm test` runs the rule and server tests.
