@@ -1,3 +1,4 @@
+import { matchRecord } from './progress'
 import * as THREE from 'three'
 import { GRAVITY_MULT } from '../shared/match'
 import { ELEV_MAX, ELEV_MIN, FOG_SIGHT, GRAVITY, MAX_SPEED, POWER_MAX, POWER_MIN, SIM_DT } from '../shared/constants'
@@ -1032,7 +1033,9 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     const sp = (a.power / 100) * MAX_SPEED * (me.barrel ?? 1) * (lance ? 2.2 : 1), g = GRAVITY * GRAVITY_MULT[store.view?.config.rules?.gravity ?? 'normal'] * (lance ? 0.25 : 1)
     const wind = store.view?.wind ?? { x: 0, y: 0, z: 0 }
     // only the first stretch of the arc is drawn: enough to read the angle, not enough to aim for you
-    const span = arcShare(store.me()?.upgrades?.sight) * ((2 * Math.max(4, d.y * sp)) / g) + 0.2
+    // a player who has never finished a match sees more of it on their first few shots
+    const fired = store.me()?.stats?.shots ?? 0
+    const span = arcShare(store.me()?.upgrades?.sight, fired < 3 && matchRecord().played === 0 ? fired : undefined) * ((2 * Math.max(4, d.y * sp)) / g) + 0.2
     const v = { x: d.x * sp, y: d.y * sp, z: d.z * sp }, p = { ...start }
     const steps = Math.max(1, Math.round(span / SIM_DT / guide.count))
     for (let i = 0; i < guide.count; i++) {

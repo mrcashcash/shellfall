@@ -92,8 +92,17 @@ export const UPGRADES: Record<UpgradeId, UpgradeDef> = {
 export const UPGRADE_IDS = Object.keys(UPGRADES) as UpgradeId[]
 /** fuel that each level of wide tracks puts in the tank every round */
 export const TRACK_FUEL = 8
-/** how much of a shell's flight the aiming arc shows, for this many rangefinder levels */
-export const arcShare = (sight = 0): number => 0.15 + UPGRADES.sight.step * sight
+/** the arc a new player sees on the first shot of their first match, and how much shorter it gets with each shot after */
+export const AID_ARC = 0.45
+export const AID_FADE = 0.1
+/**
+ * How much of a shell's flight the aiming arc shows, for this many rangefinder levels. A player in their first match
+ * passes how many shots they have fired in it, and sees a longer arc that shortens to the usual one by the fourth shot.
+ */
+export function arcShare(sight = 0, firstShots?: number): number {
+  const usual = 0.15 + UPGRADES.sight.step * sight
+  return firstShots !== undefined && Number.isFinite(firstShots) ? Math.max(usual, AID_ARC - AID_FADE * Math.max(0, firstShots)) : usual
+}
 /** a shell that lands on a tank itself does this much more to it, and pays its gunner this much on top; fragments do not count */
 export const DIRECT_DAMAGE = 1.3
 export const DIRECT_CASH = 150
