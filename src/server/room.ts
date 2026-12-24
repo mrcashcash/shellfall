@@ -7,7 +7,8 @@ import type { Env } from './index'
 
 const MAX_SOCKETS = 32
 const MAX_SILENT = 6
-const MAX_WATCHERS = 12
+const MAX_WATCHERS = 8
+const MAX_TABS = 3
 const KEY = 'room'
 
 /** One private game room. All rules live in RoomCore; this class is storage, sockets and the alarm. */
@@ -128,13 +129,19 @@ export class Room extends DurableObject<Env> {
       // players are known to each other by a hash, so the secret token never leaves this socket
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(hello.token))
       const hashed = [...new Uint8Array(digest)].slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('')
-      // people only watching are capped, so they can never take the places the players need
-      const m = core.match, seated = (p: string) => m.players.some(q => q.id === p)
-      const mayPlay = seated(hashed) || (m.phase === 'lobby' && (!m.allow || m.allow.includes(hashed)))
-      const watching = this.ctx.getWebSockets().filter(w => { const who = this.idOf(w); return !!who && !seated(who) }).length
-      if (!mayPlay && watching >= MAX_WATCHERS) return ws.close(1013, 'room is busy')
       ws.serializeAttachment({ id: hashed })
       core.hello(hashed, hello.name, now)
+      // judged by what the join came to, not by a guess beforehand: whoever did not get a seat is watching,
+      // and watchers are capped so they can never take the places the players need
+      const seated = (p: string) => core.match.players.some(q => q.id === p)
+      const mine = this.ctx.getWebSockets().filter(w => w !== ws && this.idOf(w) === hashed)
+      if (!seated(hashed)) {
+        // counted in sockets: 8 players with 3 tabs each, plus these, is exactly what the room holds
+        const watching = this.ctx.getWebSockets().filter(w => { const who = this.idOf(w); return !!who && !seated(who) }).length
+        if (watching > MAX_WATCHERS) { ws.close(1013, 'room is busy'); return }
+      }
+      // one person, a few tabs at most: the oldest are closed, so no single player can use up the room's sockets
+      for (const old of mine.slice(0, Math.max(0, mine.length - MAX_TABS + 1))) { try { old.close(1008, 'opened elsewhere') } catch { /* already closed */ } }
     }
     await this.flush()
   }

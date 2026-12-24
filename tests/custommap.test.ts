@@ -144,3 +144,32 @@ describe('rate limits', () => {
     expect(hit(times, 1000 + 60_001, 3, 60_000).ok).toBe(true)
   })
 })
+
+describe('limits that cannot be dodged or jammed', () => {
+  it('counts a whole IPv6 /64 as one address, and an IPv4 address as itself', async () => {
+    const { netKey } = await import('../src/shared/limit')
+    expect(netKey('2001:db8:1:2:aaaa:bbbb:cccc:dddd')).toBe(netKey('2001:db8:1:2::1'))
+    expect(netKey('2001:db8:1:2::1')).toBe('2001:db8:1:2')
+    expect(netKey('2001:db8::2:0:0:0:9')).toBe('2001:db8:0:2')
+    expect(netKey('::1')).toBe('0:0:0:0')
+    expect(netKey('2001:db8:1:3::1')).not.toBe(netKey('2001:db8:1:2::1'))
+    expect(netKey('203.0.113.7')).toBe('203.0.113.7')
+    expect(netKey('')).toBe('unknown')
+  })
+  it('forgets keys whose hits have aged out, and under pressure the stalest keys, never everyone at once', async () => {
+    const { prune } = await import('../src/shared/limit')
+    const hits = new Map<string, number[]>([['old', [1]], ['a', [5000]], ['b', [6000]], ['c', [7000]]])
+    prune(hits, 7000, 3000, 10)
+    expect([...hits.keys()]).toEqual(['a', 'b', 'c'])
+    prune(hits, 7000, 3000, 2)
+    expect([...hits.keys()]).toEqual(['b', 'c'])
+  })
+  it('lets old shared maps lapse, so a full store recovers', async () => {
+    const { admitMap, MAP_LIFE_MS } = await import('../src/shared/custommap')
+    const full = Array.from({ length: 4 }, (_, i) => ({ code: 'C' + i, owner: 'o' + i, at: i }))
+    const r = admitMap(full, 'ann', 'NEW', MAP_LIFE_MS + 2, 4)
+    expect(r.refused).toBeFalsy()
+    expect(r.dropped).toEqual(['C0', 'C1'])
+    expect(r.index.map(m => m.code)).toEqual(['C2', 'C3', 'NEW'])
+  })
+})

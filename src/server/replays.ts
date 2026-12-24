@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers'
 import { MAX_REPLAY_CHARS, REPLAY_CODE, admitReplay } from '../shared/replay'
 import { admitMap, decodeMap, type SharedMap } from '../shared/custommap'
-import { hit } from '../shared/limit'
+import { hit, prune } from '../shared/limit'
 import type { Env } from './index'
 
 const ORDER = 'order'
@@ -20,8 +20,9 @@ export class Replays extends DurableObject<Env> {
     // a counter others ask before letting the public make something: so many per key per hour. Kept in memory only
     if (url.pathname === '/allow') {
       const key = url.searchParams.get('key') ?? '', r = hit(this.hits.get(key) ?? [], Date.now(), Number(url.searchParams.get('max')) || 1, 3600_000)
-      if (this.hits.size > 5000) this.hits.clear()
       this.hits.set(key, r.times)
+      // forget addresses that have gone quiet; never wipe the lot, or a flood of new keys would reset everyone's count
+      if (this.hits.size > 4000) prune(this.hits, Date.now(), 3600_000, 3000)
       return new Response(r.ok ? 'ok' : 'slow down', { status: r.ok ? 200 : 429 })
     }
     if (!REPLAY_CODE.test(code)) return new Response('no such replay', { status: 404 })

@@ -1,4 +1,5 @@
 import { MAP_CHARS } from '../shared/custommap'
+import { netKey } from '../shared/limit'
 import { REPLAY_CODE, randomReplayCode } from '../shared/replay'
 import { Directory } from './directory'
 import { Records } from './records'
@@ -34,7 +35,8 @@ export async function playerId(token: string): Promise<string> {
 
 /** True if this address may make another of `kind` this hour. */
 async function allowed(env: Env, req: Request, kind: string, max: number): Promise<boolean> {
-  const ip = req.headers.get('cf-connecting-ip') ?? 'local'
+  // an IPv6 customer holds a whole /64 and could send each request from a new address in it: count the /64 as one
+  const ip = netKey(req.headers.get('cf-connecting-ip') ?? 'local')
   const res = await env.REPLAYS.get(env.REPLAYS.idFromName('main')).fetch(`https://replays/allow?key=${encodeURIComponent(`${kind}:${ip}`)}&max=${max}`)
   return res.ok
 }

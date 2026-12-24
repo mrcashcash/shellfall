@@ -68,6 +68,8 @@ export function brush(t: Terrain, kind: Brush, x: number, z: number, r: number, 
 
 /** how many shared maps one person may keep on the server, and how many it keeps in all */
 export const MAPS_EACH = 5, MAPS_ALL = 2000
+/** a shared map is kept this long, so a store that fills up empties again by itself */
+export const MAP_LIFE_MS = 60 * 86_400_000
 export interface SharedMap { code: string; owner: string; at: number }
 
 /**
@@ -75,8 +77,9 @@ export interface SharedMap { code: string; owner: string; at: number }
  * when the store is full of other people's maps the new one is refused.
  */
 export function admitMap(index: readonly SharedMap[], owner: string, code: string, at: number, most = MAPS_ALL): { index: SharedMap[]; dropped: string[]; refused?: boolean } {
-  const mine = index.filter(m => m.owner === owner).sort((a, b) => a.at - b.at)
-  const dropped = mine.slice(0, Math.max(0, mine.length - MAPS_EACH + 1)).map(m => m.code)
+  const lapsed = index.filter(m => at - m.at > MAP_LIFE_MS).map(m => m.code)
+  const mine = index.filter(m => m.owner === owner && !lapsed.includes(m.code)).sort((a, b) => a.at - b.at)
+  const dropped = [...lapsed, ...mine.slice(0, Math.max(0, mine.length - MAPS_EACH + 1)).map(m => m.code)]
   const kept = index.filter(m => !dropped.includes(m.code))
   if (kept.length >= most) return { index: [...index], dropped: [], refused: true }
   return { index: [...kept, { code, owner, at }], dropped }
