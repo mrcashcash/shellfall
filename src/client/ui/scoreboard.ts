@@ -4,19 +4,23 @@ import { css, h } from '../dom'
 import { nm, t, td } from '../i18n'
 import type { Link } from '../net'
 import { matchCanBeKept, matchShareButton, replayLinkButton } from '../replayPage'
+import { portrait } from '../scene/portrait'
 import { store } from '../store'
+import { headline, winnersOf } from './results'
+import './results.css'
 
 /** The end of a match: a podium for the top three, then what every player did. */
 export function overScreen(link: Link, leave: () => void, playLevel?: (level: number) => void): HTMLElement {
   const v = store.view!
   const level = v.config.campaign ?? null, earned = level !== null ? stars(v, store.you) : 0
   const ranked = [...v.players].sort((a, b) => b.score - a.score || b.kills - a.kills)
-  const top = ranked[0]
-  const tie = ranked.length > 1 && ranked[1].score === top.score
   // in a team match the sides are ranked by what their members scored together
   const sides = v.config.teams ? [0, 1].map(t => ({ t, score: v.players.filter(p => p.team === t).reduce((s, p) => s + p.score, 0) })).sort((a, b) => b.score - a.score) : null
   const team = (n: number) => t(n === 0 ? 'team.0' : 'team.1')
-  const title = sides ? (sides[0].score === sides[1].score ? t('over.level') : t('over.team.win', { team: team(sides[0].t) })) : tie ? t('over.tie') : t('over.win', { name: nm(top.name) })
+  const head = headline(v, store.you)
+  const title = head.key === 'over.team.win' ? t(head.key, { team: team(head.args.team!) }) : head.key === 'over.win' ? t(head.key, { name: nm(head.args.name!) }) : t(head.key)
+  // the winning tanks, drawn from the models the match used; a picture that will not draw is left out
+  const shown = winnersOf(v).map(id => v.players.find(p => p.id === id)!).map(p => portrait(p.body, p.color, p.paint ?? 0)).filter(Boolean)
   const stat = (p: Player) => p.stats ?? { shots: 0, hits: 0, dmg: 0, best: 0, crates: 0 }
   const accuracy = (p: Player) => (stat(p).shots ? `${Math.round((stat(p).hits / stat(p).shots) * 100)}%` : t('over.noShots'))
 
@@ -36,7 +40,9 @@ export function overScreen(link: Link, leave: () => void, playLevel?: (level: nu
   if (stat(hoarder).crates > 0) awards.push([t('award.crates'), hoarder, stat(hoarder).crates === 1 ? t('award.crates.one') : t('award.crates.many', { n: stat(hoarder).crates })])
 
   return h('section', { class: 'panel over' },
-    h('h2', null, title),
+    h('div', { class: `banner ${head.mood}` },
+      shown.length > 0 && h('div', { class: 'line-up' + (shown.length > 2 ? ' many' : '') }, shown.map(src => h('img', { src, alt: '', width: 288, height: 192 }))),
+      h('h2', null, title)),
     sides && h('p', { class: 'note' }, sides.map(s => `${team(s.t)} ${s.score}`).join(', ')),
     h('ol', { class: 'podium' }, steps),
     awards.length > 0 && h('ul', { class: 'awards' }, awards.map(([name, p, what]) => h('li', null, h('span', null, name), h('strong', { dir: 'auto' }, p.name), h('small', null, what)))),
