@@ -15,6 +15,9 @@ describe('quick match', () => {
     expect(pickRoom([room('AAAAA', 6, { custom: true }), room('BBBBB', 2)])).toBe('BBBBB')
     expect(pickRoom([room('AAAAA', 6, { custom: true })])).toBe('AAAAA')
   })
+  it('goes by how many people are there, not by bots filling the seats', () => {
+    expect(pickRoom([{ code: 'BOTSS', players: 7, people: 1, seats: 8 }, { code: 'HUMAN', players: 3, people: 3, seats: 8 }])).toBe('HUMAN')
+  })
   it('skips rooms it was told were just tried', () => {
     expect(pickRoom([room('AAAAA', 5), room('BBBBB', 2)], ['AAAAA'])).toBe('BBBBB')
   })

@@ -266,6 +266,26 @@ describe('public listing', () => {
     core.hello('b', 'Bob', now)
     expect(listed.at(-1)).toMatchObject({ players: 2 })
   })
+  it('never lists a room a stranger could not take a seat in', () => {
+    say('a', { t: 'act', action: { a: 'config', config: { open: true } } })
+    expect(listed.at(-1)).not.toBeNull()
+    say('a', { t: 'act', action: { a: 'config', config: { mode: 'range' } } })
+    expect(listed.at(-1)).toBeNull()
+    say('a', { t: 'act', action: { a: 'config', config: { mode: 'classic' } } })
+    expect(listed.at(-1)).not.toBeNull()
+    core.match.config.daily = '2026-12-24'
+    say('a', { t: 'act', action: { a: 'config', config: { rounds: 3 } } })
+    expect(listed.at(-1)).toBeNull()
+    core.match.config.daily = null
+    core.match.allow = ['a', 'b']
+    say('a', { t: 'act', action: { a: 'config', config: { rounds: 5 } } })
+    expect(listed.at(-1)).toBeNull()
+  })
+  it('counts people apart from bots, so bots cannot make a room look busy', () => {
+    say('a', { t: 'act', action: { a: 'config', config: { open: true } } })
+    for (let i = 0; i < 4; i++) say('a', { t: 'act', action: { a: 'addBot', skill: 1 } })
+    expect(listed.at(-1)).toMatchObject({ players: 5, people: 1 })
+  })
   it('takes the room off the list when the match starts or everyone leaves', () => {
     say('a', { t: 'act', action: { a: 'config', config: { open: true } } })
     core.hello('b', 'Bob', now)

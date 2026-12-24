@@ -100,3 +100,22 @@ describe('the room reports a finished match once', () => {
     expect(got.length).toBe(1)
   })
 })
+
+describe('seasons', () => {
+  it('turns over with the calendar month, in UTC', async () => {
+    const { seasonOf } = await import('../src/shared/ranking')
+    expect(seasonOf(Date.UTC(2026, 11, 1))).toBe(seasonOf(Date.UTC(2026, 11, 31, 23, 59)))
+    expect(seasonOf(Date.UTC(2027, 0, 1))).toBe(seasonOf(Date.UTC(2026, 11, 31)) + 1)
+  })
+  it('pulls every rating a third of the way back to the start when a season ends', async () => {
+    const { regress } = await import('../src/shared/ranking')
+    expect(regress(1300)).toBe(1200)
+    expect(regress(700)).toBe(800)
+    expect(regress(1000)).toBe(1000)
+  })
+  it('names the season as a year and a month', async () => {
+    const { seasonOf, seasonLabel } = await import('../src/shared/ranking')
+    expect(seasonLabel(seasonOf(Date.UTC(2026, 11, 24)))).toBe('2026-12')
+    expect(seasonLabel(seasonOf(Date.UTC(2027, 0, 2)))).toBe('2027-01')
+  })
+})

@@ -540,4 +540,8 @@ export const en = {
   "twist.heavy.desc": "High gravity in fog.",
   "weekly.same": "This week's twist: {score} points. Your best this week is still {best}",
   "weekly.best": "This week's twist: {score} points, your best this week",
+  "tables.tab.season": "This season",
+  "tables.lastSeason": "Last season: {names}",
+  "net.noSeat": "That room had no seat left.",
+  "help.close": "Close",
 }

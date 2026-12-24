@@ -61,3 +61,14 @@ export function weekOf(at: number): number {
   // 1 January 1970 was a Thursday: three days back is the Monday before
   return Math.floor((at / 86_400_000 + 3) / 7)
 }
+
+/** Which season a moment falls in: one per calendar month, UTC, numbered so that the next month is one more. */
+export function seasonOf(at: number): number {
+  const d = new Date(at)
+  return d.getUTCFullYear() * 12 + d.getUTCMonth()
+}
+export const seasonLabel = (season: number): string => `${Math.floor(season / 12)}-${String((season % 12) + 1).padStart(2, '0')}`
+/** At a season's end every rating moves a third of the way back to the start, so a new season is worth playing. */
+export const regress = (rating: number): number => Math.round(START_RATING + ((rating - START_RATING) * 2) / 3)
+/** how many places of a finished season are remembered */
+export const SEASON_PLACES = 3

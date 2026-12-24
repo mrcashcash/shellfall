@@ -20,7 +20,7 @@ export const BOT_AIM_LEAD_MS = 900
 export interface Saved { match: Match; emptySince: number | null }
 
 /** What the public list shows about an open room. */
-export interface Listing { code: string; host: string; players: number; seats: number; map: string; teams: boolean; mode: string; rounds: number; /** a host has changed the rules */ custom: boolean }
+export interface Listing { code: string; host: string; players: number; seats: number; map: string; teams: boolean; /** connected people, bots left out */ people: number; mode: string; rounds: number; /** a host has changed the rules */ custom: boolean }
 
 // whole words only (after undoing the usual digit-for-letter swaps), so place names and surnames are left alone
 const RUDE = /\b(fuck\w*|shit\w*|cunt\w*|bitch\w*|asshole\w*|nigg\w*|fag\w*|rape\w*|nazi\w*|whore\w*|dick|cock|pussy|slut\w*)\b/
@@ -286,8 +286,10 @@ export class RoomCore {
     const anyone = this.match.players.some(p => !p.bot && p.connected)
     // an open room is listed only while it is a lobby with someone in it and a seat to spare
     const m = this.match
-    const entry: Listing | null = m.config.open && m.phase === 'lobby' && anyone && m.players.length < MAX_PLAYERS
-      ? { code: m.code, host: publicName(m.players.find(p => p.id === m.hostId)?.name ?? ''), players: m.players.length, seats: MAX_PLAYERS, map: m.config.map ?? 'hills', teams: !!m.config.teams, mode: m.config.mode ?? 'classic', rounds: m.config.rounds, custom: JSON.stringify(rulesOf(m.config)) !== JSON.stringify(DEFAULT_RULES) || !!m.config.custom }
+    // and never one a stranger could not take a seat in: a set challenge, a tournament duel, a one-player mode
+    const closed = !!m.config.daily || !!m.config.tournament || !!m.allow || m.config.campaign != null || m.config.mode === 'range'
+    const entry: Listing | null = m.config.open && !closed && m.phase === 'lobby' && anyone && m.players.length < MAX_PLAYERS
+      ? { code: m.code, host: publicName(m.players.find(p => p.id === m.hostId)?.name ?? ''), players: m.players.length, people: m.players.filter(p => !p.bot && p.connected).length, seats: MAX_PLAYERS, map: m.config.map ?? 'hills', teams: !!m.config.teams, mode: m.config.mode ?? 'classic', rounds: m.config.rounds, custom: JSON.stringify(rulesOf(m.config)) !== JSON.stringify(DEFAULT_RULES) || !!m.config.custom }
       : null
     const key = JSON.stringify(entry)
     if (key !== this.lastListing) { this.lastListing = key; this.io.list?.(entry) }

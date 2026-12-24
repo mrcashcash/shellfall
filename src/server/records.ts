@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import { isChallenge } from '../shared/daily'
-import { START_RATING, rate, weekOf, type MatchResult } from '../shared/ranking'
+import { START_RATING, rate, weekOf, type MatchResult, SEASON_PLACES, regress, seasonLabel, seasonOf } from '../shared/ranking'
 import type { Env } from './index'
 
 const KEEP_MATCHES = 5000
@@ -22,6 +22,9 @@ export class Records extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS weekly (week INTEGER NOT NULL, id TEXT NOT NULL, wins INTEGER NOT NULL DEFAULT 0, played INTEGER NOT NULL DEFAULT 0, gain INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (week, id));
       CREATE TABLE IF NOT EXISTS daily (day TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, score INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (day, id));
       CREATE TABLE IF NOT EXISTS matches (n INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, mode TEXT NOT NULL, map TEXT NOT NULL, ranked INTEGER NOT NULL, players TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS season (season INTEGER NOT NULL, id TEXT NOT NULL, wins INTEGER NOT NULL DEFAULT 0, played INTEGER NOT NULL DEFAULT 0, gain INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (season, id));
+      CREATE TABLE IF NOT EXISTS honours (season INTEGER NOT NULL, place INTEGER NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (season, place));
+      CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS seats (id TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (id, n));
       CREATE INDEX IF NOT EXISTS players_rating ON players (rating DESC);
     `)
@@ -34,6 +37,15 @@ export class Records extends DurableObject<Env> {
       if (!r || !Array.isArray(r.players) || r.players.length === 0 || r.players.length > 8) return new Response('bad result', { status: 400 })
       this.ctx.storage.transactionSync(() => this.write(r))
       return new Response('ok')
+    }
+    if (req.method === 'GET' && url.pathname === '/board' && q.get('span') === 'season') {
+      // this month's table, and the top places of the month before
+      const now = seasonOf(Date.now())
+      return Response.json({
+        season: seasonLabel(now),
+        rows: this.sql.exec('SELECT p.id, p.name, p.rating, s.played, s.wins AS won, s.gain FROM season s JOIN players p ON p.id = s.id WHERE s.season = ? ORDER BY s.wins DESC, s.gain DESC, s.played ASC LIMIT 50', now).toArray(),
+        last: this.sql.exec('SELECT place, id, name FROM honours WHERE season = ? ORDER BY place', now - 1).toArray(),
+      })
     }
     if (req.method === 'GET' && url.pathname === '/board') {
       const rows = q.get('span') === 'week'
@@ -59,7 +71,8 @@ export class Records extends DurableObject<Env> {
       const id = q.get('id') ?? ''
       if (!ID.test(id)) return new Response('bad id', { status: 400 })
       this.ctx.storage.transactionSync(() => {
-        for (const table of ['players', 'weekly', 'daily', 'seats']) this.sql.exec(`DELETE FROM ${table} WHERE id = ?`, id)
+        this.sql.exec("UPDATE honours SET id = '', name = 'A player' WHERE id = ?", id)
+        for (const table of ['players', 'weekly', 'season', 'daily', 'seats']) this.sql.exec(`DELETE FROM ${table} WHERE id = ?`, id)
         // old matches stay for the others who played in them, with this player's name and id taken out
         for (const m of this.sql.exec("SELECT n, players FROM matches WHERE players LIKE ?", `%"${id}"%`).toArray()) {
           const players = (JSON.parse(m.players as string) as { id: string; name: string }[]).map(p => (p.id === id ? { ...p, id: '', name: 'A player' } : p))
@@ -71,8 +84,22 @@ export class Records extends DurableObject<Env> {
     return new Response('not found', { status: 404 })
   }
 
+  /** The first match of a new month closes the one before: its top places are written down and every rating eases back toward the start. */
+  private turnSeason(season: number): void {
+    const was = this.sql.exec("SELECT value FROM state WHERE key = 'season'").toArray()[0]?.value as number | undefined
+    if (was !== undefined && season <= was) return
+    this.sql.exec("INSERT INTO state (key, value) VALUES ('season', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", season)
+    if (was === undefined) return
+    const top = this.sql.exec('SELECT s.id, p.name FROM season s JOIN players p ON p.id = s.id WHERE s.season = ? ORDER BY s.wins DESC, s.gain DESC, s.played ASC LIMIT ?', was, SEASON_PLACES).toArray()
+    top.forEach((row, i) => this.sql.exec('INSERT OR REPLACE INTO honours (season, place, id, name) VALUES (?, ?, ?, ?)', was, i + 1, row.id, row.name))
+    for (const p of this.sql.exec('SELECT id, rating FROM players WHERE ranked > 0').toArray()) this.sql.exec('UPDATE players SET rating = ? WHERE id = ?', regress(p.rating as number), p.id)
+    this.sql.exec('DELETE FROM season WHERE season < ?', season - 2)
+    this.sql.exec('DELETE FROM honours WHERE season < ?', season - 12)
+  }
+
   private write(r: MatchResult): void {
-    const at = Number.isFinite(r.at) ? r.at : Date.now(), week = weekOf(at)
+    const at = Number.isFinite(r.at) ? r.at : Date.now(), week = weekOf(at), season = seasonOf(at)
+    this.turnSeason(season)
     const people = r.players.filter(p => !p.bot && ID.test(p.id))
     const name = (s: unknown) => String(s ?? 'Player').slice(0, 24)
     for (const p of people) {
@@ -87,6 +114,7 @@ export class Records extends DurableObject<Env> {
       const delta = rate(ratings, people)
       for (const p of people) {
         this.sql.exec('UPDATE players SET rating = rating + ?, ranked = ranked + 1 WHERE id = ?', delta[p.id], p.id)
+        this.sql.exec('INSERT INTO season (season, id, wins, played, gain) VALUES (?, ?, ?, 1, ?) ON CONFLICT (season, id) DO UPDATE SET wins = wins + excluded.wins, played = played + 1, gain = gain + excluded.gain', season, p.id, p.place === 1 ? 1 : 0, delta[p.id])
         this.sql.exec('INSERT INTO weekly (week, id, wins, played, gain) VALUES (?, ?, ?, 1, ?) ON CONFLICT (week, id) DO UPDATE SET wins = wins + excluded.wins, played = played + 1, gain = gain + excluded.gain', week, p.id, p.place === 1 ? 1 : 0, delta[p.id])
       }
     }

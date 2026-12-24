@@ -94,6 +94,8 @@ export function createHud(game: Game, leave: () => void): Hud {
   }, t(audio.isMusicOn() ? 'hud.music.on' : 'hud.music.off'))
   const KEYS: [string, string][] = ([1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const).map(n => [t(`help.key.${n}`), t(`help.what.${n}`)])
   const help = h('div', { class: 'help', hidden: true, role: 'dialog', 'aria-label': t('help.title') },
+    // on a touch screen there is no Escape key: the panel needs a way out of its own
+    h('button', { type: 'button', class: 'quiet close', onclick: () => { help.hidden = true } }, t('help.close')),
     h('h3', null, t('help.title')),
     h('dl', null, KEYS.flatMap(([k, what]) => [h('dt', null, k), h('dd', null, what)])),
     h('h3', null, t('help.settings')),
@@ -161,7 +163,7 @@ export function createHud(game: Game, leave: () => void): Hud {
         const p = store.player(id), unit = v.tanks.find(k => k.id === id)
         if (!p || !unit) return ''
         return h('li', { class: [id === v.turn ? 'now' : '', unit.alive ? '' : 'dead', p.connected || p.bot ? '' : 'away'].join(' '), title: t('hud.lookAt', { name: nm(p.name) }), onclick: () => game.lookAt(id) },
-          h('span', { class: 'who' }, h('span', { class: 'dot', style: `background:${css(p.color)}` }), h('bdi', null, p.name), id === store.you ? t('hud.you') : '',
+          h('span', { class: 'who' }, h('span', { class: 'dot', style: `background:${css(p.color)}` }), h('bdi', null, p.name), id === store.you ? h('span', { class: 'you' }, t('hud.you')) : '',
             v.config.teams && p.team !== undefined ? h('span', { class: `side side${p.team}`, title: td(`team.${p.team}`) }, td(`team.${p.team}.short`)) : null),
           h('span', { class: 'bar' }, h('i', { style: `width:${unit.alive ? Math.min(100, (unit.hp * 100) / (unit.max ?? 100)) : 0}%;background:${css(p.color)}` })),
           h('span', { class: 'pts' }, unit.alive ? t('hud.pts', { n: p.score }) : t('hud.out')),

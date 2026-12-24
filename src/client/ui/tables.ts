@@ -6,14 +6,14 @@ import { nm, t } from '../i18n'
 import { myId, token } from '../net'
 
 interface Row { id: string; name: string; rating?: number; played?: number; won?: number; score?: number }
-type Tab = 'all' | 'week' | 'daily' | 'twist'
+type Tab = 'all' | 'week' | 'season' | 'daily' | 'twist'
 
 /** The record books: ratings of all time, this week's table, and today's challenge. */
 export function tablesScreen(act: { back(): void }): HTMLElement {
   let tab: Tab = 'all', me = ''
   void myId().then(id => { me = id; void load() })
   const body = h('div', { class: 'table-body', role: 'status' }, t('tables.loading'))
-  const tabs = h('div', { class: 'tools', role: 'group', 'aria-label': t('tables.title') }, (['all', 'week', 'daily', 'twist'] as Tab[]).map(id => {
+  const tabs = h('div', { class: 'tools', role: 'group', 'aria-label': t('tables.title') }, (['all', 'week', 'season', 'daily', 'twist'] as Tab[]).map(id => {
     const b: HTMLButtonElement = h('button', { type: 'button', class: id === tab ? 'on' : '', 'aria-pressed': String(id === tab), onclick: () => {
       tab = id
       for (const el of tabs.children) { el.classList.toggle('on', el === b); el.setAttribute('aria-pressed', String(el === b)) }
@@ -21,12 +21,16 @@ export function tablesScreen(act: { back(): void }): HTMLElement {
     } }, t(`tables.tab.${id}`))
     return b
   }))
+  const honours = h('div', { class: 'honours' })
   async function load(): Promise<void> {
     const asked = tab
     try {
-      const url = tab === 'twist' ? `/api/daily/${weekKey(Date.now())}` : tab === 'daily' ? `/api/daily/${dayOf(Date.now())}` : `/api/leaderboard${tab === 'week' ? '?span=week' : ''}`
-      const rows = ((await (await fetch(url)).json()) as { rows?: Row[] }).rows ?? []
+      const url = tab === 'twist' ? `/api/daily/${weekKey(Date.now())}` : tab === 'daily' ? `/api/daily/${dayOf(Date.now())}` : `/api/leaderboard${tab === 'week' ? '?span=week' : tab === 'season' ? '?span=season' : ''}`
+      const got = (await (await fetch(url)).json()) as { rows?: Row[]; last?: { place: number; name: string }[] }
+      const rows = got.rows ?? []
       if (asked !== tab) return
+      // last season's top places stand above this season's table
+      honours.replaceChildren(...(tab === 'season' && got.last?.length ? [h('p', { class: 'note' }, t('tables.lastSeason', { names: got.last.map(p => `${p.place}. ${nm(p.name)}`).join('   ') }))] : []))
       if (!rows.length) { body.replaceChildren(h('p', { class: 'note' }, t(tab === 'daily' || tab === 'twist' ? 'tables.empty.daily' : 'tables.empty'))); return }
       body.replaceChildren(h('table', null,
         h('thead', null, h('tr', null, h('th', null, '#'), h('th', null, t('tables.player')),
@@ -48,6 +52,7 @@ export function tablesScreen(act: { back(): void }): HTMLElement {
   return h('aside', { class: 'side tables', 'aria-label': t('tables.title') },
     h('h1', null, t('tables.title')),
     tabs,
+    honours,
     h('p', { class: 'note' }, t('tables.note')),
     body,
     h('button', { type: 'button', class: 'primary', onclick: () => act.back() }, t('editor.back')),

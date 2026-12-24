@@ -675,4 +675,8 @@ export const he: Record<keyof typeof en, string> = {
   "twist.heavy.desc": "כבידה גבוהה בערפל.",
   "weekly.same": "הטוויסט השבועי: {score} נקודות. השיא שלך השבוע עדיין {best}",
   "weekly.best": "הטוויסט השבועי: {score} נקודות, השיא שלך השבוע",
+  "tables.tab.season": "העונה",
+  "tables.lastSeason": "העונה הקודמת: {names}",
+  "net.noSeat": "לא נשאר מקום בחדר הזה.",
+  "help.close": "סגירה",
 }

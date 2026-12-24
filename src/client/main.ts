@@ -225,6 +225,16 @@ async function join(name: string, code: string): Promise<string | null> {
   }
 }
 
+/** Joins and waits to see whether a seat came of it: a room can fill, or turn out not to be open, between the pick and the join. */
+async function seat(name: string, code: string): Promise<string | null> {
+  const problem = await join(name, code)
+  if (problem) return problem
+  for (let i = 0; i < 50 && !store.view; i++) await new Promise(r => setTimeout(r, 100))
+  if (store.view && store.me()) return null
+  leave()
+  return t('net.noSeat')
+}
+
 async function create(name: string): Promise<string | null> {
   try {
     const r = (await (await fetch('/api/rooms', { method: 'POST' })).json()) as { code?: string }
@@ -293,7 +303,7 @@ function render(): void {
     lastPhase = ''
     if (editorEl) return
     if (!link && !homeEl) {
-      homeEl = homeScreen({ create, join, practice, campaign, range: name => campaign(name, -1), daily: name => campaign(name, -2), weekly: name => campaign(name, -3), editor: openEditor, tables: openTables, cup: startCup }, invitedCode(), notice)
+      homeEl = homeScreen({ create, join, seat, practice, campaign, range: name => campaign(name, -1), daily: name => campaign(name, -2), weekly: name => campaign(name, -3), editor: openEditor, tables: openTables, cup: startCup }, invitedCode(), notice)
       notice = null
       screen.replaceChildren(homeEl)
     } else if (link && !homeEl) screen.replaceChildren(h('p', { class: 'joining' }, t('net.joining')))

@@ -14,6 +14,8 @@ export interface HomeActions {
   campaign(name: string, level: number): Promise<string | null>
   /** today's challenge: one set match a day, the same for everyone */
   daily(name: string): Promise<string | null>
+  /** join, and report a problem unless a seat came of it */
+  seat(name: string, code: string): Promise<string | null>
   weekly(name: string): Promise<string | null>
   /** draw your own map */
   editor(): void
@@ -60,7 +62,7 @@ export function homeScreen(act: HomeActions, invited: string | null, notice: str
     for (let tries = 0; tries < 3; tries++) {
       const r = (await (await fetch('/api/quick', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ skip }) })).json().catch(() => ({}))) as { code?: string }
       if (!r.code) break
-      const problem = await act.join(who(), r.code)
+      const problem = await act.seat(who(), r.code)
       if (!problem) return null
       skip.push(r.code)
     }

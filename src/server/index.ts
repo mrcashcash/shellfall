@@ -141,7 +141,7 @@ export default {
     // the record books. Reading is open; rooms do the writing; a player may erase their own entries
     if (parts[0] === 'api' && ['leaderboard', 'daily', 'profile', 'forget'].includes(parts[1])) {
       const books = env.RECORDS.get(env.RECORDS.idFromName('main'))
-      if (req.method === 'GET' && parts[1] === 'leaderboard' && parts.length === 2) return books.fetch(`https://records/board?span=${url.searchParams.get('span') === 'week' ? 'week' : 'all'}`)
+      if (req.method === 'GET' && parts[1] === 'leaderboard' && parts.length === 2) return books.fetch(`https://records/board?span=${['week', 'season'].includes(url.searchParams.get('span') ?? '') ? url.searchParams.get('span') : 'all'}`)
       if (req.method === 'GET' && parts[1] === 'daily' && parts.length === 3 && /^(\d{4}-\d{2}-\d{2}|wk-\d{4,5})$/.test(parts[2])) return books.fetch(`https://records/daily?day=${parts[2]}`)
       if (req.method === 'GET' && parts[1] === 'profile' && parts.length === 3 && /^[0-9a-f]{16}$/.test(parts[2])) return books.fetch(`https://records/profile?id=${parts[2]}`)
       if (req.method === 'POST' && parts[1] === 'forget' && parts.length === 2) {
