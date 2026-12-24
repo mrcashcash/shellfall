@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ELEV_MAX, ELEV_MIN, HALF, POWER_MAX, POWER_MIN } from '../src/shared/constants'
-import { botAim, botShop } from '../src/shared/bot'
+import { botAim, botDrive, botShop } from '../src/shared/bot'
 import { SYSTEM, apply, createMatch, currentPlayerId } from '../src/shared/match'
 import { makeRng } from '../src/shared/rng'
 import { predictLanding } from '../src/shared/sim'
@@ -120,4 +120,33 @@ describe('bots', () => {
     bot.money = 0
     expect(botShop(m, bot.id)).toEqual([])
   })
+})
+
+describe('bots in the modes that are about getting somewhere', () => {
+  /** plays bot-only matches; how often a turn starts on the hill, or with the prize in someone's hands */
+  const busy = (mode: 'hill' | 'flag') => {
+    let turns = 0, good = 0
+    for (let g = 0; g < 6; g++) {
+      const m = createMatch('ABCDE', 1000 + g * 7919)
+      let now = 1_000_000
+      apply(m, SYSTEM, { a: 'join', id: 'h', name: 'H' }, now)
+      for (let i = 0; i < 3; i++) apply(m, 'h', { a: 'addBot', skill: 2 }, now)
+      m.players[0].bot = 2
+      apply(m, 'h', { a: 'config', config: { mode, rounds: 3 } }, now)
+      apply(m, 'h', { a: 'start' }, now)
+      for (let guard = 0; m.phase !== 'over' && guard < 2000; guard++) {
+        now += 1000
+        if (m.phase === 'shop') now += 120_000
+        if (m.phase !== 'playing') { apply(m, SYSTEM, { a: m.phase === 'resolving' ? 'resolved' : 'timeout' }, now); continue }
+        const id = currentPlayerId(m)!, me = m.world!.tanks.find(t => t.id === id)!
+        turns++
+        if (m.prize?.holder || (m.hill && Math.hypot(me.pos.x - m.hill.x, me.pos.z - m.hill.z) <= m.hill.r)) good++
+        for (let i = 0; i < 12 && currentPlayerId(m) === id; i++) { const step = botDrive(m, id); if (!step) break; apply(m, id, step, now) }
+        if (currentPlayerId(m) === id && apply(m, id, { a: 'fire', aim: botAim(m, id, makeRng(guard + g)) }, now).some(e => e.e === 'reject')) apply(m, SYSTEM, { a: 'timeout' }, now)
+      }
+    }
+    return good / turns
+  }
+  it('take and hold the hill', () => { expect(busy('hill')).toBeGreaterThan(0.12) })
+  it('pick up the prize and run with it', () => { expect(busy('flag')).toBeGreaterThan(0.1) })
 })

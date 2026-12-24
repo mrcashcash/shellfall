@@ -284,6 +284,10 @@ Nothing here needs a deploy. It comes first because every later feature is judge
 - **Where:** `src/shared/bot.ts`, `src/client/ui/lobby.ts`, `match.ts` (`addBot` takes a level).
 - **Tests:** in a bot-only match of each mode, bots score mode points (hill seconds, captures) above a floor.
 
+- **Hill and prize modes fixed 2026-12-24.** A tank had 24 fuel for the whole round and the goal was about 84 away,
+  so nobody could get there. It now gets a fresh 24 every turn, up to what it began the round with. In 60
+  simulated matches a mode: turns begun on the hill 2% before, 33% after; prize being carried 1% before, 24% after.
+
 ### 6.3 Teams, finished (S)
 - **Change:** a friendly-fire setting (on, half, off) in custom rules; team totals in the score list; a team-only
   chat channel.

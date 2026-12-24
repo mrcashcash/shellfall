@@ -511,6 +511,7 @@ function startRound(m: Match, now: number, fx: Effect[]): void {
   m.hill = undefined
   m.prize = undefined
   m.bases = undefined
+  if (m.config.mode === 'hill' || m.config.mode === 'flag') for (const t of tanks) t.tankful = t.fuel
   if (m.config.mode === 'flag') {
     m.bases = Object.fromEntries(m.world.tanks.map(t => [t.id, { x: t.pos.x, z: t.pos.z }]))
     placePrize(m)
@@ -712,6 +713,8 @@ function advance(m: Match, now: number, fx: Effect[]): void {
     setFields(m, (m.fields ?? []).filter(f => f.turnsLeft > 0))
     const tank = tankOf(m, m.order[found])!, player = playerOf(m, m.order[found])!
     if (!tank.alive) continue
+    // the hill and the prize are several turns' drive away, so each turn brings a fresh share of fuel
+    if (tank.tankful !== undefined) tank.fuel = Math.min(tank.tankful, tank.fuel + HILL_FUEL)
     touchPrize(m, tank.id, true)
     if (m.hill && Math.hypot(tank.pos.x - m.hill.x, tank.pos.z - m.hill.z) <= m.hill.r) {
       player.score += HILL_POINTS

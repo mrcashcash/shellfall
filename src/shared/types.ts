@@ -37,6 +37,8 @@ export interface Tank {
   shield: number
   chutes: number
   fuel: number
+  /** the fuel it began the round with, in the modes that refill it turn by turn */
+  tankful?: number
   alive: boolean
   /** radians, 0 = +x, turning toward +z */
   heading: number
