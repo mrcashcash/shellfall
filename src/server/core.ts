@@ -95,6 +95,8 @@ export function buildMatchReplay(rec: Recording, m: Match): MatchReplay {
   const sky = (m.code.charCodeAt(0) + m.code.charCodeAt(m.code.length - 1)) % 4
   setup.code = 'A' + (['B', 'C', 'D', 'E'].find(c => (65 + c.charCodeAt(0)) % 4 === sky) ?? 'B')
   delete setup.held; delete setup.allow; delete setup.picks; delete setup.watchers
+  // left from an earlier match's mode, keyed by real ids, and set afresh when a match starts
+  delete setup.bases; delete setup.prize; delete setup.hill; delete setup.bolt
   const steps = rec.steps.map(([by, action, at]): MatchReplay['steps'][number] =>
     [as(by), action.a === 'join' || action.a === 'leave' || action.a === 'connected' ? { ...action, id: as(action.id) } : action, at - rec.at])
   return { v: 2, kind: 'match', rules: RULES_VERSION, at: rec.at, setup, steps, check: matchFingerprint(m) }
@@ -147,6 +149,11 @@ export class RoomCore {
       if ((setup || live) && this.rec) record(this.rec, by, action, now)
     } catch { this.rec = null }
     if (m.phase === 'lobby') { this.rec = null; this.kept = null }
+    // A kept replay shows how its match's dice stood. The next match in the room must not follow from them, so it gets new ones.
+    if (action?.a === 'rematch' && !m.config.daily) {
+      const [a, b] = crypto.getRandomValues(new Uint32Array(2))
+      m.seed = a; m.rngState = a; m.crateRng = b
+    }
     return fx
   }
 
@@ -236,7 +243,7 @@ export class RoomCore {
     if (msg.t === 'act') {
       // a watcher's name is shown to the whole room, so it goes through the same filter as a host's on the public list
       const action = msg.action as Action
-      if (action && action.a === 'pick' && typeof action.name === 'string') action.name = publicName(action.name.slice(0, 40))
+      if (action && action.a === 'pick' && typeof action.name === 'string') action.name = publicName(action.name.replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 16))
       const fx = this.act(id, action, now)
       this.dispatch(fx, now)
       // a call is between the watcher and the server: they alone are told it was taken, after the news that goes to everyone

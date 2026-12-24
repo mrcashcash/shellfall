@@ -123,13 +123,15 @@ export function createTerrainMesh(initial: Terrain): TerrainMesh {
     e.dx = cx / len * (cx && cz ? Math.SQRT2 : 1)
     e.dz = cz / len * (cx && cz ? Math.SQRT2 : 1)
   }
-  const RINGS = [0, 10, 26, 60, 140], DROP = [0, 0.7, 1.0, 1.0, 1.0], FLOOR = [0, -0.5, -2.5, -7, -16]
+  // how far along the slope each ring sits (0 the map edge, 1 the waterline), then three rings running out under the sea
+  const RUN = [0, 0.1, 0.22, 0.36, 0.52, 0.68, 0.84, 1, 1.25, 1.9, 4.2], SEA = [0, 0, 0, 0, 0, 0, 0, -0.5, -2.4, -7, -16]
+  const RINGS = RUN
   const E = edge.length, R = RINGS.length
   const sPos = new Float32Array(E * R * 3), sCol = new Float32Array(E * R * 3), sWA = new Float32Array(E * R * 4), sWB = new Float32Array(E * R * 2)
   const sIndex: number[] = []
   for (let k = 0; k < E; k++) {
     const k2 = (k + 1) % E
-    for (let r = 0; r < R - 1; r++) sIndex.push(k * R + r, k * R + r + 1, k2 * R + r, k2 * R + r, k * R + r + 1, k2 * R + r + 1)
+    for (let r = 0; r < R - 1; r++) sIndex.push(k * R + r, k2 * R + r, k * R + r + 1, k2 * R + r, k2 * R + r + 1, k * R + r + 1) // wound to face the sky
   }
   const sGeo = new THREE.BufferGeometry()
   sGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3))
@@ -195,20 +197,37 @@ export function createTerrainMesh(initial: Terrain): TerrainMesh {
       const e = edge[k], i = e.i, ey = pos[i * 3 + 1]
       for (let r = 0; r < R; r++) {
         const j = k * R + r
-        // beaches of uneven width, so the island does not end in a ruler-straight line
-        const reach = RINGS[r] * (r === R - 1 ? 1 : 0.35 + 1.5 * worldFbm(pos[i * 3] * 0.02 + 40, pos[i * 3 + 2] * 0.02 - 13, 9))
-        sPos[j * 3] = pos[i * 3] + e.dx * reach
-        sPos[j * 3 + 1] = r === 0 ? ey : ey + (WATER_Y - 0.4 - ey) * DROP[r] + FLOOR[r]
-        sPos[j * 3 + 2] = pos[i * 3 + 2] + e.dz * reach
-        const under = Math.min(1, Math.max(0, (WATER_Y + 0.4 - sPos[j * 3 + 1]) / 2.5))
+        // The land carries on past the playable square as a hillside falling to the sea: the higher the edge, the longer the slope,
+        // and its length wanders along the coast, so the island ends in headlands and coves and never in a ruler-straight wall.
+        const ex = pos[i * 3], ez = pos[i * 3 + 2]
+        const coast = worldFbm(ex * 0.011 + 40, ez * 0.011 - 13, 9), fine = worldFbm(ex * 0.045 - 7, ez * 0.045 + 21, 5)
+        const above = Math.max(0, ey - WATER_Y)
+        // the coast aims for a rough circle around the square, so the sides bulge out and the corners stay close: an island, not a box
+        const along = e.dx !== 0 && e.dz !== 0 ? HALF : Math.abs(e.dx !== 0 ? ez : ex)
+        const round = Math.sqrt(Math.max(0, (HALF * 1.42) ** 2 - along * along)) - HALF
+        const length = Math.max(10 + above * 1.4, round * (0.45 + 1.25 * coast)) + fine * 14
+        const f = RUN[r], reach = f * length + (f > 1 ? (f - 1) * 40 : 0)
+        const px = ex + e.dx * reach, pz = ez + e.dz * reach
+        // down the slope on an easy curve, with humps and ledges that fade out at both ends so the seams stay closed
+        const g = Math.min(1, f), ease = g * g * (3 - 2 * g)
+        const lump = ((worldFbm(px * 0.06, pz * 0.06, 31) - 0.5) * 3 + Math.max(0, worldFbm(px * 0.018, pz * 0.018, 77) - 0.5) * 14) * Math.sin(Math.PI * g)
+        const y = r === 0 ? ey : f <= 1 ? ey + (WATER_Y - 0.2 - ey) * ease + lump : WATER_Y - 0.2 + SEA[r]
+        sPos[j * 3] = px; sPos[j * 3 + 1] = y; sPos[j * 3 + 2] = pz
+        const under = Math.min(1, Math.max(0, (WATER_Y + 0.4 - y) / 2.5))
         if (r === 0) {
           sWA.set(wA.subarray(i * 4, i * 4 + 4), j * 4)
           sWB.set(wB.subarray(i * 2, i * 2 + 2), j * 2)
           sCol.set(col.subarray(i * 3, i * 3 + 3), j * 3)
         } else {
-          sWA.set([0, 0, 0, 1], j * 4)
+          // rock where the hillside is steep, grass on the gentler upper part, sand along the water
+          const steep = above / Math.max(8, length)
+          const sand = sstep(WATER_Y + 3.2, WATER_Y + 0.8, y + (fine - 0.5) * 2)
+          const rock = sstep(0.42, 0.7, steep + (fine - 0.5) * 0.25) * (1 - sand)
+          const grass = (1 - sand) * (1 - rock)
+          sWA.set([grass, rock, 0, sand], j * 4)
           sWB.set([0, 0], j * 2)
-          sCol.set([1 - under * 0.55, 1 - under * 0.38, 1 - under * 0.3], j * 3)
+          const tone = 0.86 + coast * 0.3
+          sCol.set([tone * (1 - under * 0.55), tone * (1 - under * 0.38), tone * 0.96 * (1 - under * 0.3)], j * 3)
         }
       }
     }

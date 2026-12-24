@@ -228,6 +228,23 @@ describe('room', () => {
     say('a', { t: 'chat', text: 'hello all', team: true })
     expect(sent.filter(s => s.msg.t === 'chat').map(s => s.to)).toEqual(['*'])
   })
+  it('judges a watcher\'s name as it will be shown: padding cannot push the bad part past the filter\'s view', () => {
+    twoInGame()
+    core.hello('w', 'Wendy', now)
+    say('w', { t: 'act', action: { a: 'pick', target: 'a', name: '\u0001'.repeat(30) + 'www.spam.example' } })
+    expect(Object.values(core.match.watchers ?? {}).map(k => k.name)).toEqual(['A player'])
+  })
+  it('gives a rematch fresh randomness, so a published replay of one match says nothing about the next', () => {
+    twoInGame()
+    const m = core.match
+    m.phase = 'over'
+    const before = [m.seed, m.rngState, m.crateRng]
+    m.bases = { a: { x: 1, z: 1 } }
+    say(m.hostId, { t: 'act', action: { a: 'rematch' } })
+    expect(m.phase).toBe('lobby')
+    expect([m.seed, m.rngState, m.crateRng]).not.toEqual(before)
+    expect(m.bases).toBeUndefined()
+  })
   it('passes a watcher\'s name through the public-name filter before it is shown to the room', () => {
     twoInGame()
     core.hello('w', 'Wendy', now)

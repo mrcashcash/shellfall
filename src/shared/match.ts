@@ -1101,7 +1101,7 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       if (!host || m.phase !== 'over') return 'only the host can do that'
       m.players = m.players.filter(p => p.bot || p.connected)
       for (const p of m.players) freshLoadout(p, m.config.cash)
-      Object.assign(m, { phase: 'lobby', world: null, round: 0, order: [], turn: 0, turnEndsAt: 0, fires: [], fields: [], ready: [], lastSurvivor: null, crates: [], mines: [], lastTeam: null, nextWind: undefined })
+      Object.assign(m, { phase: 'lobby', world: null, round: 0, order: [], turn: 0, turnEndsAt: 0, fires: [], fields: [], ready: [], lastSurvivor: null, crates: [], mines: [], lastTeam: null, nextWind: undefined, bases: undefined, prize: undefined, hill: undefined, bolt: undefined })
       fx.push({ e: 'state' })
       return null
     }

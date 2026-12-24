@@ -44,17 +44,36 @@ async function allowed(env: Env, req: Request, kind: string, max: number): Promi
 
 const room = (env: Env, code: string) => env.ROOM.get(env.ROOM.idFromName(code))
 
+/** The most a browser may send in one request. Nothing real is large: the biggest is a drawn map, about 22 kB. */
+const MAX_BODY = 64_000
+
+/** A request's body as JSON, or null. It is counted as it arrives and dropped the moment it is too long, whatever its headers claimed. */
+async function bodyOf(req: Request): Promise<unknown> {
+  if (!req.body) return null
+  const reader = req.body.getReader(), parts: Uint8Array[] = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > MAX_BODY) { await reader.cancel().catch(() => {}); return null }
+    parts.push(value)
+  }
+  const all = new Uint8Array(size)
+  let at = 0
+  for (const p of parts) { all.set(p, at); at += p.byteLength }
+  try { return JSON.parse(new TextDecoder().decode(all)) } catch { return null }
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url)
     const parts = url.pathname.split('/').filter(Boolean)
-    // nothing a browser sends here is large: the biggest is a drawn map, about 22 kB
-    if (req.method === 'POST' && Number(req.headers.get('content-length') ?? 0) > 64_000) return Response.json({ error: 'too large' }, { status: 413 })
 
     // quick match: the code of an open room with a seat, or of a new public room
     if (parts[0] === 'api' && parts[1] === 'quick' && req.method === 'POST') {
       if (!(await allowed(env, req, 'quick', 120))) return Response.json({ error: 'too many, try later' }, { status: 429 })
-      const body = (await req.json().catch(() => null)) as { skip?: unknown } | null
+      const body = (await bodyOf(req)) as { skip?: unknown } | null
       const skip = Array.isArray(body?.skip) ? body.skip.filter((c): c is string => typeof c === 'string' && CODE.test(c)).slice(0, 5) : []
       const found = (await (await env.DIRECTORY.get(env.DIRECTORY.idFromName('main')).fetch(`https://dir/pick?skip=${skip.join(',')}`)).json()) as { code: string | null }
       if (found.code) return Response.json({ code: found.code, made: false })
@@ -87,7 +106,7 @@ export default {
       // Who is asking is proved by their token, in the body and never in an address; the room knows them by its hash
       if (req.method === 'POST' && parts.length === 4 && parts[3] === 'replay') {
         const code = parts[2].toUpperCase()
-        const body = (await req.json().catch(() => null)) as { token?: unknown } | null
+        const body = (await bodyOf(req)) as { token?: unknown } | null
         if (!body || typeof body.token !== 'string' || body.token.length < 16 || body.token.length > 64) return Response.json({ error: 'bad request' }, { status: 400 })
         if (!CODE.test(code)) return Response.json({ error: 'no such room' }, { status: 404 })
         if (!(await allowed(env, req, 'matchreplay', 20))) return Response.json({ error: 'too many, try later' }, { status: 429 })
@@ -109,7 +128,7 @@ export default {
       const store = env.REPLAYS.get(env.REPLAYS.idFromName('main'))
       if (req.method === 'POST' && parts.length === 2) {
         // a shared map has an owner (each may keep a few) and uploads are counted per address
-        const body = (await req.json().catch(() => null)) as { token?: unknown; data?: unknown; name?: unknown } | null
+        const body = (await bodyOf(req)) as { token?: unknown; data?: unknown; name?: unknown } | null
         if (!body || typeof body.token !== 'string' || body.token.length < 16 || body.token.length > 64) return Response.json({ error: 'bad request' }, { status: 400 })
         if (typeof body.data !== 'string' || body.data.length !== MAP_CHARS) return Response.json({ error: 'that is not a map' }, { status: 400 })
         if (!(await allowed(env, req, 'map', 10))) return Response.json({ error: 'too many, try later' }, { status: 429 })
@@ -124,7 +143,7 @@ export default {
       if (req.method === 'GET' && parts.length === 2) return store.fetch(`https://replays/maps?sort=${url.searchParams.get('sort') === 'liked' ? 'liked' : 'new'}`)
       const code = (parts[2] ?? '').toUpperCase()
       if (req.method === 'POST' && parts.length === 4 && (parts[3] === 'like' || parts[3] === 'report') && REPLAY_CODE.test(code)) {
-        const body = (await req.json().catch(() => null)) as { token?: unknown } | null
+        const body = (await bodyOf(req)) as { token?: unknown } | null
         if (!body || typeof body.token !== 'string' || body.token.length < 16 || body.token.length > 64) return Response.json({ error: 'bad request' }, { status: 400 })
         if (!(await allowed(env, req, 'vote', 60))) return Response.json({ error: 'too many, try later' }, { status: 429 })
         // a browser can make itself a new key whenever it likes, so a vote is counted by the network it comes from: one a map per address
@@ -139,7 +158,7 @@ export default {
 
     // tournaments: make one, sign up, start it (the host), or look at the draw
     if (parts[0] === 'api' && parts[1] === 'tournaments') {
-      const body = req.method === 'POST' ? ((await req.json().catch(() => null)) as { token?: unknown; name?: unknown; title?: unknown } | null) : null
+      const body = req.method === 'POST' ? ((await bodyOf(req)) as { token?: unknown; name?: unknown; title?: unknown } | null) : null
       // who is asking is proved by the secret token their browser holds, sent in the body and never in an address
       const token = body?.token
       const id = typeof token === 'string' && token.length >= 16 && token.length <= 64 ? await playerId(token) : ''
@@ -175,7 +194,7 @@ export default {
       if (req.method === 'GET' && parts[1] === 'profile' && parts.length === 3 && /^[0-9a-f]{16}$/.test(parts[2])) return books.fetch(`https://records/profile?id=${parts[2]}`)
       if (req.method === 'POST' && parts[1] === 'forget' && parts.length === 2) {
         // proof of who is asking is the secret token only that browser holds; the books know players by its hash
-        const body = (await req.json().catch(() => null)) as { token?: unknown } | null
+        const body = (await bodyOf(req)) as { token?: unknown } | null
         if (!body || typeof body.token !== 'string' || body.token.length < 16 || body.token.length > 64) return Response.json({ error: 'bad request' }, { status: 400 })
         return books.fetch(`https://records/forget?id=${await playerId(body.token)}`, { method: 'POST' })
       }
