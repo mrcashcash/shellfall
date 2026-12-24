@@ -24,6 +24,7 @@ import { createStage, MOODS, WATER_Y } from './scene/stage'
 import { skyFor } from './scene/sky/pick'
 import { rushAt } from './scene/show/shock'
 import { hiddenBy } from './scene/show/sight'
+import { hullWatch } from './scene/show/mend'
 import { createTerrainMesh } from './scene/terrainMesh'
 import { surveyCanopy } from './scene/show/canopy'
 import { createLens, NAMES, setApartName } from './scene/show/lens'
@@ -112,6 +113,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   const survey = () => surveyCanopy(stage.scene, built)
   /** the openings and closings now being filmed, and the phase the closing was made for */
   let ghostShown = 0
+  const hulls = hullWatch()
   let sweep: Take | null = null, hero: Take | null = null, heroKey = ''
   /** shots seen since the page was opened, so the camera does not film them all alike */
   let shotsSeen = 0
@@ -948,6 +950,11 @@ export function createGame(canvas: HTMLCanvasElement): Game {
           heading: t.heading, elevation: t.elevation, alive: t.alive, hp: (t.hp * 100) / (t.max ?? 100), shield: t.shield, active: v.turn === t.id,
         }
       }))
+      // hull that came back since the last look: field repairs or a repair kit
+      for (const { id, gain } of hulls.see(v.round, v.tanks)) {
+        const at = v.tanks.find(k => k.id === id)!.pos
+        if (!play) fx.number({ x: at.x, y: at.y + 1, z: at.z }, `+${gain}`, '#7df0c4')
+      }
       // the deadline is part of the key so that two turns in a row by the same player count as two
       const key = `${v.round}:${v.phase === 'playing' ? `${v.turn}:${v.turnEndsAt}` : ''}`
       if (key !== turnKey && v.phase === 'playing') {

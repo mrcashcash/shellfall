@@ -142,6 +142,11 @@ describe('bots', () => {
     d.me.hp = 100
     for (let s = 1; s <= 60; s++) expect(botAim(d.m, d.bot.id, makeRng(s)).weapon).not.toBe('mud')
   })
+  it('does not buy a loader where Heavy Slugs are banned', () => {
+    const { m, bot } = duel()
+    m.config.rules = { ...m.config.rules!, banned: ['heavy'] } as typeof m.config.rules
+    for (let round = 1; round <= 14; round++) { m.round = round; bot.money = 9000; bot.upgrades = {}; expect(botShop(m, bot.id)).not.toContain('loader') }
+  })
   it('shops within its budget', () => {
     const { m, bot } = duel()
     bot.money = 2000

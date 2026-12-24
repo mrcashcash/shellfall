@@ -15,6 +15,11 @@ describe('hiddenBy: whether the ground stands between the camera and a tank', ()
   it('is clear when the camera looks over the ridge', () => {
     expect(hiddenBy(ridge, { x: 0, y: 140, z: 0 }, { x: 100, y: 12, z: 0 })).toBe(false)
   })
+  it('does not count a low lip of ground that only grazes the line of sight', () => {
+    const lip = (x: number) => (Math.abs(x - 80) < 3 ? 14.5 : 10)
+    // the line passes about half a unit under the top of the lip
+    expect(hiddenBy(lip, { x: 0, y: 20, z: 0 }, { x: 100, y: 12.5, z: 0 })).toBe(false)
+  })
   it('does not count the ground the tank itself stands on', () => {
     expect(hiddenBy(flat, { x: 0, y: 11, z: 0 }, { x: 100, y: 10.5, z: 0 })).toBe(false)
   })

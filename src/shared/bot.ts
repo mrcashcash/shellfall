@@ -220,7 +220,7 @@ export function botShop(m: Match, botId: string): (WeaponId | ItemId | UpgradeId
   // one upgrade a round when there is money to spare: each bot favours a different one
   if (p.bot >= 2 && money > 1800) {
     // tracks are for the modes with driving in them, and a capacitor for those who carry a shield
-    const useful = UPGRADE_IDS.filter(id => (id !== 'tracks' || m.config.mode === 'hill' || m.config.mode === 'flag') && (levels[id] ?? 0) < UPGRADES[id].prices.length)
+    const useful = UPGRADE_IDS.filter(id => (id !== 'loader' || !(m.config.rules?.banned ?? []).includes('heavy')) && (id !== 'tracks' || m.config.mode === 'hill' || m.config.mode === 'flag') && (levels[id] ?? 0) < UPGRADES[id].prices.length)
     if (useful.length) buy(useful[(m.round + botId.charCodeAt(botId.length - 1)) % useful.length])
   }
   // a little fuel now and then, for getting clear of the rising sea

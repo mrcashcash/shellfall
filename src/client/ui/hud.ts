@@ -2,7 +2,7 @@ import { STEPS, stepDone, type Snap } from '../../shared/tutorial'
 import { ELEV_MAX, ELEV_MIN, POWER_MAX, POWER_MIN, RANGE_SHOTS, WIND_MAX } from '../../shared/constants'
 import { GEAR } from '../../shared/match'
 import type { WeaponId } from '../../shared/types'
-import { WEAPON_IDS } from '../../shared/weapons'
+import { UPGRADE_IDS, WEAPON_IDS } from '../../shared/weapons'
 import { audio } from '../audio'
 import { css, h } from '../dom'
 import { nm, t, td } from '../i18n'
@@ -264,6 +264,7 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
           chip(t('kit.chutes'), String(tank.chutes), tank.chutes > 0),
           chip(t('kit.repair'), String(me.items.repair), me.items.repair > 0),
           chip(t('kit.cash'), `$${me.money}`, true),
+          ...UPGRADE_IDS.filter(id => (me.upgrades?.[id] ?? 0) > 0).map(id => chip(t(`upgrade.${id}.name`), String(me.upgrades![id]), true)),
         )
       }
       const f = tank ? Math.floor(tank.fuel) : 0

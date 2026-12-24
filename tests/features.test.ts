@@ -623,6 +623,19 @@ describe('custom rules', () => {
     expect(rejects(apply(m, 'a', { a: 'buy', item: 'heavy' }, T0))).toBe(1)
     expect(rejects(apply(m, 'a', { a: 'buy', item: 'lance' }, T0))).toBe(0)
   })
+  it('does not let a loader bring banned Heavy Slugs in, and does not sell one where they are banned', () => {
+    const m = withRules({ banned: ['heavy'] })
+    m.phase = 'shop'
+    player(m, 'a').money = 9000
+    expect(rejects(apply(m, 'a', { a: 'buy', item: 'loader' }, T0))).toBe(1)
+    player(m, 'a').upgrades = { loader: 2 }
+    apply(m, SYSTEM, { a: 'timeout' }, T0 + 500_000)
+    expect(m.phase).toBe('playing')
+    expect(player(m, 'a').ammo.heavy).toBe(0)
+    player(m, 'a').ammo.heavy = 1
+    arena(m, 'a', { a: [0, 0], b: [100, 0] })
+    expect(rejects(apply(m, 'a', { a: 'fire', aim: { ...slug(50), weapon: 'heavy' } }, T0))).toBe(1)
+  })
   it('refuses rule values it does not know and keeps the old ones', () => {
     const m = lobby('a', 'b')
     apply(m, 'a', { a: 'config', config: { rules: { gravity: 'high' } } as never }, T0)

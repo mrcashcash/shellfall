@@ -333,7 +333,8 @@ function validAim(p: Player, aim: Aim): boolean {
 
 /** Buys one pack if the player can pay for it. */
 export function purchase(p: Player, item: string, banned: readonly string[] = []): boolean {
-  if (typeof item !== 'string' || banned.includes(item)) return false
+  // a loader is a way to get Heavy Slugs, so a ban on those takes it off the shelf too
+  if (typeof item !== 'string' || banned.includes(item) || (item === 'loader' && banned.includes('heavy'))) return false
   if (Object.hasOwn(WEAPONS, item)) {
     const def = WEAPONS[item as WeaponId], price = def.price
     if (def.price <= 0 || p.money < price) return false
@@ -504,7 +505,7 @@ function startRound(m: Match, now: number, fx: Effect[]): void {
     const up = p.upgrades ?? {}
     const shield = p.items.shield > 0 ? SHIELD_POINTS + UPGRADES.ward.step * (up.ward ?? 0) : 0
     if (shield) p.items.shield--
-    p.ammo.heavy += UPGRADES.loader.step * (up.loader ?? 0)
+    if (!rulesOf(m.config).banned.includes('heavy')) p.ammo.heavy += UPGRADES.loader.step * (up.loader ?? 0)
     p.bought = []
     const body = BODIES[p.body] ?? BODIES[0]
     const hp = body.hp + UPGRADES.armour.step * (up.armour ?? 0)
@@ -1058,6 +1059,8 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       if (!me || !myTurn) return 'not your turn'
       if (!validAim(me, action.aim)) return 'bad aim'
       const { heading, elevation, power, weapon } = action.aim
+      // a second lock on the ban: nothing banned leaves a barrel, however it got into the kit
+      if (rulesOf(m.config).banned.includes(weapon)) return 'that shell is banned'
       const aim: Aim = { heading, elevation, power, weapon }
       if (weapon !== 'slug') me.ammo[weapon]--
       me.idle = 0

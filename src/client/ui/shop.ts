@@ -62,7 +62,7 @@ export function shopScreen(link: Link): HTMLElement {
             ] : []
           }),
           h('h3', null, t('shop.upgrades'), h('span', { class: 'note' }, t('shop.upgrades.note'))),
-          h('ul', { class: 'goods' }, UPGRADE_IDS.map(id => {
+          h('ul', { class: 'goods' }, UPGRADE_IDS.filter(id => id !== 'loader' || !(v.config.rules?.banned ?? []).includes('heavy')).map(id => {
             const up = UPGRADES[id], level = me.upgrades?.[id] ?? 0, price = up.prices[level]
             return h('li', null,
               h('div', { class: 'top' }, h('strong', null, t(`upgrade.${id}.name`)), h('span', { class: 'own' }, t('shop.level', { level, max: up.prices.length }))),
