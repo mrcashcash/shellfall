@@ -418,6 +418,8 @@ export const en = {
   'sky.3': 'storm',
   'sky.4': 'night',
   'sky.5': 'fog',
+  'sky.6': 'light snow',
+  'sky.7': 'red dawn',
   'weather.rain': 'rain. Fires die sooner and slopes are slippery',
   'weather.storm': 'storm. Lightning strikes the high ground',
   'weather.fog': 'fog. Far tanks are hard to make out',
@@ -610,5 +612,7 @@ export const en = {
   'help.shotcam': 'Shot camera',
   'help.shotcam.on': 'On',
   'help.shotcam.off': 'Off',
+  'help.film': 'Film look',
+  'help.film.note': 'A little grain and darker corners on the picture.',
   'help.shotcam.note': 'The camera picks the best view of each shot and slows down for hits. Turning or zooming the view takes it back.',
 }

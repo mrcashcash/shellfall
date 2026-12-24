@@ -63,10 +63,10 @@ export const TRACKS: Record<TrackId, Track> = {
   },
 }
 
-/** Sky by sky (see MOODS in scene/stage.ts): golden hour, midday, dusk, storm, night, fog. */
-const MOOD_TRACKS: readonly TrackId[] = ['valley', 'valley', 'ember', 'ember', 'still', 'still']
+/** Sky by sky (see MOODS in scene/stage.ts): golden hour, midday, dusk, storm, night, fog, snow, red dawn. */
+const MOOD_TRACKS: readonly TrackId[] = ['valley', 'valley', 'ember', 'ember', 'still', 'still', 'still', 'ember']
 
-/** The music for a sky. Anything that is not one of the six moods gets the first track. */
+/** The music for a sky. Anything that is not one of the moods gets the first track. */
 export function trackForMood(mood: number): TrackId {
   return MOOD_TRACKS[mood] ?? 'valley'
 }

@@ -13,6 +13,9 @@ import { createFarLand } from './sky/farLand'
 import { createNightSky } from './sky/night'
 import { frameReader, levelFor, startLevel } from './sky/quality'
 import { createRain } from './sky/rain'
+import { createSnow } from './sky/snow'
+import { dipAt, onScreen, ringAt } from './show/shock'
+import { grain } from './show/setting'
 import { grayTexture, normalTexture, tileNoise } from './textures'
 
 export interface Stage {
@@ -27,7 +30,9 @@ export interface Stage {
   onFrame(fn: (dt: number, time: number) => void): void
   /** a brief white-out, for the biggest blasts */
   flash(strength: number): void
-  /** Changes the time of day and weather: 0 golden hour, 1 midday, 2 dusk, 3 overcast. */
+  /** a blast of radius `r` went off there: its pressure wave bends the picture, and the picture darkens a moment after the flash */
+  shock(pos: { x: number; y: number; z: number }, r: number): void
+  /** Changes the time of day and weather: an index into MOODS. */
   setMood(index: number): void
   /** Moves the sea to a new height (it eases there). */
   setWater(y: number): void
@@ -43,7 +48,7 @@ export interface Stage {
 /** Height of the sea. Anything dug below it floods. */
 export const WATER_Y = 2.6
 
-interface Mood { rain?: boolean; night?: boolean; lightElev?: number; name: string; elev: number; azim: number; sun: number; power: number; fog: number; haze: number; sky: number; clouds: number; thick: number; rayleigh: number; exposure: number; env: number
+interface Mood { rain?: boolean; night?: boolean; /** flakes in the air */ snow?: boolean; /** how much of the land lies under snow, 0 to 1 */ frost?: number; lightElev?: number; name: string; elev: number; azim: number; sun: number; power: number; fog: number; haze: number; sky: number; clouds: number; thick: number; rayleigh: number; exposure: number; env: number
   /** the colour of the sea over the shallows, and how much of it shows */
   shoal: number; shoalAmount: number
   /** brightness of the foam */
@@ -66,22 +71,36 @@ export const MOODS: Mood[] = [
     shoal: 0x2f6f86, shoalAmount: 0.4, foam: 0.45, horizon: [0.9, 9], rim: [0x9db8ff, 0.9], air: { shafts: 0.22, clouds: 0, wet: 0, contact: 1, glare: 0.015 } },
   { name: 'Fog', elev: 32, azim: 200, sun: 0xdfe3e6, power: 1.5, fog: 0xb4bbc0, haze: 0.005, sky: 0.6, clouds: 0.85, thick: 0.9, rayleigh: 1.0, exposure: 0.7, env: 1.4,
     shoal: 0x8fa9a6, shoalAmount: 0.5, foam: 0.8, horizon: [1, 2.5], rim: [0xffffff, 0], air: { shafts: 0.3, clouds: 0.2, wet: 0.35, contact: 1, glare: 0 } },
+  { name: 'Snow', snow: true, frost: 1, elev: 24, azim: 190, sun: 0xe6ecf5, power: 2.2, fog: 0xc3ccd6, haze: 0.0024, sky: 0.7, clouds: 0.8, thick: 0.85, rayleigh: 1.0, exposure: 0.62, env: 1.2,
+    shoal: 0x7f9aa0, shoalAmount: 0.5, foam: 0.9, horizon: [1, 4], rim: [0xffffff, 0], air: { shafts: 0.2, clouds: 0.2, wet: 0, contact: 1, glare: 0.02 } },
+  { name: 'Red dawn', elev: 7, azim: 110, sun: 0xff7c52, power: 4.4, fog: 0xc98a72, haze: 0.0013, sky: 0.75, clouds: 0.42, thick: 0.6, rayleigh: 3.2, exposure: 1.1, env: 3.0,
+    shoal: 0x6a8a8c, shoalAmount: 0.5, foam: 0.75, horizon: [0.85, 8], rim: [0xff8a6a, 0.5], air: { shafts: 0.4, clouds: 0, wet: 0, contact: 1, glare: 0.15 } },
 ]
 
 const Grade = {
-  uniforms: { tDiffuse: { value: null }, time: { value: 0 } },
+  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, uAspect: { value: 1 }, uDip: { value: 0 }, uGrain: { value: 1 }, uWave: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] } },
   vertexShader: /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse; uniform float time; varying vec2 vUv;
+    uniform sampler2D tDiffuse; uniform float time, uAspect, uDip, uGrain; uniform vec4 uWave[3]; varying vec2 vUv;
     void main() {
-      vec4 c = texture2D(tDiffuse, vUv);
+      vec2 uv = vUv;
+      // the pressure wave of a blast bends what is seen through it: squeezed at its front, thin behind
+      for (int i = 0; i < 3; i++) {
+        vec4 w = uWave[i];
+        if (w.w <= 0.0) continue;
+        vec2 d = (vUv - w.xy) * vec2(uAspect, 1.0);
+        float far = length(d), off = (far - w.z) / (0.015 + w.z * 0.16);
+        uv -= d / max(far, 0.0001) / vec2(uAspect, 1.0) * off * exp(-off * off * 2.0) * w.w * clamp(w.z * 0.3, 0.004, 0.03);
+      }
+      vec4 c = texture2D(tDiffuse, uv);
       vec2 p = vUv - 0.5;
-      c.rgb *= mix(0.66, 1.0, smoothstep(0.82, 0.28, length(p * vec2(1.0, 0.86))));
+      c.rgb *= mix(1.0, mix(0.66, 1.0, smoothstep(0.82, 0.28, length(p * vec2(1.0, 0.86)))), uGrain);
+      c.rgb *= 1.0 - uDip;
       float l = dot(c.rgb, vec3(0.299, 0.587, 0.114));
       c.rgb = mix(vec3(l), c.rgb, 1.12);
       c.rgb = mix(c.rgb, c.rgb * c.rgb * (3.0 - 2.0 * c.rgb), 0.22);
       float n = fract(sin(dot(vUv * vec2(1731.0, 977.0) + time, vec2(12.9898, 78.233))) * 43758.5453);
-      c.rgb += (n - 0.5) * 0.02;
+      c.rgb += (n - 0.5) * 0.02 * uGrain;
       gl_FragColor = c;
     }`,
 }
@@ -158,13 +177,15 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   const seaY = { value: WATER_Y }
   const rain = createRain(low, groundMap.texture, GROUND_SPAN, seaY)
   scene.add(...rain.parts)
+  const snow = createSnow(low)
+  scene.add(snow.points)
   const nightSky = createNightSky(low)
   scene.add(nightSky.group)
   const farLand = createFarLand(WATER_Y, low)
   scene.add(farLand.mesh)
   // the sea's mirror only sees layer 0
   camera.layers.enable(1)
-  for (const o of [...rain.parts, nightSky.stars, farLand.mesh]) o.layers.set(1)
+  for (const o of [...rain.parts, snow.points, nightSky.stars, farLand.mesh]) o.layers.set(1)
 
   let baseSun = 3, bolt = 0, nextBolt = 6
   let mood = -1
@@ -198,6 +219,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     baseSun = m.power
     skylight.intensity = m.sky
     rain.show(!!m.rain)
+    snow.show(!!m.snow)
     nightSky.group.visible = !!m.night
     nightSky.aim(sun.position.clone().normalize())
     farLand.light(sun.position.clone().normalize(), sun.color.clone().multiplyScalar(m.power / Math.PI), new THREE.Color(m.fog).multiplyScalar(0.55))
@@ -316,6 +338,24 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     if (next === 'low' && air) { air.full = false; renderer.setPixelRatio(1); resize() }
   }
 
+  const waves: { pos: THREE.Vector3; r: number; age: number }[] = []
+  const clip = new THREE.Vector4()
+  const bend = (dt: number) => {
+    const u = grade.uniforms, slots = u.uWave.value as THREE.Vector4[]
+    let dip = 0
+    for (let i = waves.length - 1; i >= 0; i--) if ((waves[i].age += dt) >= 1.5) waves.splice(i, 1)
+    for (let i = 0; i < slots.length; i++) {
+      const w = waves[i], ring = w && ringAt(w.age, w.r)
+      const at = ring && onScreen(clip.set(w.pos.x, w.pos.y, w.pos.z, 1).applyMatrix4(camera.matrixWorldInverse).applyMatrix4(camera.projectionMatrix), ring.radius, camera.projectionMatrix.elements[5])
+      if (at) slots[i].set(at.x, at.y, at.radius, ring.strength)
+      else slots[i].w = 0
+      // a blast far off does not close the eye
+      if (w) dip = Math.max(dip, dipAt(w.age, w.r) * Math.min(1, (w.r * 7) / Math.max(1, camera.position.distanceTo(w.pos))))
+    }
+    u.uDip.value = dip
+    u.uAspect.value = camera.aspect
+    u.uGrain.value = grain.on() ? 1 : 0
+  }
   const ahead = new THREE.Vector3()
   const loop = (now: number) => {
     if (!alive) return
@@ -335,6 +375,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     if (air) air.time = time
     water.position.y += (seaLevel - water.position.y) * (1 - Math.exp(-dt * 0.9))
     seaY.value = water.position.y
+    if (snow.points.visible) snow.update(time, camera)
     if (MOODS[Math.max(0, mood)].rain) {
       rain.update(time, camera)
       nextBolt -= dt
@@ -350,6 +391,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     if (waterTime) waterTime.value = time * 0.5
     else ripples.offset.set(time * 0.004, time * 0.0025)
     grade.uniforms.time.value = time % 10
+    bend(dt)
     if (veilLevel > 0.002) {
       veilLevel *= Math.exp(-dt * 2.6)
       veil.style.opacity = String(Math.min(0.95, veilLevel))
@@ -364,6 +406,11 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     time: () => time,
     onFrame: fn => { frames.push(fn) },
     flash: strength => { veilLevel = Math.max(veilLevel, strength) },
+    shock: (pos, r) => {
+      if (r < 4) return
+      if (waves.length >= 3) waves.shift()
+      waves.push({ pos: new THREE.Vector3(pos.x, pos.y, pos.z), r, age: 0 })
+    },
     setMood,
     setWater: y => { seaLevel = y },
     shoreline: ground => {

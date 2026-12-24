@@ -7,7 +7,7 @@ import { audio } from '../audio'
 import { css, h } from '../dom'
 import { nm, t, td } from '../i18n'
 import type { Game } from '../game'
-import { shotCam } from '../scene/show/setting'
+import { grain, shotCam } from '../scene/show/setting'
 import { store } from '../store'
 
 export interface Hud { el: HTMLElement; /** kept outside the HUD so messages also show in the lobby and shop */ toasts: HTMLElement; update(): void; toast(text: string): void; tick(): void }
@@ -98,6 +98,11 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
     type: 'button', class: 'quiet', 'aria-pressed': String(shotCam.on()),
     onclick: () => { shotCam.set(!shotCam.on()); cam.textContent = camText(); cam.setAttribute('aria-pressed', String(shotCam.on())) },
   }, camText())
+  const filmText = () => t(grain.on() ? 'help.shotcam.on' : 'help.shotcam.off')
+  const film: HTMLButtonElement = h('button', {
+    type: 'button', class: 'quiet', 'aria-pressed': String(grain.on()),
+    onclick: () => { grain.set(!grain.on()); film.textContent = filmText(); film.setAttribute('aria-pressed', String(grain.on())) },
+  }, filmText())
   const KEYS: [string, string][] = ([1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const).map(n => [t(`help.key.${n}`), t(`help.what.${n}`)])
   const help = h('div', { class: 'help', hidden: true, role: 'dialog', 'aria-label': t('help.title') },
     // on a touch screen there is no Escape key: the panel needs a way out of its own
@@ -113,6 +118,8 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
     h('p', { class: 'small' }, t('help.graphics.note')),
     h('div', { class: 'setting' }, h('span', null, t('help.shotcam')), cam),
     h('p', { class: 'small' }, t('help.shotcam.note')),
+    h('div', { class: 'setting' }, h('span', null, t('help.film')), film),
+    h('p', { class: 'small' }, t('help.film.note')),
     h('p', null, t('help.note')),
   )
   const toggleHelp = () => { help.hidden = !help.hidden }

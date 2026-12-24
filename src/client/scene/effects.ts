@@ -156,6 +156,7 @@ export function createEffects(stage: Stage, ground: (x: number, z: number) => nu
   const fx: Effects = {
     blast(pos, r, kind) {
       blastWith(kit, pos, r, kind)
+      if (!still.matches) stage.shock(pos, r)
       lastBlast = { x: pos.x, z: pos.z, at: clock }
     },
     smoulder(x, y, z, flame) {

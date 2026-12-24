@@ -3,10 +3,10 @@ import { CUES, TRACKS, boltCue, cupCue, prizeCue, trackForMood } from '../src/cl
 
 describe('trackForMood', () => {
   it('gives bright skies the valley track, dark and wet ones the ember track, night and fog the still track', () => {
-    expect([0, 1, 2, 3, 4, 5].map(trackForMood)).toEqual(['valley', 'valley', 'ember', 'ember', 'still', 'still'])
+    expect([0, 1, 2, 3, 4, 5, 6, 7].map(trackForMood)).toEqual(['valley', 'valley', 'ember', 'ember', 'still', 'still', 'still', 'ember'])
   })
   it('falls back to the valley track for anything that is not a mood', () => {
-    for (const odd of [-1, 6, 2.5, NaN, Infinity]) expect(trackForMood(odd)).toBe('valley')
+    for (const odd of [-1, 8, 2.5, NaN, Infinity]) expect(trackForMood(odd)).toBe('valley')
   })
 })
 

@@ -11,8 +11,8 @@ export interface TerrainMesh {
   group: THREE.Group
   /** Call after the terrain's heights changed; with a patch only that area is refreshed. */
   sync(p?: Patch): void
-  /** Swap in a whole new terrain (a new round). */
-  rebuild(t: Terrain): void
+  /** Swap in a whole new terrain (a new round). `frost` is how much of it lies under snow, 0 to 1. */
+  rebuild(t: Terrain, frost?: number): void
   /** Dry points on the land beyond the playable square, for scenery to stand on. */
   shore(): { x: number; y: number; z: number }[]
 }
@@ -21,7 +21,7 @@ const sstep = (a: number, b: number, v: number) => { const t = Math.min(1, Math.
 
 /** The ground: smooth-shaded, textured by height and slope, scorched where dug, with a shore that runs out under the sea. */
 export function createTerrainMesh(initial: Terrain): TerrainMesh {
-  let t = initial
+  let t = initial, frost = 0
   const n = t.n
   const pos = new Float32Array(n * n * 3), nor = new Float32Array(n * n * 3), col = new Float32Array(n * n * 3)
   const wA = new Float32Array(n * n * 4), wB = new Float32Array(n * n * 2)
@@ -125,6 +125,8 @@ export function createTerrainMesh(initial: Terrain): TerrainMesh {
         // but nothing grows on a near-vertical face, where the grass picture would only be stretched into strings
         rock = Math.max(rock, sstep(0.45, 0.68, slope + (n2 - 0.5) * 0.3))
         snow = sstep(50, 60, y + (n1 - 0.5) * 16) * sstep(0.42, 0.2, slope)
+        // a fall of snow lies in patches: thicker with height, thin on slopes, none on the wet sand
+        if (frost > 0) snow = Math.max(snow, frost * 0.85 * sstep(0.44, 0.66, n1 * 0.5 + n2 * 0.3 + (y - WATER_Y - 3) / 70) * sstep(0.4, 0.16, slope) * sstep(WATER_Y + 1.5, WATER_Y + 4.5, y))
         const s = scorch[i]
         char = sstep(0.5, 1, s) * 0.92
         const dug = sstep(0.05, 0.5, s)
@@ -194,8 +196,9 @@ export function createTerrainMesh(initial: Terrain): TerrainMesh {
           const sand = sstep(WATER_Y + 3.2, WATER_Y + 0.8, y + (fine - 0.5) * 2)
           const rock = sstep(0.42, 0.7, steep + (fine - 0.5) * 0.25) * (1 - sand)
           const grass = (1 - sand) * (1 - rock)
-          sWA.set([grass, rock, 0, sand], j * 4)
-          sWB.set([0, 0], j * 2)
+          const white = frost * 0.75 * grass * sstep(0.44, 0.66, coast * 0.5 + fine * 0.3 + (y - WATER_Y - 3) / 70)
+          sWA.set([grass - white, rock, 0, sand], j * 4)
+          sWB.set([white, 0], j * 2)
           const tone = 0.86 + coast * 0.3
           sCol.set([tone * (1 - under * 0.55), tone * (1 - under * 0.38), tone * 0.96 * (1 - under * 0.3)], j * 3)
         }
@@ -246,7 +249,7 @@ export function createTerrainMesh(initial: Terrain): TerrainMesh {
       wear(x0, z0, x1, z1)
       paint(x0, z0, x1, z1)
     },
-    rebuild: next => { t = next; all() },
+    rebuild: (next, cold = 0) => { t = next; frost = cold; all() },
     shore: shorePoints,
   }
 }

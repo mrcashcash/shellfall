@@ -20,7 +20,8 @@ import { createScenery } from './scene/scenery'
 import { buildCrate } from './scene/crate'
 import { createTracks } from './scene/tracks'
 import { createStructures } from './scene/structures'
-import { createStage, WATER_Y } from './scene/stage'
+import { createStage, MOODS, WATER_Y } from './scene/stage'
+import { skyFor } from './scene/sky/pick'
 import { createTerrainMesh } from './scene/terrainMesh'
 import { surveyCanopy } from './scene/show/canopy'
 import { createLens, NAMES, setApartName } from './scene/show/lens'
@@ -77,7 +78,7 @@ export interface Game {
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 /** `?mood=3` on the address picks the weather, for looking at one without waiting for it to come round */
 const asked = new URLSearchParams(location.search).get('mood')
-const forcedMood = asked !== null && /^[0-5]$/.test(asked) ? Number(asked) : null
+const forcedMood = asked !== null && /^[0-7]$/.test(asked) ? Number(asked) : null
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v)
 const X = new THREE.Vector3(1, 0, 0)
 
@@ -869,7 +870,10 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         mode = 'match'
         shownRev = store.terrainRev
         terrain = store.terrain!
-        ;(land.rebuild(terrain), stage.shoreline(land.group))
+        // the sky follows the round's weather; in clear weather the time of day varies
+        const weather = v.weather ?? 'clear'
+        const moodIndex = forcedMood ?? skyFor(v.code, v.round, weather)
+        ;(land.rebuild(terrain, MOODS[moodIndex].frost ?? 0), stage.shoreline(land.group))
         trees.populate(terrain, land.shore())
         for (const t of v.tanks) trees.clearAround(t.pos.x, t.pos.z, 15)
         fx.clear()
@@ -880,10 +884,6 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         embers = []
         seaShown = WATER_Y
         game.picking = null
-        // the sky follows the round's weather; in clear weather the time of day varies
-        const hour = [0, 1, 2, 4][(v.code.charCodeAt(0) + v.code.charCodeAt(v.code.length - 1) + v.round) % 4]
-        const weather = v.weather ?? 'clear'
-        const moodIndex = forcedMood ?? (weather === 'fog' ? 5 : weather === 'clear' ? hour : 3)
         stage.setMood(moodIndex); audio.mood(moodIndex)
         const note = weather === 'clear' ? td(`sky.${moodIndex}`) : say(`weather.${weather}`)
         game.toast(say('game.round', { round: v.round + 1, rounds: v.config.rounds, note }))

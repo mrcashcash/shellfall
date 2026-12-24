@@ -553,6 +553,8 @@ export const he: Record<keyof typeof en, string> = {
   'sky.3': 'סערה',
   'sky.4': 'לילה',
   'sky.5': 'ערפל',
+  'sky.6': 'שלג קל',
+  'sky.7': 'שחר אדום',
   'weather.rain': 'גשם. שריפות דועכות מהר והמדרונות חלקלקים',
   'weather.storm': 'סערה. ברקים מכים בשטח הגבוה',
   'weather.fog': 'ערפל. קשה לזהות טנקים רחוקים',
@@ -745,5 +747,7 @@ export const he: Record<keyof typeof en, string> = {
   'help.shotcam': 'מצלמת ירי',
   'help.shotcam.on': 'פועלת',
   'help.shotcam.off': 'כבויה',
+  'help.film': 'מראה קולנועי',
+  'help.film.note': 'מעט גרעיניות ופינות כהות יותר בתמונה.',
   'help.shotcam.note': 'המצלמה בוחרת את הזווית הטובה ביותר לכל ירייה ומאטה לפני פגיעה. סיבוב המבט או זום מחזירים את השליטה אליך.',
 }
