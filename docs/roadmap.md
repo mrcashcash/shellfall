@@ -273,6 +273,11 @@ Nothing here needs a deploy. It comes first because every later feature is judge
   rounds are too long for people is not something this simulation can say.
 
 ### 6.2 Bots that play the mode (M)
+- **Done 2026-12-24:** medium and hard bots hide in smoke when hurt and set a magnet beside themselves; smoke and
+  magnets are never fired at anyone. Medium bots now try four barrel angles, not two: 16% of aims had no good
+  answer because a hill was in the way, now 5%. Medium and hard aim is a little tighter, easy is unchanged.
+  Over 480 simulated matches of medium bots: 34.2 turns a round before, 30.4 after; rounds reaching the rising
+  sea 90% before, 83% after. Still long: tighter aim shortens rounds further but makes medium as sharp as hard was.
 - **Change:** bots stand on the hill and return to it, carry the crate home and shoot the carrier, use magnets
   and smoke, and stop shooting team-mates. The skill level (easy, normal, hard) is shown in the lobby and chosen
   when adding a bot.

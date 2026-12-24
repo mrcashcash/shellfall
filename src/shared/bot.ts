@@ -1,16 +1,54 @@
 import { FOG_SIGHT, FUEL_PER_UNIT, MAX_SLOPE_DRIVE, DECOY_RANGE, ELEV_MAX, ELEV_MIN, GRAVITY, HALF, MAX_SPEED, POWER_MAX, POWER_MIN, TANK_RADIUS, WATER_LEVEL } from './constants'
 import type { Action, Match } from './match'
 import type { Rng } from './rng'
-import { inStruct, predictLanding } from './sim'
+import { inStruct, predictLanding, type World } from './sim'
 import { heightAt } from './terrain'
-import type { Aim, ItemId, SimEvent, UpgradeId, WeaponId } from './types'
+import type { Aim, ItemId, SimEvent, Tank, UpgradeId, WeaponId } from './types'
 import { ITEMS, UPGRADES, WEAPONS, WEAPON_IDS, shellPrice } from './weapons'
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v)
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 /** relative aiming error by skill: where a bot starts, and how tight it gets as it ranges in shot by shot */
-const START = [0, 0.16, 0.09, 0.05]
-const FLOOR = [0, 0.04, 0.015, 0.006]
+const START = [0, 0.16, 0.065, 0.035]
+const FLOOR = [0, 0.04, 0.01, 0.004]
+
+/** Finds the aim that lands nearest a point, by dry-running the ballistics and correcting. */
+function solve(w: World, me: Tank, at: { x: number; z: number }, weapon: WeaponId, elevations: number[]): { aim: Aim; miss: number } {
+  const range = Math.hypot(at.x - me.pos.x, at.z - me.pos.z)
+  const lance = weapon === 'lance'
+  const topSpeed = MAX_SPEED * (me.barrel ?? 1) * (lance ? 2.2 : 1), g = (w.gravity ?? GRAVITY) * (lance ? 0.25 : 1)
+  const wanted = Math.atan2(at.z - me.pos.z, at.x - me.pos.x)
+  let best: Aim = { heading: me.heading, elevation: 45, power: 50, weapon: 'slug' }, bestMiss = Infinity
+  for (const elevation of elevations) {
+    let heading = wanted
+    let power = clamp((Math.sqrt((range * g) / Math.sin((2 * elevation * Math.PI) / 180)) / topSpeed) * 100, POWER_MIN, POWER_MAX)
+    for (let i = 0; i < 12; i++) {
+      const aim: Aim = { heading, elevation, power, weapon }
+      const land = predictLanding(w, me, aim)
+      if (!land) { power = clamp(power * 0.8, POWER_MIN, POWER_MAX); continue }
+      const miss = Math.hypot(land.x - at.x, land.z - at.z)
+      if (miss < bestMiss) { bestMiss = miss; best = aim }
+      if (miss < 1) break
+      const reached = Math.hypot(land.x - me.pos.x, land.z - me.pos.z)
+      power = clamp(power * Math.sqrt(range / Math.max(reached, 1)), POWER_MIN, POWER_MAX)
+      heading += wrap(wanted - Math.atan2(land.z - me.pos.z, land.x - me.pos.x))
+    }
+  }
+  return { aim: best, miss: bestMiss }
+}
+
+/** Spends the turn on cover when that is worth more than a shot: smoke over itself, or a magnet beside it to drag shells away. */
+function cover(m: Match, w: World, me: Tank, smoke: boolean, magnet: boolean, rng: Rng): Aim | null {
+  const near = (kind: 'smoke' | 'magnet') => (m.fields ?? []).some(f => f.kind === kind && Math.hypot(f.x - me.pos.x, f.z - me.pos.z) < f.r)
+  const drop = (weapon: 'smoke' | 'magnet', far: number, slack: number): Aim | null => {
+    const a = rng.range(0, Math.PI * 2)
+    const { aim, miss } = solve(w, me, { x: me.pos.x + Math.cos(a) * far, z: me.pos.z + Math.sin(a) * far }, weapon, [75, 60, 45])
+    return miss < slack ? aim : null
+  }
+  if (smoke && me.hp < 45 && !near('smoke') && rng.next() < 0.5) return drop('smoke', 5, 4)
+  if (magnet && me.hp < 75 && !near('magnet') && rng.next() < 0.3) return drop('magnet', 16, 6)
+  return null
+}
 
 /** Picks a target and solves for an aim by dry-running the ballistics, then blurs it by skill. */
 export function botAim(m: Match, botId: string, rng: Rng): Aim {
@@ -38,7 +76,14 @@ export function botAim(m: Match, botId: string, rng: Rng): Aim {
   }
   const range = dist(target)
 
-  const owned = WEAPON_IDS.filter(id => id !== 'slug' && id !== 'mud' && p.ammo[id] > 0 && !(range < 45 && WEAPONS[id].blast > 25))
+  // cover first, unless someone is close to finished
+  if (skill >= 2 && (p.ammo.smoke > 0 || p.ammo.magnet > 0) && !foes.some(t => !t.decoy && t.hp + t.shield <= 30)) {
+    const hide = cover(m, w, me, p.ammo.smoke > 0, p.ammo.magnet > 0, rng)
+    if (hide) return hide
+  }
+
+  // smoke and magnets do no harm, so they are never fired at anyone
+  const owned = WEAPON_IDS.filter(id => id !== 'slug' && id !== 'mud' && id !== 'smoke' && id !== 'magnet' && p.ammo[id] > 0 && !(range < 45 && WEAPONS[id].blast > 25))
   let weapon: WeaponId = 'slug'
   const toughness = target.hp + target.shield
   if (owned.length > 0 && toughness > 30 && rng.next() < (skill === 1 ? 0.3 : 0.6)) {
@@ -48,26 +93,7 @@ export function botAim(m: Match, botId: string, rng: Rng): Aim {
     weapon = skill >= 2 && toughness > 60 ? pricey : modest.length ? modest[rng.int(0, modest.length - 1)] : 'slug'
   }
 
-  const lance = weapon === 'lance'
-  const topSpeed = MAX_SPEED * (me.barrel ?? 1) * (lance ? 2.2 : 1), g = (w.gravity ?? GRAVITY) * (lance ? 0.25 : 1)
-  const wanted = Math.atan2(target.pos.z - me.pos.z, target.pos.x - me.pos.x)
-  const elevations = skill === 1 ? [45] : skill === 2 ? [55, 35] : [70, 60, 50, 40, 30]
-  let best = fallback, bestMiss = Infinity
-  for (const elevation of elevations) {
-    let heading = wanted
-    let power = clamp((Math.sqrt((range * g) / Math.sin((2 * elevation * Math.PI) / 180)) / topSpeed) * 100, POWER_MIN, POWER_MAX)
-    for (let i = 0; i < 12; i++) {
-      const aim: Aim = { heading, elevation, power, weapon }
-      const land = predictLanding(w, me, aim)
-      if (!land) { power = clamp(power * 0.8, POWER_MIN, POWER_MAX); continue }
-      const miss = Math.hypot(land.x - target.pos.x, land.z - target.pos.z)
-      if (miss < bestMiss) { bestMiss = miss; best = aim }
-      if (miss < 1) break
-      const reached = Math.hypot(land.x - me.pos.x, land.z - me.pos.z)
-      power = clamp(power * Math.sqrt(range / Math.max(reached, 1)), POWER_MIN, POWER_MAX)
-      heading += wrap(wanted - Math.atan2(land.z - me.pos.z, land.x - me.pos.x))
-    }
-  }
+  const best = solve(w, me, target.pos, weapon, skill === 1 ? [45] : skill === 2 ? [70, 55, 40, 30] : [70, 60, 50, 40, 30]).aim
   // far things are hard to judge in fog
   const murky = m.weather === 'fog' && range > FOG_SIGHT
   // a target in smoke is a guess
@@ -188,6 +214,11 @@ export function botShop(m: Match, botId: string): (WeaponId | ItemId | UpgradeId
   if (p.bot >= 2 && money > 1200 && (p.items.fuel ?? 0) === 0 && quirk % 2 === 0) buy('fuel')
   if (p.bot >= 2 && money > 1500) buy((['mine', 'decoy', 'calm', 'teleport'] as const)[quirk])
   if (p.bot === 3 && money > 2600 && (p.items.teleport ?? 0) === 0) buy('teleport')
+  // something to hide behind, every other round or so
+  if (p.bot >= 2 && money > 1500 && quirk % 2 === 1) {
+    const guard = quirk === 1 ? 'smoke' : 'magnet'
+    if (p.ammo[guard] === 0) buy(guard)
+  }
   const wish: WeaponId[] = ['sunfall', 'heavy', 'scatter', 'skipper', 'airburst', 'roller', 'seeker', 'burrower', 'mole', 'lance', 'trident', 'napalm', 'ember', 'heavy']
   const offset = (m.round + botId.length + botId.charCodeAt(botId.length - 1)) % wish.length
   for (let i = 0; i < wish.length; i++) {
