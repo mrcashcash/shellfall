@@ -50,7 +50,10 @@ export function generateTerrain(rng: Rng, map: MapId = 'hills', compact = false)
         const along = px * Math.cos(turn) + pz * Math.sin(turn)
         const off = Math.abs(-px * Math.sin(turn) + pz * Math.cos(turn) + Math.sin(along * 0.035 + bend) * 16)
         const wall = smooth(clamp((off - 9) / 24, 0, 1))
-        h[z * n + x] = clamp(5 + v * 4 + (24 + Math.pow(v, 1.2) * 40) * wall * keep, 4, 70)
+        // the high ground ends on a rounded, wandering line, not on the square of the map: from far out it is a mesa, not a block
+        const round = Math.cbrt((Math.abs(px) / 128) ** 3 + (Math.abs(pz) / 128) ** 3) + 0.05 * Math.sin(px * 0.045 + bend) + 0.04 * Math.sin(pz * 0.06 - bend * 1.7)
+        const hold = Math.min(keep, 1 - smooth(clamp((round - 0.76) / 0.2, 0, 1)))
+        h[z * n + x] = clamp(5 + v * 4 + (24 + Math.pow(v, 1.2) * 40) * wall * hold, 4, 70)
       } else h[z * n + x] = clamp(6 + Math.pow(v, 1.35) * 62 * keep, 4, 70)
       if (compact) {
         // a small map: one island in the middle, open sea around it

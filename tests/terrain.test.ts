@@ -82,3 +82,27 @@ describe('terrain', () => {
     expect(heightAt(t, 10, 8)).toBeCloseTo(c, 3)
   })
 })
+
+describe('the canyon map', () => {
+  const at = (t: ReturnType<typeof generateTerrain>, u: number, v: number) => t.h[Math.round((v + 0.5) * (t.n - 1)) * t.n + Math.round((u + 0.5) * (t.n - 1))]
+  it('rounds its high ground off at the corners, so from far out it is not a square block', () => {
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      const t = generateTerrain(makeRng(seed), 'canyon')
+      for (const [u, v] of [[0.43, 0.43], [-0.43, 0.43], [0.43, -0.43], [-0.43, -0.43]]) expect(at(t, u, v), `seed ${seed}`).toBeLessThan(14)
+    }
+  })
+  it('still has its high walls, and a low rim all the way round', () => {
+    for (const seed of [1, 2, 3]) {
+      const t = generateTerrain(makeRng(seed), 'canyon')
+      expect(Math.max(...t.h)).toBeGreaterThan(40)
+      for (let i = 0; i < t.n; i++) for (const h of [t.h[i], t.h[(t.n - 1) * t.n + i], t.h[i * t.n], t.h[i * t.n + t.n - 1]]) expect(h).toBeLessThan(12)
+    }
+  })
+  it('does not end in the same outline on every side', () => {
+    // how far in from each side's middle the high ground starts differs from side to side, or from map to map
+    const reach = (t: ReturnType<typeof generateTerrain>, du: number, dv: number) => { let k = 0.5; while (k > 0 && at(t, du * k, dv * k) < 20) k -= 0.01; return k }
+    const seen = new Set<string>()
+    for (const seed of [1, 2, 3, 4]) { const t = generateTerrain(makeRng(seed), 'canyon'); for (const [du, dv] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) seen.add(reach(t, du, dv).toFixed(2)) }
+    expect(seen.size).toBeGreaterThan(4)
+  })
+})
