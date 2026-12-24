@@ -123,8 +123,8 @@ export class AccountBook {
    * A username and a password for a session. `master` is the deployment's admin secret: it always opens the built-in
    * `admin` account, making it the first time, so there is a way in on a new server and a way back for an admin who is locked out.
    * The secret itself is never kept: an account made from it has no password of its own, so a secret that is changed stops working at once.
-   * `net` is the network address asking. Tries are counted for each name from each address, so guessing is slow and a stranger
-   * cannot lock the owner out from somewhere else; a name that does not exist is counted just the same, so the answer does not say which names do.
+   * `net` is the network address asking. Tries are counted for each name from each address, so guessing is slow and one stranger
+   * cannot lock the owner out from somewhere else (many addresses together can, from a new address: see below); a name that does not exist is counted just the same, so the answer does not say which names do.
    */
   async login(username: unknown, password: unknown, now: number, master?: string, net = ''): Promise<LoginResult> {
     if (typeof username !== 'string' || typeof password !== 'string' || password.length > PASSWORD_MAX) return { ok: false, why: 'wrong' }
@@ -133,8 +133,10 @@ export class AccountBook {
     const key = username.trim().toLowerCase().slice(0, 40), gate = `${key}|${from}`, all = `${key}|`
     let a = this.accounts.get(this.byName.get(key) ?? '')
     // Guessing from many addresses at once is counted for the name as a whole. When that runs out, an address the account
-    // has never been logged into from gets two tries instead of eight: the flood is slowed to a crawl, and nobody who
-    // has the right password, or the deployment secret, is turned away by what strangers did.
+    // has never been logged into from gets two tries instead of eight, and those addresses share a fixed number of
+    // further tries (below). Once that is spent, a new address is refused for the rest of the window even with the
+    // right password. That is the accepted price of stopping guesses spread over many addresses: an address the account
+    // has used before, and the deployment secret, still get in, and the refusal ends by itself after LOCK_MS.
     const known = !!from && !!a?.nets?.includes(from)
     const count = (k: string, most: number): boolean => {
       const was = this.tries.get(k)
@@ -148,7 +150,6 @@ export class AccountBook {
     const flooded = (this.tries.get(all)?.until ?? 0) > now
     if (!count(gate, flooded && !known ? 2 : MAX_FAILS)) return { ok: false, why: 'locked' }
     count(all, WIDE_FAILS)
-    // and those addresses share a fixed number of further tries between them; past it only a known address or the deployment secret gets in
     const over = flooded && !known && !count(`${key}|+`, WIDE_FAILS)
     if (this.tries.size > 5000) for (const [k, t] of this.tries) if (t.until <= now && now - t.at >= LOCK_MS) this.tries.delete(k)
 
