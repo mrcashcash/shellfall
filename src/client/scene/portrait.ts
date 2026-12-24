@@ -32,7 +32,7 @@ export function portrait(body: number, color: number, paint = 0): string {
       renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true })
       renderer.setSize(W, H, false)
       renderer.toneMapping = THREE.ACESFilmicToneMapping
-      renderer.toneMappingExposure = 0.85
+      renderer.toneMappingExposure = 1.25
       renderer.setClearColor(0x000000, 0)
     }
     const scene = studio(), model = buildTank(body, color, paint, { low: true })
@@ -53,7 +53,7 @@ export function portrait(body: number, color: number, paint = 0): string {
     if (box.isEmpty()) box.setFromObject(model.group)
     // frame the hull, not the aerial: the picture is as wide as the tank is long, and no taller than that allows
     const size = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3())
-    const r = Math.max(size.x, size.z) * 0.54
+    const r = Math.max(size.x, size.z) * 0.5
     mid.y = box.min.y + Math.min(size.y, r * 1.1) / 2
     model.group.traverse(o => { if ((o as THREE.Sprite).isSprite) o.visible = false })
     const cam = new THREE.PerspectiveCamera(26, W / H, 0.1, 200)

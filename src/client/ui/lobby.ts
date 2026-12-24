@@ -1,3 +1,5 @@
+import { portrait } from '../scene/portrait'
+import './lobby.css'
 import { copyBox } from './dialog'
 import { CASH_CHOICES, DEFAULT_RULES, MODES, MAPS, PALETTE, RULE_CHOICES, bankOn, rulesOf } from '../../shared/match'
 import type { Mode, Rules } from '../../shared/match'
@@ -59,9 +61,13 @@ export function lobbyScreen(link: Link, leave: () => void): HTMLElement {
       type: 'button', class: 'swatch' + (me.color === c ? ' on' : ''), style: `background:${css(c)}`, disabled: taken.has(c),
       'aria-label': t('lobby.colour.label', { hex: css(c) }), 'aria-pressed': String(me.color === c), onclick: () => link.act({ a: 'setup', color: c }),
     }))),
-    h('div', { class: 'bodies', role: 'group', 'aria-label': t('lobby.body') }, BODY_NUMS.map(i => h('button', {
-      type: 'button', class: me.body === i ? 'on' : '', 'aria-pressed': String(me.body === i), onclick: () => link.act({ a: 'setup', body: i }),
-    }, t(`body.${i}.name`)))),
+    // each body is shown as it will look in the match: the player's own colour and paint on the real model
+    h('div', { class: 'bodies tanks', role: 'group', 'aria-label': t('lobby.body') }, BODY_NUMS.map(i => {
+      const src = portrait(i, me.color, me.paint ?? 0)
+      return h('button', {
+        type: 'button', class: me.body === i ? 'on' : '', 'aria-pressed': String(me.body === i), onclick: () => link.act({ a: 'setup', body: i }),
+      }, src && h('img', { src, alt: '', width: 288, height: 192 }), h('span', null, t(`body.${i}.name`)))
+    })),
     h('p', { class: 'note' }, td(`body.${me.body}.desc`)),
     h('div', { class: 'bodies paints', role: 'group', 'aria-label': t('lobby.paint') }, PAINTS.map((_, i) => {
       const on = (me.paint ?? 0) === i, locked = !paintOpen[i] && !on
