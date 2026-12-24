@@ -388,3 +388,19 @@ describe('votes at the end of a match, as the room sends them', () => {
     expect(m.seed).not.toBe(seed)
   })
 })
+
+describe('the time a finished match went into the books', () => {
+  it('is kept by the room, so a replay kept later can be tied to that match', () => {
+    const results: { at: number }[] = []
+    core = new RoomCore({ ...transport, record: r => { results.push(r) } }, { match: createMatch('ABCDE', 42), emptySince: now })
+    twoInGame()
+    expect(core.resultAt).toBeNull()
+    core.match.phase = 'over'
+    say('a', { t: 'chat', text: 'gg' })
+    core.alarm(now)
+    expect(results).toHaveLength(1)
+    expect(core.resultAt).toBe(results[0].at)
+    // and it survives the room going to sleep
+    expect(new RoomCore(transport, saved!).resultAt).toBe(results[0].at)
+  })
+})

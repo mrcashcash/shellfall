@@ -81,3 +81,4 @@ ul.medal-grid li.won strong { color: var(--amber); }
 .shooting .shells th { text-align: start; font-weight: 600; opacity: 0.7; padding: 4px 8px; }
 .shooting .shells td { padding: 5px 8px; border-top: 1px solid rgba(243, 234, 216, 0.1); }
 .shooting .shells .num { text-align: end; font-variant-numeric: tabular-nums; }
+.profile .history .watch { font-size: 12px; font-weight: 700; color: var(--amber, #ffc857); text-decoration: underline; text-underline-offset: 2px; }

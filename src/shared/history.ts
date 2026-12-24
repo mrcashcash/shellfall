@@ -1,7 +1,8 @@
+import { REPLAY_CODE } from './replay'
 /** One finished match as the record books keep it: `players` is best score first, as a list or as the JSON text of one. `delta` is what it did to the reader's rank points. */
-export interface StoredMatch { at: number; mode: string; map: string; ranked: number | boolean; players: string | unknown[]; delta?: number | null }
+export interface StoredMatch { at: number; mode: string; map: string; ranked: number | boolean; players: string | unknown[]; delta?: number | null; /** the code it was kept under as a replay, if a player asked */ replay?: string | null }
 /** The same match as one of its players sees it in their list. */
-export interface HistoryRow { at: number; mode: string; map: string; ranked: boolean; delta: number | null; place: number; of: number; won: boolean; score: number; others: string[] }
+export interface HistoryRow { at: number; mode: string; map: string; ranked: boolean; delta: number | null; /** the replay it can be watched again as */ replay: string | null; place: number; of: number; won: boolean; score: number; others: string[] }
 
 interface Seat { id?: unknown; name?: unknown; score?: unknown; place?: unknown }
 
@@ -20,6 +21,8 @@ export function historyRows(matches: readonly StoredMatch[], me: string): Histor
       at: Number(m.at) || 0, mode: String(m.mode), map: String(m.map), ranked: !!m.ranked,
       // only a real number is a change: an unrated match has none
       delta: typeof m.delta === 'number' && Number.isFinite(m.delta) ? m.delta : null,
+      // only a replay code makes a link
+      replay: typeof m.replay === 'string' && REPLAY_CODE.test(m.replay) ? m.replay : null,
       place, of: seats.length, won: place === 1 && seats.length > 1, score: Math.round(Number(mine.score) || 0),
       others: seats.filter(s => s && s !== mine).map(s => String(s.name ?? '')),
     })

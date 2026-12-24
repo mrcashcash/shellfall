@@ -33,6 +33,10 @@ Same address, http://localhost:8787. Edits to `src` rebuild inside the container
 
 Hold Shift for fine adjustment.
 
+The Keys panel (H, or the question mark in a match) also holds the settings: any key can be changed under "Change keys", a gamepad works as soon as it is plugged in (stick or d-pad aims, triggers set power, A fires, bumpers change shell), phones and gamepads buzz on firing and on hits unless Vibration is off, and "Colour-blind friendly colours" swaps the team and tank colours for a set that stays apart and adds a shape beside each team.
+
+When a match ends, everyone can press "Count me in" and vote for the next map. The next match starts when everyone has, on the map with the most votes; the host can also start it at any time.
+
 ## Accounts and the admin panel
 
 Anyone can play as a guest, exactly as before: a guest's progress stays in their browser and their money lasts one match. A player with an account logs in from the first screen and keeps their money (a bank that comes with them into ordinary rooms) and their progress on any device.
@@ -69,6 +73,14 @@ Every player has a rank that says how good they are at winning. Behind it is a s
 - A new month no longer pulls ratings back to the start: everyone's rank loosens a little instead.
 
 Shooting is kept apart from rank. Each player has lifetime figures (hit rate, direct hits, first-shot hits, long shots, hits in strong wind, damage per shot, and a line per shell) and a Marksman grade from 0 to 100 built from their last 200 aimed shots. The grade never moves the rank.
+
+Rank also shows and counts elsewhere:
+
+- A small badge sits beside each person's name in the room, in the match and in chat, and each recent match on the profile says what it did to the rank.
+- Reaching Sergeant, Captain and Major each opens a tank look (Whitewash paint, Command aerials, Sandbags).
+- Quick match seats a player in a room near their own rank when there is one, and in any open room otherwise.
+- A friend waiting in a public room can be joined from the profile. A private room is never shown: its code is the invitation.
+- A match kept with "Share the whole match" gets a Watch link in its players' recent matches.
 
 The rules are in `src/shared/skill.ts`, `tiers.ts`, `rated.ts` and `shooting.ts`.
 

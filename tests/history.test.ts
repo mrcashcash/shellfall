@@ -8,7 +8,7 @@ const row = (players: unknown, more: object = {}) => ({ at: 1_000, mode: 'classi
 describe('a player\'s recent matches', () => {
   it('says where they placed, out of how many, and who else played', () => {
     const [r] = historyRows([row([{ id: 'b', name: 'Brick', score: 300, place: 1, bot: 1 }, { id: ME, name: 'Ada', score: 120, place: 2, bot: 0 }, { id: 'c', name: 'Cy', score: 10, place: 3, bot: 0 }])], ME)
-    expect(r).toEqual({ at: 1_000, mode: 'classic', map: 'hills', ranked: false, delta: null, place: 2, of: 3, won: false, score: 120, others: ['Brick', 'Cy'] })
+    expect(r).toEqual({ at: 1_000, mode: 'classic', map: 'hills', ranked: false, delta: null, replay: null, place: 2, of: 3, won: false, score: 120, others: ['Brick', 'Cy'] })
   })
   it('marks a win, and a match that counted toward the rating', () => {
     const [r] = historyRows([row([{ id: ME, name: 'Ada', score: 9, place: 1, bot: 0 }, { id: 'c', name: 'Cy', score: 1, place: 2, bot: 0 }], { ranked: 1 })], ME)
@@ -57,5 +57,19 @@ describe('a player\'s recent matches', () => {
   it('has the words the list is drawn with', () => {
     for (const k of ['profile.history', 'profile.history.none', 'profile.history.won', 'profile.history.place', 'profile.history.vs', 'profile.history.solo', 'profile.history.custom', 'profile.history.pts', 'profile.history.ranked', 'when.now', 'when.min', 'when.hour', 'when.day'])
       expect((en as Record<string, string>)[k], k).toBeTruthy()
+  })
+})
+
+describe('a kept replay in the list of matches', () => {
+  const seats = [{ id: 'me', name: 'Me', score: 10, place: 1 }, { id: 'x', name: 'X', score: 5, place: 2 }]
+  const one = (replay: unknown) => historyRows([{ at: 1, mode: 'classic', map: 'hills', ranked: 1, players: seats, replay: replay as string }], 'me')[0]
+  it('is carried when it is a replay code', () => {
+    expect(one('ABCD2345').replay).toBe('ABCD2345')
+  })
+  it('is left out when there is none, or when what is stored is not a code', () => {
+    expect(one(undefined).replay).toBeNull()
+    expect(one(null).replay).toBeNull()
+    expect(one('../admin').replay).toBeNull()
+    expect(one(12345678).replay).toBeNull()
   })
 })

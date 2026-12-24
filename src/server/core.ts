@@ -19,7 +19,7 @@ export const BOT_QUICK_LEAD_MS = 350
 /** a bot swings its gun onto the target this long before it fires, so the shot can be seen coming */
 export const BOT_AIM_LEAD_MS = 900
 
-export interface Saved { match: Match; emptySince: number | null; /** the match being played, written down so that it can be kept whole once it ends */ rec?: Recording | null; /** the code the finished match was kept under, if a player asked */ kept?: string | null; /** what this match has already paid into, or taken from, each account's bank */ paid?: Paid }
+export interface Saved { match: Match; emptySince: number | null; /** the match being played, written down so that it can be kept whole once it ends */ rec?: Recording | null; /** the code the finished match was kept under, if a player asked */ kept?: string | null; /** what this match has already paid into, or taken from, each account's bank */ paid?: Paid; /** when the finished match went into the books */ resultAt?: number | null }
 /** `id` names the match to the accounts, `at` is the stage last reported, `net` what each account had won or lost by then. */
 export interface Paid { id: string; at: string; net: Record<string, number> }
 
@@ -142,11 +142,15 @@ export class RoomCore {
 
   /** true once this match's result has been handed on, so it is never counted twice */
   private recorded: boolean
+  /** when the finished match went into the books: what a replay kept afterwards is tied to it by */
+  private at: number | null
+  get resultAt(): number | null { return this.at }
 
   constructor(private io: Transport, saved: Saved) {
     this.match = saved.match
     // a room woken from storage with its match already over reported it before it slept
     this.recorded = saved.match.phase === 'over'
+    this.at = this.recorded ? saved.resultAt ?? null : null
     this.emptySince = saved.emptySince
     this.rec = saved.rec ?? null
     this.kept = saved.kept ?? null
@@ -220,7 +224,7 @@ export class RoomCore {
   }
 
   private saved(): Saved {
-    return { match: this.match, emptySince: this.emptySince, ...(this.rec ? { rec: this.rec } : {}), ...(this.kept ? { kept: this.kept } : {}), ...(this.paid.at ? { paid: this.paid } : {}) }
+    return { match: this.match, emptySince: this.emptySince, ...(this.rec ? { rec: this.rec } : {}), ...(this.kept ? { kept: this.kept } : {}), ...(this.paid.at ? { paid: this.paid } : {}), ...(this.at !== null ? { resultAt: this.at } : {}) }
   }
 
   static parseHello(raw: unknown): { token: string; name: string; session?: string } | null {
@@ -367,6 +371,7 @@ export class RoomCore {
     if (!result) return
     // in a tournament someone still goes through, or the draw would stall: those who left rank last, then score decides
     const kept = result
+    this.at = result.at
     try { this.io.record?.({ ...kept, players: kept.players.map(p => ({ ...p, name: publicName(p.name) })) }) } catch { /* not recorded */ }
   }
 
@@ -494,11 +499,13 @@ export class RoomCore {
   /** After any change: note whether the room is empty, persist, and set the next alarm. */
   private settle(now: number, changed: boolean): void {
     if (changed) this.payBanks(now)
-    if (this.match.phase !== 'over') this.recorded = false
+    const was = this.at
+    if (this.match.phase !== 'over') { this.recorded = false; this.at = null }
     else if (!this.recorded) {
       this.recorded = true
       const result = resultOf(this.match, now)
       // the books are a nicety: failing to write in them must never get in the way of the room
+      if (result) this.at = result.at
       try { if (result) this.io.record?.({ ...result, players: result.players.map(p => ({ ...p, name: publicName(p.name) })) }) } catch { /* not recorded */ }
     }
     const anyone = this.match.players.some(p => !p.bot && p.connected)
@@ -516,7 +523,8 @@ export class RoomCore {
     if (liveKey !== this.lastLive) { this.lastLive = liveKey; try { this.io.track?.(live) } catch { /* not listed */ } }
     if (anyone) this.emptySince = null
     else if (this.emptySince === null) this.emptySince = now
-    if (changed) this.io.save(this.saved())
+    // the time of the result is part of what is kept, whatever else did or did not change
+    if (changed || this.at !== was) this.io.save(this.saved())
     if (this.emptySince !== null) return this.io.setAlarm(this.emptySince + EMPTY_ROOM_MS)
     if (!this.timed()) return this.io.setAlarm(null)
     const aimed = this.planned?.turn === this.match.turnEndsAt

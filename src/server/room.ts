@@ -26,6 +26,8 @@ export class Room extends DurableObject<Env> {
   private writes: Promise<unknown>[] = []
   /** a whole match on its way to being stored */
   private keeping: Promise<string | null> | null = null
+  /** the room's last word to the public list, so that the next one goes out after it */
+  private listing: Promise<unknown> = Promise.resolve()
 
   /** Rebuilds the in-memory room after a cold start or hibernation. Returns null if the room does not exist. */
   private async load(): Promise<RoomCore | null> {
@@ -47,7 +49,9 @@ export class Room extends DurableObject<Env> {
             ? this.env.RECORDS.get(this.env.RECORDS.idFromName('main')).fetch(`https://records/ranks?ids=${ids.join(',')}`)
                 .then(async r => roomLevel(ids, ((await r.json()) as { ranks: Record<string, { placed: boolean; points: number }> }).ranks)).catch(() => undefined)
             : Promise.resolve(undefined)
-          this.writes.push(level.then(at => this.env.DIRECTORY.get(this.env.DIRECTORY.idFromName('main')).fetch('https://dir/set', { method: 'POST', body: JSON.stringify({ code, entry: entry && at !== undefined ? { ...entry, level: at } : entry }) })).catch(() => undefined))
+          // one after another: a listing that waited on the books must never land after the news that came later
+          this.listing = this.listing.then(() => level).then(at => this.env.DIRECTORY.get(this.env.DIRECTORY.idFromName('main')).fetch('https://dir/set', { method: 'POST', body: JSON.stringify({ code, entry: entry && at !== undefined ? { ...entry, level: at } : entry }) })).catch(() => undefined)
+          this.writes.push(this.listing)
         },
         save: state => {
           if (state) this.writes.push(this.ctx.storage.put(KEY, state))
@@ -132,7 +136,11 @@ export class Room extends DurableObject<Env> {
   private destroy(): void {
     const code = this.core?.match.code
     if (code) this.writes.push(this.env.DIRECTORY.get(this.env.DIRECTORY.idFromName('main')).fetch('https://dir/track', { method: 'POST', body: JSON.stringify({ code, live: null }) }).catch(() => undefined))
-    if (code && this.core?.match.config.open) this.writes.push(this.env.DIRECTORY.get(this.env.DIRECTORY.idFromName('main')).fetch('https://dir/set', { method: 'POST', body: JSON.stringify({ code, entry: null }) }).catch(() => undefined))
+    if (code && this.core?.match.config.open) {
+      // behind any listing still on its way, so the room does not come back onto the list after it has gone
+      this.listing = this.listing.then(() => this.env.DIRECTORY.get(this.env.DIRECTORY.idFromName('main')).fetch('https://dir/set', { method: 'POST', body: JSON.stringify({ code, entry: null }) })).catch(() => undefined)
+      this.writes.push(this.listing)
+    }
     this.core = null
     for (const ws of this.ctx.getWebSockets()) {
       try { ws.close(1001, 'room closed') } catch { /* already closed */ }
@@ -222,6 +230,9 @@ export class Room extends DurableObject<Env> {
         const res = await this.env.REPLAYS.get(this.env.REPLAYS.idFromName('main')).fetch(`https://replays/putmatch?code=${code}`, { method: 'POST', body: got.text }).catch(() => null)
         if (!res?.ok) return null
         core.matchKept(code)
+        // the books tie the replay to the match, so it can be watched again from a player's list of matches
+        const who = url.searchParams.get('who') ?? ''
+        if (core.resultAt !== null) this.writes.push(this.env.RECORDS.get(this.env.RECORDS.idFromName('main')).fetch(`https://records/kept?at=${core.resultAt}&code=${code}&who=${who}`, { method: 'POST' }).catch(() => undefined))
         await this.flush()
         return code
       })().finally(() => { this.keeping = null })

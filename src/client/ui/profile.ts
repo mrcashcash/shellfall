@@ -139,7 +139,9 @@ function historyList(me: Me): HTMLElement {
         h('small', null, r.others.length ? t('profile.history.vs', { names: r.others.map(nm).join(', ') }) : t('profile.history.solo'))),
       h('div', { class: 'tail' }, h('span', null, t('profile.history.pts', { n: r.score })),
         // a rated match says what it did to the rank
-        change ? h('b', { class: 'delta' + ((r.delta ?? 0) > 0 ? ' up' : ''), title: td('profile.history.delta', { n: change }) }, change) : null, h('small', null, t(`when.${ago.unit}`, { n: ago.n }))))
+        change ? h('b', { class: 'delta' + ((r.delta ?? 0) > 0 ? ' up' : ''), title: td('profile.history.delta', { n: change }) }, change) : null,
+        r.replay && h('a', { class: 'watch', href: `/replay/${r.replay}` }, td('profile.history.watch')),
+        h('small', null, t(`when.${ago.unit}`, { n: ago.n }))))
   }))
 }
 

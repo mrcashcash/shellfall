@@ -31,6 +31,11 @@ export function noteReplay(m: ServerMsg): void {
   else if (m.t === 'fx' && m.effect.e === 'shot' && m.effect.final) lastCode = m.replay ?? null
 }
 
+/** Copies text, or fails: a browser that leaves the question of permission hanging must not leave the button waiting with it. */
+function copy(text: string): Promise<void> {
+  return Promise.race([navigator.clipboard.writeText(text), new Promise<void>((_, no) => setTimeout(() => no(new Error('no answer')), 1500))])
+}
+
 /** A button that copies the link to the last round's final shot, or nothing if there is no replay of it. */
 export function replayLinkButton(): HTMLElement | null {
   const code = lastCode
@@ -40,7 +45,7 @@ export function replayLinkButton(): HTMLElement | null {
     type: 'button', class: 'replay-link',
     onclick: async () => {
       try {
-        await navigator.clipboard.writeText(url)
+        await copy(url)
         button.textContent = t('replay.copied')
       } catch {
         // no clipboard here (an old browser, or the page is not allowed): show the link to copy by hand
@@ -79,7 +84,7 @@ export function matchShareButton(room: string): HTMLElement {
         const url = `${location.origin}/replay/${got.code}`
         let copied = false
         // no clipboard here (an old browser, or the page is not allowed): the link is shown either way
-        try { await navigator.clipboard.writeText(url); copied = true } catch { /* shown, not copied */ }
+        try { await copy(url); copied = true } catch { /* shown, not copied */ }
         kept = { room, url, copied }
         button.replaceWith(linkTo(kept))
       } catch {

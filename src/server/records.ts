@@ -1,3 +1,4 @@
+import { REPLAY_CODE } from '../shared/replay'
 import { OOPS_KEPT, tidyOops } from '../shared/oops'
 import { gainsOf, levelOf, metIn, startXp } from '../shared/level'
 import { DurableObject } from 'cloudflare:workers'
@@ -71,10 +72,19 @@ export class Records extends DurableObject<Env> {
         this.sql.exec("INSERT INTO state (key, value) VALUES ('skill_v1', 1)")
       })
     }
+    // the replay a match was kept under, for books begun before matches had one
+    if (!this.sql.exec("SELECT name FROM pragma_table_info('matches') WHERE name = 'replay'").toArray().length) this.sql.exec('ALTER TABLE matches ADD COLUMN replay TEXT')
   }
 
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url), q = url.searchParams
+    // a finished match was kept as a replay: its row says so, for one of its own players only, and only once
+    if (url.pathname === '/kept' && req.method === 'POST') {
+      const at = Number(q.get('at')), code = q.get('code') ?? '', who = q.get('who') ?? ''
+      if (!Number.isFinite(at) || !REPLAY_CODE.test(code) || !ID.test(who)) return new Response('bad request', { status: 400 })
+      this.sql.exec('UPDATE matches SET replay = ? WHERE at = ? AND replay IS NULL AND n IN (SELECT n FROM seats WHERE id = ?)', code, at, who)
+      return new Response('ok')
+    }
     if (url.pathname === '/match' && req.method === 'POST') {
       const r = (await req.json()) as MatchResult
       if (!r || !Array.isArray(r.players) || r.players.length === 0 || r.players.length > 8) return new Response('bad result', { status: 400 })
@@ -112,7 +122,7 @@ export class Records extends DurableObject<Env> {
       const me = ID.test(id) ? this.sql.exec('SELECT id, name, rating, rd, tier, peak, played, won, ranked FROM players WHERE id = ?', id).toArray()[0] : null
       if (!me) return Response.json({ error: 'no such player' }, { status: 404 })
       // what each match did to their rank points rides along; an unrated match has no row in the log and so no change
-      const matches = this.sql.exec('SELECT m.at, m.mode, m.map, m.ranked, m.players, l.delta FROM seats s JOIN matches m ON m.n = s.n LEFT JOIN rating_log l ON l.id = s.id AND l.n = s.n WHERE s.id = ? ORDER BY m.n DESC LIMIT 10', id).toArray()
+      const matches = this.sql.exec('SELECT m.at, m.mode, m.map, m.ranked, m.players, m.replay, l.delta FROM seats s JOIN matches m ON m.n = s.n LEFT JOIN rating_log l ON l.id = s.id AND l.n = s.n WHERE s.id = ? ORDER BY m.n DESC LIMIT 10', id).toArray()
         .map(m => ({ ...m, ranked: !!m.ranked, players: JSON.parse(m.players as string) as unknown }))
       const rated = me.ranked as number, mine = (me.rating as number) - 2 * (me.rd as number)
       const above = this.sql.exec('SELECT COUNT(*) AS c FROM players WHERE ranked >= ? AND (rating - 2 * rd) > ?', PLACEMENT, mine).one().c as number

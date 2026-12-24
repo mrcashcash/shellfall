@@ -881,4 +881,5 @@ export const en = {
   "keys.action.driveForward": "Drive forward",
   "keys.action.chat": "Open the chat",
   "profile.friends.join": "Join their room",
+  "profile.history.watch": "Watch",
 }

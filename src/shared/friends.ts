@@ -40,13 +40,16 @@ export function shownName(link: FriendLink, username: string, played: string | u
 }
 
 /** What a room says about itself, as far as finding a friend goes. */
-export interface Whereabouts { code: string; phase: string; players: number; /** the people in it now */ ids?: readonly string[]; /** not one a newcomer can be seated in: a set challenge, a duel, a one-player mode */ closed?: boolean }
+export interface Whereabouts { code: string; phase: string; players: number; /** its host has put it on the public list */ open?: boolean; /** the people in it now */ ids?: readonly string[]; /** not one a newcomer can be seated in: a set challenge, a duel, a one-player mode */ closed?: boolean }
 
-/** The room each friend is waiting in, where it can still be joined: between matches, with a seat to spare. */
+/**
+ * The room each friend is waiting in, where it can still be joined: on the public list, between matches, with a seat to spare.
+ * A private room is never named: its code is the invitation, and only its host hands that out.
+ */
 export function friendRooms(friends: readonly string[], rooms: readonly Whereabouts[], seats: number): Record<string, string> {
   const out: Record<string, string> = {}, mine = new Set(friends)
   for (const r of rooms) {
-    if (r.phase !== 'lobby' || r.closed || r.players >= seats) continue
+    if (!r.open || r.phase !== 'lobby' || r.closed || r.players >= seats) continue
     for (const id of r.ids ?? []) if (mine.has(id) && !(id in out)) out[id] = r.code
   }
   return out
