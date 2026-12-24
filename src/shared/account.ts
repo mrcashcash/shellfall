@@ -11,7 +11,9 @@ export const MAX_BANK = 9_999_999
 /** a session lasts this long from the login that made it */
 export const SESSION_MS = 30 * 86_400_000
 
-export type Role = 'user' | 'admin'
+/** A moderator keeps order (bans, rooms, reports) and sees everything; only an admin touches accounts, money and settings. */
+export type Role = 'user' | 'mod' | 'admin'
+export const isRole = (r: unknown): r is Role => r === 'user' || r === 'mod' || r === 'admin'
 
 /** What an account's owner, and an admin, may see of it. Never the password or anything made from it. */
 export interface AccountView { id: string; username: string; role: Role; bank: number; disabled: boolean; created: number; lastLogin: number; /** when its progress was last saved, 0 for never */ savedAt: number }

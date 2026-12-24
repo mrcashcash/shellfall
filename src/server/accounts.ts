@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers'
-import type { Progress, Status } from '../shared/account'
+import type { Progress, Role, Status } from '../shared/account'
 import { AccountBook, view, type Admit, type AuditLine, type Ban, type Done, type LoginResult } from './accountBook'
 import type { AccountView } from '../shared/account'
 import type { Env } from './index'
@@ -40,15 +40,15 @@ export class Accounts extends DurableObject<Env> {
   release(room: string, ids: string[]): void { this.book.release(room, ids) }
   usernames(ids: string[]): Record<string, string> { return this.book.names(ids.slice(0, 200)) }
 
-  /** True for an admin's session. With `what`, the thing they are about to do elsewhere is written in the log. */
-  async isAdmin(session: unknown, what?: string): Promise<boolean> { return !!(await this.book.admin(session, Date.now(), what)) }
+  /** True for an admin's session, or with `need` 'mod' a moderator's. With `what`, the thing they are about to do elsewhere is written in the log. */
+  async isAdmin(session: unknown, what?: string, need: 'mod' | 'admin' = 'admin'): Promise<boolean> { return !!(await this.book.admin(session, Date.now(), what, need)) }
 
   /** Everything the admin panel does to accounts, bans and settings. Null when the session is not an admin's. */
   async adminDo(session: unknown, op: string, arg: { id?: string; q?: string; username?: unknown; password?: unknown; role?: unknown; action?: unknown; value?: unknown; why?: unknown; status?: unknown; ids?: string[] }): Promise<AdminAnswer | null> {
-    const now = Date.now(), by = await this.book.admin(session, now)
+    const now = Date.now(), by = await this.book.admin(session, now, undefined, MOD_OPS.has(op) ? 'mod' : 'admin')
     if (!by) return null
     switch (op) {
-      case 'counts': return { counts: this.book.counts(now), status: this.book.getStatus(), me: by.username }
+      case 'counts': return { counts: this.book.counts(now), status: this.book.getStatus(), me: by.username, role: by.role }
       case 'list': return { accounts: this.book.list(arg.q) }
       case 'create': return this.book.create(by, arg.username, arg.password, arg.role, now)
       case 'progress': { const data = await this.book.progressOf(arg.id ?? ''); return data ? { ok: true, data } : { ok: false, why: 'no such account' } }
@@ -64,8 +64,11 @@ export class Accounts extends DurableObject<Env> {
   }
 }
 
+/** what a moderator may ask of the accounts; everything else is an admin's */
+const MOD_OPS = new Set(['counts', 'list', 'ban', 'unban', 'bans', 'audit', 'names'])
+
 export type AdminAnswer =
-  | { counts: ReturnType<AccountBook['counts']>; status: Status; me: string }
+  | { counts: ReturnType<AccountBook['counts']>; status: Status; me: string; role: Role }
   | { accounts: ReturnType<AccountBook['list']> }
   | { ok: true; account?: AccountView; data?: Progress }
   | { ok: false; why: string }

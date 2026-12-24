@@ -73,7 +73,7 @@ export function accountBar(): HTMLElement {
       h('span', { class: 'who' }, t('account.as', { name: nm(a.username) })),
       h('span', { class: 'bank', title: t('account.bank.title') }, t('account.bank', { money: a.bank.toLocaleString('en-US') })),
       h('span', { class: 'acts' },
-        a.role === 'admin' ? h('a', { class: 'link', href: '/admin' }, t('account.admin')) : null,
+        a.role !== 'user' ? h('a', { class: 'link', href: '/admin' }, t('account.admin')) : null,
         h('button', { type: 'button', class: 'link', onclick: () => passwordBox(say) }, t('account.password.change')),
         out),
     )

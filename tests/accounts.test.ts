@@ -208,6 +208,19 @@ describe('what an admin can do', () => {
     expect(await book.who(session, now)).toBeNull()
     expect((await book.login('dana', 'fresh-pass', now)).ok).toBe(true)
   })
+  it('lets a moderator keep order and nothing more', async () => {
+    await book.create(boss, 'mona', 'pass-123', 'mod', now)
+    const mona = await loggedIn('mona', 'pass-123')
+    expect(await book.admin(mona.session, now)).toBeNull()
+    const mod = (await book.admin(mona.session, now, undefined, 'mod'))!
+    expect(mod.role).toBe('mod')
+    await book.create(boss, 'dana', 'pass-123', 'user', now)
+    await book.create(boss, 'mick', 'pass-123', 'mod', now)
+    expect(book.ban(mod, book.list('dana')[0].id, '', now)).toEqual({ ok: true })
+    expect(book.ban(mod, book.list('mick')[0].id, '', now)).toEqual({ ok: false, why: 'is staff' })
+    expect(book.ban(boss, book.list('mick')[0].id, '', now)).toEqual({ ok: true })
+    expect(await book.create(boss, 'zed', 'pass-123', 'king', now)).toEqual({ ok: false, why: 'no such role' })
+  })
   it('switches an account off and on, sets its bank and its role', async () => {
     await book.change(boss, id, 'disable', null, now)
     expect(await book.who(session, now)).toBeNull()

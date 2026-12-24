@@ -1,4 +1,4 @@
-import { ADMIN_PASSWORD_MIN, DEFAULT_STATUS, MAX_BANK, PASSWORD_MAX, PASSWORD_MIN, SESSION_MS, USERNAME, cleanProgress, type AccountView, type Progress, type Refusal, type Role, type Status } from '../shared/account'
+import { ADMIN_PASSWORD_MIN, DEFAULT_STATUS, MAX_BANK, PASSWORD_MAX, PASSWORD_MIN, SESSION_MS, USERNAME, cleanProgress, isRole, type AccountView, type Progress, type Refusal, type Role, type Status } from '../shared/account'
 
 /** One account as it is stored. `key` is the username in lower case: what it is looked up by. */
 export interface Account {
@@ -313,21 +313,25 @@ export class AccountBook {
 
   // ---------- admins ----------
 
-  /** The admin a session belongs to, or null. With `what`, the thing they are about to do is written in the log. */
-  async admin(session: unknown, now: number, what?: string): Promise<Account | null> {
+  /**
+   * The admin a session belongs to, or null; with `need` 'mod', a moderator's will do. With `what`, the thing they are
+   * about to do is written in the log.
+   */
+  async admin(session: unknown, now: number, what?: string, need: 'mod' | 'admin' = 'admin'): Promise<Account | null> {
     const a = await this.who(session, now)
-    if (!a || a.role !== 'admin') return null
+    if (!a || (a.role !== 'admin' && !(need === 'mod' && a.role === 'mod'))) return null
     if (what) this.note(a.username, what, now)
     return a
   }
 
   async create(by: Account, username: unknown, password: unknown, role: unknown, now: number): Promise<Done<{ account: AccountView }>> {
     if (typeof username !== 'string' || !USERNAME.test(username.trim())) return { ok: false, why: 'bad username' }
-    if (!goodPassword(password, role === 'admin' ? 'admin' : 'user')) return { ok: false, why: 'short' }
+    if (role !== undefined && !isRole(role)) return { ok: false, why: 'no such role' }
+    if (!goodPassword(password, role ?? 'user')) return { ok: false, why: 'short' }
     const name = username.trim()
     if (this.byName.has(name.toLowerCase())) return { ok: false, why: 'taken' }
     const salt = random(16)
-    const a = this.make(name, role === 'admin' ? 'admin' : 'user', salt, await hashPassword(password, salt), now)
+    const a = this.make(name, role ?? 'user', salt, await hashPassword(password, salt), now)
     this.note(by.username, `created ${a.role} ${a.username}`, now)
     return { ok: true, account: view(a) }
   }
@@ -363,8 +367,8 @@ export class AccountBook {
         break
       case 'enable': a.disabled = false; break
       case 'role':
-        if (value !== 'admin' && value !== 'user') return { ok: false, why: 'no such role' }
-        if (value === 'user' && lastAdmin) return { ok: false, why: 'last admin' }
+        if (!isRole(value)) return { ok: false, why: 'no such role' }
+        if (value !== 'admin' && lastAdmin) return { ok: false, why: 'last admin' }
         a.role = value
         break
       case 'bank': {
@@ -394,7 +398,10 @@ export class AccountBook {
     if (typeof id !== 'string' || !/^[0-9a-f]{16}$/.test(id)) return { ok: false, why: 'bad id' }
     if (id === by.id) return { ok: false, why: 'that is you' }
     // an admin is not banned while they hold the keys: take the role away first
-    if (this.accounts.get(id)?.role === 'admin') return { ok: false, why: 'is an admin' }
+    const role = this.accounts.get(id)?.role
+    if (role === 'admin') return { ok: false, why: 'is an admin' }
+    // and a moderator does not ban another: that is for an admin to settle
+    if (role === 'mod' && by.role !== 'admin') return { ok: false, why: 'is staff' }
     const b: Ban = { id, why: typeof why === 'string' ? why.slice(0, 120) : '', at: now, by: by.username }
     this.banned.set(id, b)
     this.store.put(`b:${id}`, b)

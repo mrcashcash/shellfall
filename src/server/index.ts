@@ -89,7 +89,10 @@ const roomsOpen = (env: Env): Promise<boolean> => accounts(env).status().then(s 
 const shut = () => Response.json({ error: 'closed for now' }, { status: 503 })
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { 'cache-control': 'no-store' } })
 
-/** The operator's panel (public/admin.html). Every request carries an admin's session; anything else is told nothing. */
+/**
+ * The operator's panel (public/admin.html). Every request carries the session of an admin or a moderator; anything else
+ * is told nothing. A moderator sees everything and keeps order; accounts, money, ratings and settings are an admin's.
+ */
 async function admin(req: Request, env: Env, url: URL, parts: string[]): Promise<Response> {
   const none = () => json({ error: 'not found' }, 404)
   if (!(await allowed(env, req, 'admin', 2000))) return json({ error: 'too many, try later' }, 429)
@@ -104,7 +107,7 @@ async function admin(req: Request, env: Env, url: URL, parts: string[]): Promise
     return json(got, 'ok' in got && !got.ok ? 400 : 200)
   }
   /** an action somewhere else: checked here first, and written in the log when it changes something */
-  const may = (what?: string) => book.isAdmin(session, what)
+  const may = (what?: string, need: 'mod' | 'admin' = 'mod') => book.isAdmin(session, what, need)
   const denied = () => json({ error: 'not an admin' }, 401)
   const records = env.RECORDS.get(env.RECORDS.idFromName('main')), store = env.REPLAYS.get(env.REPLAYS.idFromName('main')), dir = env.DIRECTORY.get(env.DIRECTORY.idFromName('main'))
   const id = str(parts[3]), ID = /^[0-9a-f]{16}$/
@@ -149,7 +152,7 @@ async function admin(req: Request, env: Env, url: URL, parts: string[]): Promise
       if (body.action === 'ban') { const res = await ask('ban', { id, why: body.value }); if (res.ok) await kick(id, 'banned'); return res }
       if (body.action === 'unban') return ask('unban', { id })
       if (body.action === 'rating') {
-        if (!(await may(`set rating to ${Number(body.value)} for player ${id}`))) return denied()
+        if (!(await may(`set rating to ${Number(body.value)} for player ${id}`, 'admin'))) return denied()
         return json({ ok: (await records.fetch(`https://records/admin/rating?id=${id}&rating=${Number(body.value)}`, { method: 'POST' })).ok })
       }
       if (body.action === 'rename') {
@@ -157,7 +160,7 @@ async function admin(req: Request, env: Env, url: URL, parts: string[]): Promise
         return json({ ok: (await records.fetch(`https://records/admin/rename?id=${id}&name=${encodeURIComponent(str(body.value))}`, { method: 'POST' })).ok })
       }
       if (body.action === 'erase') {
-        if (!(await may(`erased the records of player ${id}`))) return denied()
+        if (!(await may(`erased the records of player ${id}`, 'admin'))) return denied()
         return json({ ok: (await records.fetch(`https://records/forget?id=${id}`, { method: 'POST' })).ok })
       }
       return none()

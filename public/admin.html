@@ -90,9 +90,11 @@ const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.crea
 const when = at => (at ? new Date(at).toLocaleString() : 'never')
 const ago = at => { if (!at) return 'never'; const m = Math.round((Date.now() - at) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' d ago' }
 const cash = n => '$' + Number(n || 0).toLocaleString('en-US')
-const WHY = { 'bad username': 'A username is 3 to 20 letters, digits, dots, dashes or underscores.', short: 'A password needs at least 6 characters, and an admin\'s at least 10.', taken: 'That username is taken.', 'last admin': 'This is the last admin. Make another admin first.', 'not a number': 'That is not a number.', 'that is you': 'You cannot ban yourself.', 'is an admin': 'An admin cannot be banned. Make them a user first.', 'not banned': 'That player is not banned.' }
+const WHY = { 'bad username': 'A username is 3 to 20 letters, digits, dots, dashes or underscores.', short: 'A password needs at least 6 characters, and an admin\'s at least 10.', taken: 'That username is taken.', 'last admin': 'This is the last admin. Make another admin first.', 'not a number': 'That is not a number.', 'that is you': 'You cannot ban yourself.', 'is an admin': 'An admin cannot be banned. Make them a user first.', 'is staff': 'Only an admin can ban a moderator.', 'not an admin': 'Only an admin can do that.', 'not banned': 'That player is not banned.' }
 
 // The session lives in this tab only, unless the game in this browser is already logged in as an admin.
+/** 'admin' or 'mod' once logged in: a moderator is not shown what only an admin can do */
+let staff = ''
 let session = sessionStorage.getItem('shellfall.admin') || ''
 if (!session) { try { session = JSON.parse(localStorage.getItem('shellfall.session') || 'null')?.session || '' } catch { session = '' } }
 
@@ -105,7 +107,8 @@ function say(text, bad = false) {
 
 async function api(path, body) {
   const res = await fetch('/api/admin/' + path, { method: body === undefined ? 'GET' : 'POST', headers: { authorization: 'Bearer ' + session, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
-  if (res.status === 401) { signOut(); throw new Error('Log in as an admin.') }
+  // a moderator asking for an admin's thing is told so; anyone else is sent to log in
+  if (res.status === 401) { if (staff === 'mod') throw new Error(WHY['not an admin']); signOut(); throw new Error('Log in as an admin.') }
   const got = await res.json().catch(() => ({}))
   if (!res.ok || got.ok === false) throw new Error(WHY[got.why] || got.why || got.error || 'That did not work.')
   return got
@@ -142,11 +145,13 @@ function table(heads, rows, empty) {
 }
 const td = (v, cls = '') => el('td', { className: cls }, v)
 const btn = (text, onclick, cls = 'small') => el('button', { type: 'button', className: cls, textContent: text, onclick })
+/** a button only an admin is shown */
+const adm = (...args) => (staff === 'admin' ? btn(...args) : null)
 
 const TABS = {
   Overview: async () => {
     const o = await api('overview')
-    $('who').textContent = 'Logged in as ' + o.me
+    $('who').textContent = 'Logged in as ' + o.me + (o.role === 'mod' ? ' (moderator)' : '')
     const tile = (n, label) => el('div', { className: 'tile' }, el('b', { textContent: n }), el('span', { textContent: label }))
     return [
       el('h3', { textContent: 'Right now' }), el('div', { className: 'tiles' }, tile(o.rooms.live, 'rooms in use'), tile(o.rooms.playing, 'matches under way'), tile(o.rooms.people, 'people in rooms'), tile(o.maps.reported, 'reported maps to look at')),
@@ -161,25 +166,25 @@ const TABS = {
     const find = el('input', { type: 'search', placeholder: 'Search by username or id', value: TABS.Accounts.q || '' })
     const { accounts } = await api('accounts?q=' + encodeURIComponent(TABS.Accounts.q || ''))
     const create = async () => {
-      const a = await ask('New account', [{ name: 'username', label: 'Username (3 to 20: letters, digits, . - _)', max: 20, min: 3 }, { name: 'password', label: 'Password (at least 6). Give it to the player yourself.', value: randomPassword(), max: 128, min: 6 }, { name: 'role', label: 'Role', options: ['user', 'admin'], value: 'user' }], 'Create account')
+      const a = await ask('New account', [{ name: 'username', label: 'Username (3 to 20: letters, digits, . - _)', max: 20, min: 3 }, { name: 'password', label: 'Password (at least 6). Give it to the player yourself.', value: randomPassword(), max: 128, min: 6 }, { name: 'role', label: 'Role (a moderator bans, mutes and closes rooms; an admin does everything)', options: ['user', 'mod', 'admin'], value: 'user' }], 'Create account')
       if (a) act('accounts', a, 'Account ' + a.username + ' created. Password: ' + a.password)
     }
     const change = (a, action, value, done) => act('accounts/' + a.id, { action, value }, done)
     const rows = accounts.map(a => el('tr', {},
-      td([el('strong', { textContent: a.username }), a.role === 'admin' && el('span', { className: 'tag gold', textContent: 'admin' }), a.disabled && el('span', { className: 'tag bad', textContent: 'off' }), a.banned && el('span', { className: 'tag bad', textContent: 'banned' })]),
+      td([el('strong', { textContent: a.username }), a.role !== 'user' && el('span', { className: 'tag gold', textContent: a.role === 'mod' ? 'moderator' : 'admin' }), a.disabled && el('span', { className: 'tag bad', textContent: 'off' }), a.banned && el('span', { className: 'tag bad', textContent: 'banned' })]),
       td(el('code', { textContent: a.id })), td(cash(a.bank), 'num'), td(ago(a.lastLogin)), td(String(a.sessions), 'num'), td(a.savedAt ? ago(a.savedAt) : 'never'), td(new Date(a.created).toLocaleDateString()),
       td([
-        btn('Password', async () => { const r = await ask('New password for ' + a.username, [{ name: 'value', label: 'Password (at least 6). Every device is logged out.', value: randomPassword(), max: 128, min: 6 }]); if (r) change(a, 'password', r.value, 'Password for ' + a.username + ' is now: ' + r.value) }),
-        btn('Bank', async () => { const r = await ask('Bank of ' + a.username, [{ name: 'value', label: 'Money', type: 'number', value: a.bank }]); if (r) change(a, 'bank', Number(r.value), 'Bank set.') }),
-        btn(a.role === 'admin' ? 'Make user' : 'Make admin', async () => { if (await sure((a.role === 'admin' ? 'Take admin rights from ' : 'Give admin rights to ') + a.username + '?', 'Yes')) change(a, 'role', a.role === 'admin' ? 'user' : 'admin', 'Role changed.') }),
-        btn(a.disabled ? 'Switch on' : 'Switch off', () => change(a, a.disabled ? 'enable' : 'disable', null, a.disabled ? 'Account switched on.' : 'Account switched off and logged out.')),
-        btn('Log out', () => change(a, 'signout', null, a.username + ' is logged out everywhere.')),
-        btn('Progress', async () => { try { const { data } = await api('accounts/' + a.id + '/progress'); showProgress(a, data) } catch (e) { say(e.message, true) } }),
+        adm('Password', async () => { const r = await ask('New password for ' + a.username, [{ name: 'value', label: 'Password (at least 6). Every device is logged out.', value: randomPassword(), max: 128, min: 6 }]); if (r) change(a, 'password', r.value, 'Password for ' + a.username + ' is now: ' + r.value) }),
+        adm('Bank', async () => { const r = await ask('Bank of ' + a.username, [{ name: 'value', label: 'Money', type: 'number', value: a.bank }]); if (r) change(a, 'bank', Number(r.value), 'Bank set.') }),
+        adm('Role', async () => { const r = await ask('Role of ' + a.username, [{ name: 'value', label: 'Role', options: ['user', 'mod', 'admin'], value: a.role }]); if (r && r.value !== a.role) change(a, 'role', r.value, 'Role changed.') }),
+        adm(a.disabled ? 'Switch on' : 'Switch off', () => change(a, a.disabled ? 'enable' : 'disable', null, a.disabled ? 'Account switched on.' : 'Account switched off and logged out.')),
+        adm('Log out', () => change(a, 'signout', null, a.username + ' is logged out everywhere.')),
+        adm('Progress', async () => { try { const { data } = await api('accounts/' + a.id + '/progress'); showProgress(a, data) } catch (e) { say(e.message, true) } }),
         a.banned ? btn('Lift ban', () => act('players/' + a.id, { action: 'unban' }, 'Ban lifted.')) : btn('Ban', async () => { const r = await ask('Ban ' + a.username + '?', [{ name: 'value', label: 'Why (for your own notes)', required: false }], 'Ban', true); if (r) act('players/' + a.id, { action: 'ban', value: r.value }, a.username + ' is banned.') }, 'small stop'),
-        btn('Delete', async () => { if (await sure('Delete ' + a.username + ' for good? Their money, saved progress and records go too.', 'Delete account')) change(a, 'delete', null, 'Account deleted.') }, 'small stop'),
+        adm('Delete', async () => { if (await sure('Delete ' + a.username + ' for good? Their money, saved progress and records go too.', 'Delete account')) change(a, 'delete', null, 'Account deleted.') }, 'small stop'),
       ], 'acts')))
     return [
-      el('form', { className: 'bar', onsubmit: e => { e.preventDefault(); TABS.Accounts.q = find.value; show('Accounts') } }, el('label', { className: 'grow' }, 'Find', find), el('button', { textContent: 'Search' }), btn('New account', create, 'go')),
+      el('form', { className: 'bar', onsubmit: e => { e.preventDefault(); TABS.Accounts.q = find.value; show('Accounts') } }, el('label', { className: 'grow' }, 'Find', find), el('button', { textContent: 'Search' }), adm('New account', create, 'go')),
       table(['Username', 'Id', '#Bank', 'Last login', '#Devices', 'Progress saved', 'Created', 'Actions'], rows, 'No accounts yet. Make the first with "New account": there is no way for players to sign up themselves.'),
     ]
   },
@@ -192,10 +197,10 @@ const TABS = {
       td([el('strong', { textContent: p.name }), p.username ? el('span', { className: 'tag good', textContent: 'account ' + p.username }) : el('span', { className: 'tag', textContent: 'guest' }), p.banned && el('span', { className: 'tag bad', textContent: 'banned' })]),
       td(el('code', { textContent: p.id })), td(String(p.rating), 'num'), td(String(p.played), 'num'), td(String(p.won), 'num'), td(String(p.ranked), 'num'), td(ago(p.seen)),
       td([
-        btn('Rating', async () => { const r = await ask('Rating of ' + p.name, [{ name: 'value', label: 'Rating (1000 is where everyone starts)', type: 'number', value: p.rating }]); if (r) on(p, 'rating', Number(r.value), 'Rating set.') }),
+        adm('Rating', async () => { const r = await ask('Rating of ' + p.name, [{ name: 'value', label: 'Rating (1000 is where everyone starts)', type: 'number', value: p.rating }]); if (r) on(p, 'rating', Number(r.value), 'Rating set.') }),
         btn('Rename', async () => { const r = await ask('Name shown for ' + p.name, [{ name: 'value', label: 'Name on the tables', value: p.name, max: 24 }]); if (r) on(p, 'rename', r.value, 'Renamed on the tables.') }),
         p.banned ? btn('Lift ban', () => on(p, 'unban', null, 'Ban lifted.')) : btn('Ban', async () => { const r = await ask('Ban ' + p.name + '?', [{ name: 'value', label: 'Why (for your own notes)', required: false }], 'Ban', true); if (r) on(p, 'ban', r.value, p.name + ' is banned.') }, 'small stop'),
-        btn('Erase records', async () => { if (await sure('Erase the rating, table entries and name of ' + p.name + '? This cannot be undone.', 'Erase')) on(p, 'erase', null, 'Records erased.') }, 'small stop'),
+        adm('Erase records', async () => { if (await sure('Erase the rating, table entries and name of ' + p.name + '? This cannot be undone.', 'Erase')) on(p, 'erase', null, 'Records erased.') }, 'small stop'),
       ], 'acts')))
     const banRows = bans.map(b => el('tr', {}, td([el('code', { textContent: b.id }), b.username && el('span', { className: 'tag', textContent: b.username })]), td(b.why || '-', 'words'), td(b.by), td(when(b.at)), td(btn('Lift ban', () => act('players/' + b.id, { action: 'unban' }, 'Ban lifted.')))))
     return [
@@ -274,6 +279,7 @@ async function drawMap(canvas, code) {
   g.putImageData(img, 0, 0)
 }
 
+const ADMIN_TABS = ['Settings']
 let tab = 'Overview'
 async function show(name) {
   tab = name
@@ -283,14 +289,14 @@ async function show(name) {
 }
 
 function signOut() {
-  session = ''
+  session = ''; staff = ''
   sessionStorage.removeItem('shellfall.admin')
   $('app').hidden = true; $('sign').hidden = false
 }
 async function enter() {
-  try { await api('overview') } catch { return signOut() }
+  try { staff = (await api('overview')).role } catch { return signOut() }
   $('sign').hidden = true; $('app').hidden = false
-  $('tabs').replaceChildren(...Object.keys(TABS).map(name => el('button', { type: 'button', role: 'tab', textContent: name, onclick: () => show(name) })))
+  $('tabs').replaceChildren(...Object.keys(TABS).filter(name => staff === 'admin' || !ADMIN_TABS.includes(name)).map(name => el('button', { type: 'button', role: 'tab', textContent: name, onclick: () => show(name) })))
   show('Overview')
 }
 $('sign').onsubmit = async e => {
@@ -300,7 +306,7 @@ $('sign').onsubmit = async e => {
     const res = await fetch('/api/account/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: $('user').value.trim(), password: $('pass').value }) })
     const got = await res.json().catch(() => ({}))
     if (!got.ok) { $('signsay').textContent = res.status === 429 ? 'Too many tries. Wait an hour.' : got.why === 'locked' ? 'Too many wrong tries. Wait 15 minutes.' : got.why === 'disabled' ? 'This account is switched off.' : 'That username or password is not right.'; return }
-    if (got.account.role !== 'admin') { $('signsay').textContent = 'That account is not an admin.'; fetch('/api/account/logout', { method: 'POST', headers: { authorization: 'Bearer ' + got.session } }); return }
+    if (got.account.role === 'user') { $('signsay').textContent = 'That account is not an admin or a moderator.'; fetch('/api/account/logout', { method: 'POST', headers: { authorization: 'Bearer ' + got.session } }); return }
     session = got.session
     sessionStorage.setItem('shellfall.admin', session)
     $('pass').value = ''
