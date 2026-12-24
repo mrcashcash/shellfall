@@ -18,6 +18,8 @@ export class Builder {
   lights: [number, number, number][] = []
   /** antenna rods, which are drawn apart from the rest because they bend */
   whips: { at: [number, number, number]; h: number; lean: number }[] = []
+  /** while set, parts added belong to a wheel that turns about this point (x, y) with this radius */
+  axle: [number, number, number] | null = null
 
   add(geo: THREE.BufferGeometry, mat: Mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0): this {
     m4.compose(v3.set(x, y, z), q.setFromEuler(e.set(rx, ry, rz)), one)
@@ -44,7 +46,10 @@ export class Builder {
     }
     g.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
     if (!g.attributes.edge) g.setAttribute('edge', new THREE.BufferAttribute(new Float32Array(p.count), 1))
-    for (const name of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'edge'].includes(name)) g.deleteAttribute(name)
+    const axle = new Float32Array(p.count * 3)
+    if (this.axle) for (let i = 0; i < p.count; i++) axle.set(this.axle, i * 3)
+    g.setAttribute('axle', new THREE.BufferAttribute(axle, 3))
+    for (const name of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'edge', 'axle'].includes(name)) g.deleteAttribute(name)
     const list = this.parts.get(mat) ?? []
     list.push(g)
     this.parts.set(mat, list)
@@ -117,6 +122,7 @@ export const torus = (r: number, tube: number, axis: 'x' | 'y' | 'z' = 'y', arc 
 
 /** A road wheel or tyre with hub, rim and bolts, axle along z. */
 export function wheel(b: Builder, x: number, y: number, z: number, r: number, w: number, tyre: boolean, side: number): void {
+  b.axle = [x, y, r]
   if (tyre) {
     b.add(rod(r, r, w, 'z', 20), 'rubber', x, y, z)
     b.add(torus(r - 0.03, 0.07, 'z'), 'rubber', x, y, z - w * 0.32)
@@ -137,6 +143,21 @@ export function wheel(b: Builder, x: number, y: number, z: number, r: number, w:
   for (let i = 0; i < bolts; i++) {
     const a = (i / bolts) * Math.PI * 2
     b.add(rod(0.03, 0.03, 0.06, 'z', 6), 'bright', x + Math.cos(a) * r * 0.36, y + Math.sin(a) * r * 0.36, z + side * (w / 2 + 0.05))
+  }
+  b.axle = null
+}
+
+/** Makes a material turn the wheels drawn with it: `roll` is how far the vehicle has driven, in its own units. */
+export function turning(mat: THREE.Material, roll: { value: number }): void {
+  const before = mat.onBeforeCompile, key = mat.customProgramCacheKey()
+  mat.customProgramCacheKey = () => key + '+wheels'
+  mat.onBeforeCompile = (shader, renderer) => {
+    before.call(mat, shader, renderer)
+    shader.uniforms.uRoll = roll
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec3 axle; uniform float uRoll;\nvec2 rolled( vec2 p ) { float a = - uRoll / axle.z, c = cos( a ), s = sin( a ); return vec2( c * p.x - s * p.y, s * p.x + c * p.y ); }')
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nif ( axle.z > 0.0 ) objectNormal.xy = rolled( objectNormal.xy );')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nif ( axle.z > 0.0 ) transformed.xy = axle.xy + rolled( transformed.xy - axle.xy );')
   }
 }
 

@@ -27,6 +27,8 @@ export interface Effects {
   debris(pos: Vec3, color: number): void
   /** a tree coming apart */
   splinter(x: number, y: number, z: number): void
+  /** a breath of engine exhaust; `hard` when the engine is working */
+  exhaust(x: number, y: number, z: number, hard: boolean): void
   /** one wisp from something still burning: call it now and then */
   smoulder(x: number, y: number, z: number, flame: boolean): void
   /** floating text such as damage numbers */
@@ -158,6 +160,10 @@ export function createEffects(stage: Stage, ground: (x: number, z: number) => nu
       blastWith(kit, pos, r, kind)
       if (!still.matches) stage.shock(pos, r)
       lastBlast = { x: pos.x, z: pos.z, at: clock }
+    },
+    exhaust(x, y, z, hard) {
+      if (low && Math.random() < 0.5) return
+      puffs.add({ x, y, z, vx: rnd(-0.4, 0.4), vy: rnd(0.8, hard ? 2.6 : 1.5), vz: rnd(-0.4, 0.4), s0: 0.2, s1: rnd(0.8, hard ? 1.9 : 1.2), life: rnd(0.9, hard ? 2.2 : 1.5), c: col.setScalar(hard ? rnd(0.1, 0.2) : rnd(0.28, 0.4)), op: hard ? 0.34 : 0.16, grav: -0.3, drag: 1.1, rise: 0.2 })
     },
     smoulder(x, y, z, flame) {
       puffs.add({ x, y, z, vx: rnd(-0.3, 0.3), vy: rnd(1.6, 3), vz: rnd(-0.3, 0.3), s0: 0.35, s1: rnd(1.2, 2.1), life: rnd(2, 3.8), c: col.setScalar(rnd(0.05, 0.13)), op: 0.6, grav: -0.35, drag: 0.6, rise: 0.3 })

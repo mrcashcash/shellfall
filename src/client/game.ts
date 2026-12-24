@@ -1050,6 +1050,8 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     for (const o of fieldObjs) if (o.userData.ring) (o.userData.ring as THREE.Mesh).scale.setScalar(1 + 0.25 * Math.sin(time * 3))
     for (const [id, u] of units) {
       u.model.update(dt, time)
+      const fume = u.model.exhaust(dt)
+      if (fume) fx.exhaust(fume.x, fume.y, fume.z, fume.hard)
       const puff = u.model.smoke(dt)
       if (puff) fx.smoulder(puff.x, puff.y, puff.z, puff.flame)
       if (u.fall) {

@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { ShellKind } from '../../shared/types'
-import { Builder, box, rbox, rod, torus, type Mat } from './build'
+import { Builder, box, rbox, rod, torus, turning, type Mat } from './build'
 import { paintTextures, tileNoise } from './textures'
 import { VEHICLES } from './vehicles'
 import { gearPart, topPart, type Space } from './parts'
@@ -47,6 +47,8 @@ export interface TankModel {
   setDamage(level: number): void
   /** burnt out: blackened, slumped, no label. `blown` throws the turret off now; without it, it already lies there */
   setWreck(on: boolean, blown?: boolean): void
+  /** where the engine is breathing out just now, or null; call it once a frame. `hard` while it is driving */
+  exhaust(dt: number): { x: number; y: number; z: number; hard: boolean } | null
   /** a place that is smoking just now, or null; call it once a frame */
   smoke(dt: number): { x: number; y: number; z: number; flame: boolean } | null
   update(dt: number, time: number): void
@@ -449,7 +451,11 @@ export function buildTank(body: number, color: number, paintScheme = 0, world: T
   const paint = mats.paint as THREE.MeshStandardMaterial, duct = mats.duct as THREE.MeshStandardMaterial, lampMat = mats.lamp as THREE.MeshStandardMaterial, beacon = mats.beacon as THREE.MeshStandardMaterial
   const tint = new THREE.Color(color), group = new THREE.Group()
   const v = VEHICLES[kind]()
-  const hull = v.hull.build(mats), turret = v.turret.build(mats), gun = v.gun.build(mats)
+  // the hull gets materials of its own where it has wheels, so that each tank turns only its own
+  const roll = { value: 0 }
+  const hullMats = { ...mats, steel: mats.steel.clone(), rubber: mats.rubber.clone(), bright: mats.bright.clone() }
+  for (const m of [hullMats.steel, hullMats.rubber, hullMats.bright, mats.paint]) turning(m, roll)
+  const hull = v.hull.build(hullMats), turret = v.turret.build(mats), gun = v.gun.build(mats)
   // the player's own fittings, measured against the bare hull and turret so they sit right on every body
   const top = parts.top ?? 0, gear = parts.gear ?? 0
   const space = (o: THREE.Object3D): Space => { const b = new THREE.Box3().setFromObject(o); return { min: b.min.toArray(), max: b.max.toArray() } }
@@ -574,7 +580,7 @@ export function buildTank(body: number, color: number, paintScheme = 0, world: T
   // the hull's own direction, which follows the way it drives
   let nose = 0, wantNose = 0, pace = 0, stride = 0
   let kick = 0, slide = 0, rx = 0, rz = 0, vrx = 0, vrz = 0, clock = seed, wreckAge = 99, groundAge = 9
-  let puffIn = 0, sparkIn = 2
+  let puffIn = 0, sparkIn = 2, fumeIn = Math.random()
   const last = new THREE.Vector3(NaN), underAt = new THREE.Vector3(NaN)
   const tilt = new THREE.Quaternion(), goal = new THREE.Quaternion(), q = new THREE.Quaternion(), a3 = new THREE.Vector3(), b3 = new THREE.Vector3(), aim3 = new THREE.Vector3()
   const ground = world.ground ?? null
@@ -685,6 +691,16 @@ export function buildTank(body: number, color: number, paintScheme = 0, world: T
         damage = 0
       }
     },
+    exhaust(dt) {
+      if (!group.visible || hidden || wreck || kind === 2 || chute.visible) return null
+      const hard = pace > 0.6
+      fumeIn -= dt * (hard ? 11 : 1.6)
+      if (fumeIn > 0) return null
+      fumeIn = 0.7 + Math.random() * 0.6
+      a3.set(...v.vents[Math.random() < 0.5 ? 0 : 1])
+      rock.localToWorld(a3)
+      return { x: a3.x, y: a3.y, z: a3.z, hard }
+    },
     smoke(dt) {
       if (!group.visible || (hidden && !wreck)) return null
       const stage = damageStage(damage), early = wreck && wreckAge < 6
@@ -718,6 +734,8 @@ export function buildTank(body: number, color: number, paintScheme = 0, world: T
       const moved = before - shift.position.length()
       pace += ((dt > 0 ? moved / dt : 0) - pace) * (1 - Math.exp(-dt * 8))
       stride += moved
+      // wheels turn the way it is going: forward when the picture is catching up along the nose
+      roll.value += moved / SCALE * (shift.position.x * Math.cos(nose) + shift.position.z * Math.sin(nose) > 0 ? -1 : 1)
       const rolling = Math.min(1, pace / 5)
       nose = easeAngle(nose, wantNose, 1 - Math.exp(-dt * (1.5 + rolling * 6)))
 
@@ -867,7 +885,7 @@ export function buildTank(body: number, color: number, paintScheme = 0, world: T
     },
     dispose() {
       group.traverse(o => { const g = (o as THREE.Mesh).geometry; if (g && g !== hexGeo && g !== beamGeo) g.dispose() })
-      for (const m of [mats.paint, mats.duct, mats.beacon, mats.lamp, under.material, shieldMat, pit.material as THREE.Material, canopy.material as THREE.Material]) m.dispose()
+      for (const m of [hullMats.steel, hullMats.rubber, hullMats.bright, mats.paint, mats.duct, mats.beacon, mats.lamp, under.material, shieldMat, pit.material as THREE.Material, canopy.material as THREE.Material]) m.dispose()
       sparks.dispose()
       spot?.dispose()
       label.sprite.material.map?.dispose()
