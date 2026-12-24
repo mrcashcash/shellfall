@@ -1,3 +1,4 @@
+import { confirmBox } from './dialog'
 import { MEDALS } from '../../shared/achievements'
 import { MAX_LEVEL, levelShare } from '../../shared/level'
 import { account } from '../account'
@@ -15,6 +16,8 @@ export interface Me {
   xp: number; level: number; into: number; need: number
   met: { id: string; name: string; games: number; last: number }[]
 }
+
+interface Friends { account: boolean; friends: { id: string; name: string }[]; asked: { id: string; name: string }[]; asking: { id: string; name: string }[]; canAdd: string[] }
 
 /** Asks the server who this player is to it: level, record and the people they have played with. Null when it cannot be reached. */
 export async function fetchMe(): Promise<Me | null> {
@@ -52,6 +55,36 @@ export function profileScreen(act: { back(): void; invite(): void }): HTMLElemen
   void fetchMe().then(me => {
     if (!me) { body.replaceChildren(h('p', { class: 'note' }, t('profile.failed'))); return }
     const stat = (label: string, value: string) => h('li', null, h('strong', null, value), h('span', null, label))
+    // friends are for accounts: the lists, and who among the people played with can be asked
+    const friends = h('div', { class: 'friends' })
+    const canAdd = new Set<string>()
+    const metList = h('div', null)
+    const drawMet = () => metList.replaceChildren(me.met.length
+      ? h('ul', { class: 'met' }, me.met.map(m => h('li', null, h('bdi', null, nm(m.name)), h('small', null, t('profile.met.games', { n: m.games })),
+          canAdd.has(m.id) && h('button', { type: 'button', class: 'quiet', onclick: () => void ask({ add: m.id }) }, t('profile.friends.add')),
+          h('button', { type: 'button', class: 'quiet', onclick: () => act.invite() }, t('profile.invite')))))
+      : h('p', { class: 'note' }, t('profile.met.none')))
+    async function ask(change: { add?: string; remove?: string } = {}): Promise<void> {
+      if (!who) return
+      let got: Friends | null = null
+      try {
+        const res = await fetch('/api/friends', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...auth(), ...change, known: me!.met.map(m => m.id) }) })
+        got = res.ok ? ((await res.json()) as Friends) : null
+      } catch { got = null }
+      if (!got) return
+      canAdd.clear()
+      for (const id of got.canAdd) canAdd.add(id)
+      const row = (f: { id: string; name: string }, ...tail: (Node | string | false)[]) => h('li', null, h('bdi', null, f.name), ...tail)
+      friends.replaceChildren(h('h2', null, t('profile.friends')),
+        got.friends.length + got.asking.length + got.asked.length === 0 ? h('p', { class: 'note' }, t('profile.friends.none')) : h('ul', { class: 'met' },
+          got.asking.map(f => h('li', null, h('bdi', null, t('profile.friends.asking', { name: f.name })), h('button', { type: 'button', class: 'primary', onclick: () => void ask({ add: f.id }) }, t('profile.friends.accept')))),
+          got.friends.map(f => row(f, h('button', { type: 'button', class: 'quiet', onclick: () => act.invite() }, t('profile.invite')),
+            h('button', { type: 'button', class: 'link', onclick: async () => { if (await confirmBox(t('profile.friends.remove.confirm', { name: f.name }), t('profile.friends.remove'), { danger: true })) void ask({ remove: f.id }) } }, t('profile.friends.remove')))),
+          got.asked.map(f => row(f, h('small', null, t('profile.friends.asked')), h('button', { type: 'button', class: 'link', onclick: () => void ask({ remove: f.id }) }, t('profile.friends.remove'))))))
+      drawMet()
+    }
+    drawMet()
+    void ask()
     body.replaceChildren(
       levelBar(me),
       h('ul', { class: 'stats' },
@@ -60,11 +93,9 @@ export function profileScreen(act: { back(): void; invite(): void }): HTMLElemen
       h('p', { class: 'note' }, nextLook() ?? t('profile.allOpen')),
       h('h2', null, t('home.medals', { won: got.filter(id => MEDALS.some(k => k.id === id)).length, total: MEDALS.length })),
       medalGrid(got),
+      friends,
       h('h2', null, t('profile.met')),
-      me.met.length
-        ? h('ul', { class: 'met' }, me.met.map(m => h('li', null, h('bdi', null, nm(m.name)), h('small', null, t('profile.met.games', { n: m.games })),
-            h('button', { type: 'button', class: 'quiet', onclick: () => act.invite() }, t('profile.invite')))))
-        : h('p', { class: 'note' }, t('profile.met.none')),
+      metList,
     )
   })
   return h('aside', { class: 'side profile', 'aria-label': t('home.profile.title') },

@@ -1,3 +1,4 @@
+import { friendLists, mayAdd } from '../shared/friends'
 import { levelOf } from '../shared/level'
 import { MAP_CHARS, mapName } from '../shared/custommap'
 import { publicName } from './core'
@@ -321,6 +322,33 @@ export default {
       // someone who has not finished a match yet has no page in the books: they stand at the start
       const me = profile.ok ? ((await profile.json()) as Record<string, unknown>) : { id, name: '', rating: null, played: 0, won: 0, rank: null, matches: [], xp: 0, ...levelOf(0) }
       return Response.json({ ...me, met: ((await met.json()) as { rows: unknown[] }).rows })
+    }
+
+    // friends, for accounts: the lists of the one asking, and asking for or letting go of another account
+    if (parts[0] === 'api' && parts[1] === 'friends' && parts.length === 2 && req.method === 'POST') {
+      const body = (await bodyOf(req)) as { token?: unknown; session?: unknown; add?: unknown; remove?: unknown; known?: unknown } | null
+      const id = await whoIs(env, body)
+      if (!id) return Response.json({ error: 'bad request' }, { status: 400 })
+      const books = env.RECORDS.get(env.RECORDS.idFromName('main'))
+      const lists = async () => (await (await books.fetch(`https://records/friends?id=${id}`)).json()) as { mine: string[]; theirs: string[] }
+      const other = typeof body?.add === 'string' ? body.add : typeof body?.remove === 'string' ? body.remove : null
+      if (other !== null) {
+        if (!(await allowed(env, req, 'friends', 120))) return Response.json({ error: 'too many, try later' }, { status: 429 })
+        // names come from the account book and from nowhere else: an id it does not know is a guest
+        const names = await accounts(env).usernames([id, other])
+        if (typeof body?.add === 'string') {
+          const why = mayAdd(id, other, names, (await lists()).mine.length)
+          if (why) return Response.json({ error: why }, { status: 400 })
+          await books.fetch(`https://records/friends?id=${id}&other=${other}&op=add`, { method: 'POST' })
+        } else if (/^[0-9a-f]{16}$/.test(other) && id in names) await books.fetch(`https://records/friends?id=${id}&other=${other}&op=remove`, { method: 'POST' })
+      }
+      const got = await lists(), sorted = friendLists(got.mine, got.theirs)
+      // `known` is the people the page is showing (those played with): the answer says which of them are accounts, and so can be asked
+      const known = Array.isArray(body?.known) ? (body.known as unknown[]).filter((k): k is string => typeof k === 'string' && /^[0-9a-f]{16}$/.test(k)).slice(0, 40) : []
+      const names = await accounts(env).usernames([...new Set([id, ...sorted.friends, ...sorted.asked, ...sorted.asking, ...known])].slice(0, 200))
+      // nothing but an id and a username ever leaves here; an account that is gone drops off every list
+      const named = (ids: string[]) => ids.filter(k => k in names).map(k => ({ id: k, name: names[k] }))
+      return Response.json({ account: id in names, friends: named(sorted.friends), asked: named(sorted.asked), asking: named(sorted.asking), canAdd: known.filter(k => k in names && k !== id && !got.mine.includes(k)) })
     }
 
     // tournaments: make one, sign up, start it (the host), or look at the draw

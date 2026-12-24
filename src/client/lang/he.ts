@@ -865,4 +865,12 @@ export const he: Record<keyof typeof en, string> = {
   "tip.shop.buy": "פעם ראשונה כאן? קנה פגז אחד שאתה יכול להרשות לעצמך, ואז לחץ מוכן.",
   "tip.pick": "יש לך פגז חדש. בחר אותו ברשימת הפגזים.",
   "tip.special": "עכשיו ירה אותו. כל פגז מתנהג אחרת: השורה מתחת לרשימה מסבירה איך.",
+  "profile.friends": "חברים",
+  "profile.friends.none": "אין עדיין חברים. הוסף מישהו ששיחקת איתו: הוא הופך לחבר כשהוא מוסיף אותך בחזרה.",
+  "profile.friends.asking": "{name} רוצה להיות חבר",
+  "profile.friends.asked": "נשלחה בקשה",
+  "profile.friends.add": "הוסף חבר",
+  "profile.friends.accept": "אשר",
+  "profile.friends.remove": "הסר",
+  "profile.friends.remove.confirm": "להסיר את {name} מהחברים שלך?",
 }

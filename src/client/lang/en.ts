@@ -716,4 +716,12 @@ export const en = {
   "tip.shop.buy": "First time here? Buy one shell you can afford, then press Ready.",
   "tip.pick": "You own a new shell. Choose it in the list of shells.",
   "tip.special": "Now fire it. Each shell behaves differently: the line under the list says how.",
+  "profile.friends": "Friends",
+  "profile.friends.none": "No friends yet. Add someone you have played with: they become a friend when they add you back.",
+  "profile.friends.asking": "{name} wants to be friends",
+  "profile.friends.asked": "asked",
+  "profile.friends.add": "Add friend",
+  "profile.friends.accept": "Accept",
+  "profile.friends.remove": "Remove",
+  "profile.friends.remove.confirm": "Remove {name} from your friends?",
 }

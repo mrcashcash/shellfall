@@ -28,6 +28,7 @@ export class Records extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS seats (id TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (id, n));
       CREATE TABLE IF NOT EXISTS progress (id TEXT PRIMARY KEY, xp INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS friends (id TEXT NOT NULL, other TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (id, other));
       CREATE TABLE IF NOT EXISTS met (id TEXT NOT NULL, other TEXT NOT NULL, name TEXT NOT NULL, games INTEGER NOT NULL DEFAULT 0, last INTEGER NOT NULL, PRIMARY KEY (id, other));
       CREATE INDEX IF NOT EXISTS players_rating ON players (rating DESC);
     `)
@@ -70,6 +71,21 @@ export class Records extends DurableObject<Env> {
       const above = this.sql.exec('SELECT COUNT(*) AS c FROM players WHERE ranked > 0 AND rating > ?', me.rating).one().c as number
       const xp = this.xpOf(id, me.played as number, me.won as number)
       return Response.json({ ...me, rank: (me.ranked as number) > 0 ? above + 1 : null, matches, xp, ...levelOf(xp) })
+    }
+    // friends: who this account asked for, and who asked for it. The Worker has checked who is asking and that both are accounts.
+    if (req.method === 'GET' && url.pathname === '/friends') {
+      const id = q.get('id') ?? ''
+      if (!ID.test(id)) return Response.json({ mine: [], theirs: [] })
+      const col = (sql: string) => this.sql.exec(sql, id).toArray().map(r => r.x as string)
+      return Response.json({ mine: col('SELECT other AS x FROM friends WHERE id = ? ORDER BY since'), theirs: col('SELECT id AS x FROM friends WHERE other = ? ORDER BY since') })
+    }
+    if (req.method === 'POST' && url.pathname === '/friends') {
+      const id = q.get('id') ?? '', other = q.get('other') ?? ''
+      if (!ID.test(id) || !ID.test(other) || id === other) return new Response('bad id', { status: 400 })
+      if (q.get('op') === 'add') this.sql.exec('INSERT OR IGNORE INTO friends (id, other, since) VALUES (?, ?, ?)', id, other, Date.now())
+      // taking someone off undoes it for both, so nobody is left asking for someone who has let them go
+      else this.sql.exec('DELETE FROM friends WHERE (id = ? AND other = ?) OR (id = ? AND other = ?)', id, other, other, id)
+      return new Response('ok')
     }
     // the people this player has met: the Worker asks only for the one who is asking
     if (req.method === 'GET' && url.pathname === '/met') {
@@ -117,6 +133,7 @@ export class Records extends DurableObject<Env> {
         for (const table of ['players', 'weekly', 'season', 'daily', 'seats', 'progress', 'met']) this.sql.exec(`DELETE FROM ${table} WHERE id = ?`, id)
         // nor do the people they met keep them on their lists
         this.sql.exec('DELETE FROM met WHERE other = ?', id)
+        this.sql.exec('DELETE FROM friends WHERE id = ? OR other = ?', id, id)
         // old matches stay for the others who played in them, with this player's name and id taken out
         for (const m of this.sql.exec("SELECT n, players FROM matches WHERE players LIKE ?", `%"${id}"%`).toArray()) {
           const players = (JSON.parse(m.players as string) as { id: string; name: string }[]).map(p => (p.id === id ? { ...p, id: '', name: 'A player' } : p))
