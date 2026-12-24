@@ -141,3 +141,13 @@ describe('open games: people going during the roll-call', () => {
     expect(apply(m, SYSTEM, { a: 'join', id: 'c', name: 'C' }, T0 + 13_000).some(e => e.e === 'reject')).toBe(false)
   })
 })
+
+describe('open games: an answer goes with the seat', () => {
+  it('forgets the answer of someone who left during the roll-call', () => {
+    const m = table('skirmish', 'a', 'b', 'c')
+    tick(m, m.startsAt!)
+    apply(m, 'c', { a: 'here' }, T0 + 61_000)
+    apply(m, SYSTEM, { a: 'leave', id: 'c' }, T0 + 62_000)
+    expect(m.check!.here).toEqual([])
+  })
+})

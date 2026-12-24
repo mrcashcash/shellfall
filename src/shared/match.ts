@@ -1033,6 +1033,8 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       else if (inLobby) {
         if (!p.bot) (m.held ??= {})[p.id] = { color: p.color, body: p.body, team: p.team, host: p.id === m.hostId, at: now }
         m.players = m.players.filter(k => k !== p)
+        // an answer to the roll-call goes with the seat
+        if (m.check) m.check.here = m.check.here.filter(id => id !== p.id)
       }
       else p.connected = false
       // someone who has gone has no say in the next match, and the rest need not wait for them

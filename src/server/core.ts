@@ -112,7 +112,8 @@ export function buildMatchReplay(rec: Recording, m: Match): MatchReplay {
   }
   setup.hostId = as(setup.hostId)
   // an open game's record begins in its roll-call: who had answered goes by the same stand-in ids
-  if (setup.check) setup.check.here = setup.check.here.map(as)
+  // only those still seated: someone who answered and then left is not in the match, and their id is not kept
+  if (setup.check) setup.check.here = setup.check.here.filter(id => alias.has(id)).map(as)
   // the scene picks the clear-weather sky from the first and last letters of the room code: these two give the same sky
   const sky = clearSky(m.code, 0)
   setup.code = 'A' + (['B', 'C', 'D', 'E', 'F', 'G'].find(c => clearSky('A' + c, 0) === sky) ?? 'B')

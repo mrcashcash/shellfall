@@ -333,6 +333,8 @@ export default {
       const was = ((await kept.json()) as { code: string }).code
       if (CODE.test(was) && ((await room(env, was).fetch('https://room/exists').then(r => r.json()).catch(() => null)) as { exists?: boolean } | null)?.exists) return Response.json({ code: was })
       if (!(await roomsOpen(env))) return shut()
+      // a new club room is a new room like any other, and counts against the same hourly number
+      if (!(await allowed(env, req, 'room', 90))) return Response.json({ error: 'too many, try later' }, { status: 429 })
       for (let attempt = 0; attempt < 5; attempt++) {
         const code = randomCode()
         // two members asking at once both make a room; the books keep the first and both are told that one

@@ -141,6 +141,8 @@ export class ClubBook {
     if (!seat) return
     const next = seat.role === 'owner' ? heir(this.seats(seat.club), id) : null
     this.sql.exec('DELETE FROM club_members WHERE id = ?', id)
+    // whoever has gone, by any way out, knows the club room's code: the next member to ask gets a new room
+    this.sql.exec("UPDATE clubs SET room = '' WHERE id = ?", seat.club)
     if (seat.role !== 'owner') return
     if (next) {
       this.sql.exec("UPDATE club_members SET role = 'owner' WHERE id = ?", next)
@@ -216,8 +218,6 @@ export class ClubBook {
     if (!theirs) return fail('not a member', 404)
     if (!mayKick(mine, theirs)) return fail('not allowed', 403)
     this.unseat(target)
-    // whoever was removed knows the club room's code: the next member to ask gets a new room
-    this.sql.exec("UPDATE clubs SET room = '' WHERE id = ?", c.id)
     return ok()
   }
 
