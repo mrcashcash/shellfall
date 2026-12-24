@@ -1,3 +1,59 @@
 /* The one line the walk-through adds to the shop, and the glow on what can be bought. */
 .shop .shop-tip { margin: 0 0 10px; padding: 10px 14px; border-radius: var(--r-s, 9px); background: rgba(255, 200, 87, 0.14); box-shadow: inset 0 0 0 1.5px var(--amber); font-size: 15px; line-height: 1.4; }
 .shop.teaching .goods li:not(.dear) button:not(:disabled) { box-shadow: 0 0 0 2px var(--amber); }
+
+/* The supply stop: a head and a foot that stay put, and between them one shelf at a time. */
+/* one height for every tab, so the window does not jump when the tab changes */
+.panel.shop { padding: 0; gap: 0; overflow: hidden; width: min(1040px, calc(100% - 2 * var(--pad))); height: min(720px, calc(100% - 2 * var(--pad))); }
+.shop > header { align-items: center; padding: 18px 22px 12px; }
+.shop > header h2 { margin: 0; }
+.shop > header .note { margin: 0; }
+.shop .wallet { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; padding: 8px 14px; border-radius: 12px; background: rgba(125, 240, 196, 0.08); border: 1px solid rgba(125, 240, 196, 0.35); }
+.shop .wallet small { font-size: 11px; opacity: 0.7; }
+.shop .wallet .money { font-size: 30px; }
+.shop .shop-tip { margin: 0 22px 10px; }
+.shop .shop-tabs { margin: 0 22px 2px; }
+.shop .shop-tabs button { min-height: 38px; }
+.shop .page { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 6px 22px 20px; display: flex; flex-direction: column; }
+.shop .page h4 { margin: 14px 0 8px; display: flex; align-items: center; gap: 10px; }
+.shop .page h4::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.shop .page .lead { margin: 12px 0 10px; }
+.shop .page-gear .goods, .shop .page-round .recap { margin-top: 14px; }
+.shop .page .recap + button { align-self: flex-start; }
+.shop > footer { position: static; flex: none; margin: 0; padding: 12px 22px 14px; background: rgba(14, 12, 40, 0.6); border-top: 1px solid var(--line); }
+.shop footer .wait { display: flex; flex-direction: column; gap: 5px; min-width: 3.4em; }
+.shop footer .who { display: flex; gap: 4px; }
+.shop footer .who i { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--c); opacity: 0.6; }
+.shop footer .who i.on { background: var(--c); opacity: 1; }
+
+/* the cards: a shorter picture, and a button that states the price or what is missing */
+.shop .goods { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+.shop .goods .shot { height: 112px; }
+.shop .goods li > button { margin-top: 2px; min-height: 40px; font-weight: 700; }
+.shop .goods li:not(.dear) > button:not(:disabled) { background: rgba(255, 200, 87, 0.14); border-color: rgba(255, 200, 87, 0.55); color: var(--amber); }
+.shop .goods li:not(.dear) > button:not(:disabled):hover { background: var(--amber); color: var(--ink); }
+.shop .goods li.dear { opacity: 1; }
+.shop .goods li.dear > :not(button) { opacity: 0.5; }
+.shop .goods li.dear > button { border-style: dashed; color: var(--coral); opacity: 0.9; }
+.shop .goods li.full { border-color: rgba(125, 240, 196, 0.45); }
+.shop .goods .pips { display: flex; align-items: center; gap: 4px; }
+.shop .goods .pips i { width: 18px; height: 6px; border-radius: 3px; background: rgba(243, 234, 216, 0.16); }
+.shop .goods .pips i.on { background: var(--mint); }
+.shop .goods .pips small { margin-inline-start: 6px; font-size: 12px; opacity: 0.65; }
+
+@media (max-width: 700px) {
+  .shop > header { padding: 10px 12px 8px; }
+  .shop > header h2 { font-size: 19px; }
+  .shop .wallet { padding: 4px 10px; }
+  .shop .wallet small { display: none; }
+  .shop .wallet .money { font-size: 22px; }
+  .shop .shop-tabs, .shop .shop-tip { margin-inline: 12px; }
+  .shop .page { padding: 4px 12px 12px; }
+  .shop > footer { padding: 8px 12px 10px; }
+  .shop .goods .shot { height: 58px; }
+  .shop .goods .pips { grid-column: 2; }
+}
+@media (max-height: 520px) {
+  .shop > header { padding: 6px 12px; }
+  .shop > header .note { display: none; }
+}

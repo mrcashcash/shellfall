@@ -906,4 +906,12 @@ export const he: Record<keyof typeof en, string> = {
   "chat.hint": "T פותח, Esc סוגר",
   "chat.toggle.label": "פתח צ'אט",
   "chat.unread": "{n} חדשות",
+  "shop.tab.shells": "פגזים",
+  "shop.tab.upgrades": "שדרוגים",
+  "shop.tab.gear": "ציוד",
+  "shop.tab.round": "הסיבוב האחרון",
+  "shop.short": "חסרים ${n}",
+  "shop.wallet": "הכסף שלך",
+  "shop.pack": "{n} בחבילה",
+  "shop.waiting": "{n} מתוך {total} מוכנים",
 }

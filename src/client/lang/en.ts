@@ -757,4 +757,12 @@ export const en = {
   "chat.hint": "T opens, Esc closes",
   "chat.toggle.label": "Open chat",
   "chat.unread": "{n} new",
+  "shop.tab.shells": "Shells",
+  "shop.tab.upgrades": "Upgrades",
+  "shop.tab.gear": "Gear",
+  "shop.tab.round": "Last round",
+  "shop.short": "Need ${n} more",
+  "shop.wallet": "Your cash",
+  "shop.pack": "{n} in a pack",
+  "shop.waiting": "{n} of {total} ready",
 }
