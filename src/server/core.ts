@@ -1,3 +1,4 @@
+import type { ReportIn } from '../shared/account'
 import { clearSky } from '../shared/sky'
 import { botAim, botBanter, botDrive, botGear } from '../shared/bot'
 import { DEFAULT_RULES, SYSTEM, apply, bankOn, currentPlayerId, minesFor, publicView, rulesOf, type Action, type Effect, type Match } from '../shared/match'
@@ -54,6 +55,10 @@ export interface Transport {
   bank?(changes: { id: string; delta: number; stake?: number }[], match: string, final: boolean): void
   /** tell the operator's list how the room stands, or with null that it is gone */
   track?(live: Live | null): void
+  /** until when this player may not chat or send emotes; 0 or absent if they may */
+  muted?(id: string): number
+  /** one player's complaint about another, for the people who run the game */
+  report?(r: ReportIn): void
 }
 
 type Shot = Extract<Effect, { e: 'shot' }>
@@ -130,6 +135,10 @@ export class RoomCore {
   private rate = new Map<string, { start: number; count: number }>()
   /** when each player last sent an emote; only in memory */
   private emoted = new Map<string, number>()
+  /** the last lines of chat, oldest first, to go with a report; only in memory */
+  private said: string[] = []
+  /** who has reported whom here, so each complaint is made once */
+  private reported = new Set<string>()
 
   /** true once this match's result has been handed on, so it is never counted twice */
   private recorded: boolean
@@ -259,6 +268,12 @@ export class RoomCore {
     for (const p of [...this.match.players]) if (!p.bot && p.bank !== undefined) this.dispatch(this.apply(SYSTEM, { a: 'bank', id: p.id, money: granted[p.id] ?? 0 }, now).filter(e => e.e !== 'reject'), now)
   }
 
+  /** A line to the whole room from the people who run the game. */
+  say(text: string): void {
+    const line = text.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, MAX_CHAT)
+    if (line) this.io.broadcast({ t: 'chat', from: '', name: 'Admin', text: line })
+  }
+
   close(id: string, now: number): void {
     this.rate.delete(id)
     if (!this.match.players.some(p => p.id === id)) return
@@ -274,10 +289,13 @@ export class RoomCore {
     const msg = parse(raw)
     if (!msg) return
     if (msg.t === 'ping') return this.io.send(id, { t: 'pong' })
+    if ((msg.t === 'chat' || msg.t === 'emote') && (this.io.muted?.(id) ?? 0) > now) return this.io.send(id, { t: 'error', why: 'muted' })
     if (msg.t === 'chat') {
       const text = typeof msg.text === 'string' ? msg.text.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, MAX_CHAT) : ''
       if (!text) return
       const me = this.match.players.find(p => p.id === id), name = me?.name ?? 'Spectator'
+      this.said.push(`${name}${msg.team === true ? ' (team)' : ''}: ${text}`)
+      if (this.said.length > 30) this.said.shift()
       // a team line goes to the sender's own side and nobody else; without teams it is an ordinary line
       if (msg.team === true && this.match.config.teams && me?.team !== undefined) {
         for (const p of this.match.players) if (p.team === me.team && !p.bot) this.io.send(p.id, { t: 'chat', from: id, name, text, team: true })
@@ -291,6 +309,14 @@ export class RoomCore {
       if (last !== undefined && now - last < EMOTE_GAP_MS) return
       this.emoted.set(id, now)
       return this.io.broadcast({ t: 'emote', from: id, emote: msg.emote })
+    }
+    if (msg.t === 'report') {
+      const target = this.match.players.find(p => p.id === msg.target && !p.bot), key = `${id}>${String(msg.target)}`
+      if (!target || target.id === id || this.reported.has(key) || this.reported.size >= 40) return
+      this.reported.add(key)
+      const reason = typeof msg.reason === 'string' ? msg.reason.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200) : ''
+      this.io.report?.({ room: this.match.code, by: id, byName: this.match.players.find(p => p.id === id)?.name ?? 'Spectator', target: target.id, targetName: target.name, reason, chat: [...this.said] })
+      return
     }
     if (msg.t === 'act') {
       // a watcher's name is shown to the whole room, so it goes through the same filter as a host's on the public list

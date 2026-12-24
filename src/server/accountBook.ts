@@ -1,4 +1,4 @@
-import { ADMIN_PASSWORD_MIN, DEFAULT_STATUS, MAX_BANK, PASSWORD_MAX, PASSWORD_MIN, SESSION_MS, USERNAME, cleanProgress, isRole, type AccountView, type Progress, type Refusal, type Role, type Status } from '../shared/account'
+import { ADMIN_PASSWORD_MIN, DEFAULT_STATUS, MAX_BANK, PASSWORD_MAX, PASSWORD_MIN, SESSION_MS, USERNAME, cleanProgress, isRole, type AccountView, type Progress, type Refusal, type ReportIn, type Role, type Status } from '../shared/account'
 
 /** One account as it is stored. `key` is the username in lower case: what it is looked up by. */
 export interface Account {
@@ -18,7 +18,11 @@ export interface Account {
 /** One line of an account's bank history: what changed, what the bank then held, and why. */
 export interface BankLine { at: number; delta: number; bank: number; why: string }
 interface Session { account: string; expires: number }
-export interface Ban { id: string; why: string; at: number; by: string }
+/** `until` is when it ends; absent for one that stands until it is lifted. */
+export interface Ban { id: string; why: string; at: number; by: string; until?: number }
+/** Someone who may play but not chat or send emotes, until then. */
+export interface Mute { id: string; why: string; at: number; by: string; until: number }
+export interface Report extends ReportIn { n: number; at: number; /** how it was settled, once it was */ done?: { by: string; at: number; what: string } }
 export interface AuditLine { at: number; by: string; what: string }
 
 /** Where the book keeps its records. Writes are handed over and not waited for; only an account's saved progress is read back. */
@@ -32,7 +36,7 @@ export type LoginResult =
   | { ok: true; session: string; account: AccountView; data: Progress; /** nothing has been saved to this account yet */ fresh: boolean }
   | { ok: false; why: 'wrong' | 'locked' | 'disabled' }
 /** Who a socket turned out to be, or why it is turned away. */
-export type Admit = { ok: true; id: string; /** set for an account: the money it brings */ bank?: number } | { ok: false; why: Refusal }
+export type Admit = { ok: true; id: string; /** set for an account: the money it brings */ bank?: number; /** set while they may not chat: when that ends */ muted?: number } | { ok: false; why: Refusal; until?: number; note?: string }
 export type Done<T = object> = ({ ok: true } & T) | { ok: false; why: string }
 
 const MAX_FAILS = 8
@@ -46,6 +50,9 @@ const WIDE_FAILS = 40
 const MAX_SESSIONS_EACH = 10
 const KEEP_AUDIT = 400
 const KEEP_BANK_LINES = 200
+const KEEP_REPORTS = 200
+/** the longest a timed ban or a mute can be asked for: a year */
+const MAX_HOURS = 24 * 366
 /** as many rounds as the Workers runtime will do */
 const ROUNDS = 100_000
 /** the shortest deployment secret that is accepted as the built-in admin's password */
@@ -85,6 +92,8 @@ export class AccountBook {
   private status: Status = { ...DEFAULT_STATUS }
   private log: AuditLine[] = []
   private ledgers = new Map<string, BankLine[]>()
+  private muted = new Map<string, Mute>()
+  private reports: Report[] = []
   /** wrong passwords, counted for each name tried from each network address: only in memory, and the same for names that do not exist */
   private tries = new Map<string, { fails: number; until: number; at: number }>()
 
@@ -94,6 +103,8 @@ export class AccountBook {
       if (key.startsWith('a:')) { const a = value as Account; this.accounts.set(a.id, a); this.byName.set(a.key, a.id) }
       else if (key.startsWith('s:')) this.sessions.set(key.slice(2), value as Session)
       else if (key.startsWith('b:')) this.banned.set(key.slice(2), value as Ban)
+      else if (key.startsWith('m:')) this.muted.set(key.slice(2), value as Mute)
+      else if (key === 'reports') this.reports = value as Report[]
       else if (key.startsWith('l:')) this.ledgers.set(key.slice(2), value as BankLine[])
       else if (key === 'settings') this.status = { ...DEFAULT_STATUS, ...(value as Partial<Status>) }
       else if (key === 'audit') this.log = value as AuditLine[]
@@ -120,6 +131,22 @@ export class AccountBook {
 
   /** An account's bank history, newest first. */
   ledger(id: string): BankLine[] { return [...(this.ledgers.get(id) ?? [])].reverse() }
+
+  /** The ban on someone, if one stands. One that has run out is taken away here. */
+  private banOf(id: string, now: number): Ban | null {
+    const b = this.banned.get(id)
+    if (!b) return null
+    if (b.until && b.until <= now) { this.banned.delete(id); this.store.delete(`b:${id}`); return null }
+    return b
+  }
+
+  /** When someone's mute ends, or 0 if they may chat. */
+  private mutedUntil(id: string, now: number): number {
+    const m = this.muted.get(id)
+    if (!m) return 0
+    if (m.until <= now) { this.muted.delete(id); this.store.delete(`m:${id}`); return 0 }
+    return m.until
+  }
 
   private endSessions(id: string): void {
     for (const [hash, s] of this.sessions) if (s.account === id) { this.sessions.delete(hash); this.store.delete(`s:${hash}`) }
@@ -183,7 +210,7 @@ export class AccountBook {
       // an unknown name takes as long to refuse as a wrong password
       const right = same(await hashPassword(password, a?.salt ?? '00'.repeat(16)), a?.hash || 'x')
       if (!a || !a.hash || !right) return { ok: false, why: 'wrong' }
-      if (a.disabled || this.banned.has(a.id)) return { ok: false, why: 'disabled' }
+      if (a.disabled || this.banOf(a.id, now)) return { ok: false, why: 'disabled' }
     }
     this.tries.delete(gate)
     const wide = this.tries.get(all)
@@ -205,7 +232,7 @@ export class AccountBook {
   /** The account a session belongs to, if the session is still good and the account still open. A banned account is nobody, admin or not. */
   async who(session: unknown, now: number): Promise<Account | null> {
     const a = await this.holder(session, now)
-    return a && !this.banned.has(a.id) ? a : null
+    return a && !this.banOf(a.id, now) ? a : null
   }
 
   private async holder(session: unknown, now: number): Promise<Account | null> {
@@ -230,7 +257,7 @@ export class AccountBook {
   reserve(room: string, ids: string[], now: number): { bank: Record<string, number>; out: string[] } {
     const bank: Record<string, number> = {}, out: string[] = []
     for (const id of ids.slice(0, 16)) {
-      if (this.banned.has(id)) { out.push(id); continue }
+      if (this.banOf(id, now)) { out.push(id); continue }
       const a = this.accounts.get(id)
       if (!a) continue
       if (a.disabled) { out.push(id); continue }
@@ -268,10 +295,20 @@ export class AccountBook {
     if (session !== undefined && session !== null) {
       const a = await this.holder(session, now)
       if (!a) return { ok: false, why: 'session' }
-      return this.banned.has(a.id) ? { ok: false, why: 'banned' } : { ok: true, id: a.id, bank: this.free(a, now) }
+      return this.turnedAway(a.id, now) ?? { ok: true, id: a.id, bank: this.free(a, now), ...this.quiet(a.id, now) }
     }
-    if (this.banned.has(guestId)) return { ok: false, why: 'banned' }
-    return this.status.guests ? { ok: true, id: guestId } : { ok: false, why: 'login' }
+    return this.turnedAway(guestId, now) ?? (this.status.guests ? { ok: true, id: guestId, ...this.quiet(guestId, now) } : { ok: false, why: 'login' })
+  }
+
+  /** What a banned player is told: that they are, until when, and why. */
+  private turnedAway(id: string, now: number): (Admit & { ok: false }) | null {
+    const b = this.banOf(id, now)
+    return b ? { ok: false, why: 'banned', ...(b.until ? { until: b.until } : {}), ...(b.why ? { note: b.why } : {}) } : null
+  }
+
+  private quiet(id: string, now: number): { muted?: number } {
+    const until = this.mutedUntil(id, now)
+    return until ? { muted: until } : {}
   }
 
   /** Who is asking, for the requests that are not sockets: an account's id, a guest's, or nobody if they are banned or their session is no good. */
@@ -296,6 +333,8 @@ export class AccountBook {
     if (!a) return { ok: false, why: 'session' }
     if (!goodPassword(next, a.role)) return { ok: false, why: 'short' }
     if (typeof old !== 'string' || old.length > PASSWORD_MAX || !a.hash || !same(await hashPassword(old, a.salt), a.hash)) return { ok: false, why: 'wrong' }
+    // the same one again is not a password of their own
+    if (next === old) return { ok: false, why: 'same' }
     a.salt = random(16)
     a.hash = await hashPassword(next, a.salt)
     delete a.mustChange
@@ -341,7 +380,8 @@ export class AccountBook {
    */
   async admin(session: unknown, now: number, what?: string, need: 'mod' | 'admin' = 'admin'): Promise<Account | null> {
     const a = await this.who(session, now)
-    if (!a || (a.role !== 'admin' && !(need === 'mod' && a.role === 'mod'))) return null
+    // a password an admin handed out is not enough to run the game with: the owner chooses their own first
+    if (!a || a.mustChange || (a.role !== 'admin' && !(need === 'mod' && a.role === 'mod'))) return null
     if (what) this.note(a.username, what, now)
     return a
   }
@@ -365,7 +405,7 @@ export class AccountBook {
     const find = q.trim().toLowerCase()
     return [...this.accounts.values()].filter(a => !find || a.key.includes(find) || a.id.startsWith(find))
       .sort((a, b) => b.lastLogin - a.lastLogin || b.created - a.created)
-      .map(a => ({ ...view(a), banned: this.banned.has(a.id), sessions: [...this.sessions.values()].filter(s => s.account === a.id).length }))
+      .map(a => ({ ...view(a), banned: this.banned.has(a.id), muted: this.muted.has(a.id), sessions: [...this.sessions.values()].filter(s => s.account === a.id).length }))
   }
 
   async progressOf(id: string): Promise<Progress | null> {
@@ -421,20 +461,78 @@ export class AccountBook {
     return { ok: true }
   }
 
-  /** A ban is on an id: an account's, or the one a guest's browser key makes. */
-  ban(by: Account, id: unknown, why: unknown, now: number): Done {
-    if (typeof id !== 'string' || !/^[0-9a-f]{16}$/.test(id)) return { ok: false, why: 'bad id' }
-    if (id === by.id) return { ok: false, why: 'that is you' }
+  /** Who a ban or a mute may be put on, by whom. Null when it may. */
+  private mayNot(by: Account, id: unknown): string | null {
+    if (typeof id !== 'string' || !/^[0-9a-f]{16}$/.test(id)) return 'bad id'
+    if (id === by.id) return 'that is you'
     // an admin is not banned while they hold the keys: take the role away first
     const role = this.accounts.get(id)?.role
-    if (role === 'admin') return { ok: false, why: 'is an admin' }
+    if (role === 'admin') return 'is an admin'
     // and a moderator does not ban another: that is for an admin to settle
-    if (role === 'mod' && by.role !== 'admin') return { ok: false, why: 'is staff' }
-    const b: Ban = { id, why: typeof why === 'string' ? why.slice(0, 120) : '', at: now, by: by.username }
+    if (role === 'mod' && by.role !== 'admin') return 'is staff'
+    return null
+  }
+
+  /** How long, in hours, as a moment; 0 for no end. */
+  private ends(hours: unknown, now: number): number {
+    return typeof hours === 'number' && Number.isFinite(hours) && hours > 0 ? now + Math.min(MAX_HOURS, hours) * 3600_000 : 0
+  }
+
+  /** A ban is on an id: an account's, or the one a guest's browser key makes. With `hours` it ends by itself. */
+  ban(by: Account, id: unknown, why: unknown, now: number, hours?: unknown): Done {
+    const no = this.mayNot(by, id)
+    if (no || typeof id !== 'string') return { ok: false, why: no ?? 'bad id' }
+    const until = this.ends(hours, now)
+    const b: Ban = { id, why: typeof why === 'string' ? why.slice(0, 120) : '', at: now, by: by.username, ...(until ? { until } : {}) }
     this.banned.set(id, b)
     this.store.put(`b:${id}`, b)
     this.endSessions(id)
-    this.note(by.username, `banned ${this.accounts.get(id)?.username ?? id}`, now)
+    this.note(by.username, `banned ${this.accounts.get(id)?.username ?? id}${until ? ` for ${Math.round((until - now) / 3600_000)} h` : ''}`, now)
+    return { ok: true }
+  }
+
+  /** A mute always ends: a day, unless it is said how long. Gives the moment it ends, for the rooms to be told. */
+  mute(by: Account, id: unknown, why: unknown, now: number, hours?: unknown): Done<{ until: number }> {
+    const no = this.mayNot(by, id)
+    if (no || typeof id !== 'string') return { ok: false, why: no ?? 'bad id' }
+    const until = this.ends(hours, now) || now + 86_400_000
+    const m: Mute = { id, why: typeof why === 'string' ? why.slice(0, 120) : '', at: now, by: by.username, until }
+    this.muted.set(id, m)
+    this.store.put(`m:${id}`, m)
+    this.note(by.username, `muted ${this.accounts.get(id)?.username ?? id} for ${Math.round((until - now) / 3600_000)} h`, now)
+    return { ok: true, until }
+  }
+
+  unmute(by: Account, id: string, now: number): Done {
+    if (!this.muted.delete(id)) return { ok: false, why: 'not muted' }
+    this.store.delete(`m:${id}`)
+    this.note(by.username, `lifted the mute on ${this.accounts.get(id)?.username ?? id}`, now)
+    return { ok: true }
+  }
+
+  mutes(now: number): (Mute & { username?: string })[] {
+    return [...this.muted.values()].filter(m => m.until > now).sort((a, b) => b.at - a.at).map(m => ({ ...m, ...(this.accounts.get(m.id) ? { username: this.accounts.get(m.id)!.username } : {}) }))
+  }
+
+  /** A room hands on one player's complaint about another. The newest are kept. */
+  report(r: ReportIn, now: number): void {
+    const text = (v: unknown, most: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, ' ').slice(0, most) : '')
+    const n = (this.reports[this.reports.length - 1]?.n ?? 0) + 1
+    this.reports.push({ n, at: now, room: text(r.room, 8), by: text(r.by, 16), byName: text(r.byName, 24), target: text(r.target, 16), targetName: text(r.targetName, 24), reason: text(r.reason, 200), chat: (Array.isArray(r.chat) ? r.chat : []).slice(-30).map(l => text(l, 260)) })
+    if (this.reports.length > KEEP_REPORTS) this.reports = this.reports.slice(-KEEP_REPORTS)
+    this.store.put('reports', this.reports)
+  }
+
+  /** Reports, those still open first and then the newest. */
+  reportList(): Report[] { return [...this.reports].sort((a, b) => Number(!!a.done) - Number(!!b.done) || b.at - a.at) }
+
+  /** Marks a report as dealt with, and says how. */
+  settle(by: Account, n: unknown, what: unknown, now: number): Done {
+    const r = this.reports.find(k => k.n === n)
+    if (!r) return { ok: false, why: 'no such report' }
+    r.done = { by: by.username, at: now, what: typeof what === 'string' ? what.slice(0, 40) : 'dismissed' }
+    this.store.put('reports', this.reports)
+    this.note(by.username, `settled report ${r.n} on ${r.targetName || r.target}: ${r.done.what}`, now)
     return { ok: true }
   }
 
@@ -447,8 +545,8 @@ export class AccountBook {
     return { ok: true }
   }
 
-  bans(): (Ban & { username?: string })[] {
-    return [...this.banned.values()].sort((a, b) => b.at - a.at).map(b => ({ ...b, ...(this.accounts.get(b.id) ? { username: this.accounts.get(b.id)!.username } : {}) }))
+  bans(now = 0): (Ban & { username?: string })[] {
+    return [...this.banned.values()].filter(b => !b.until || b.until > now).sort((a, b) => b.at - a.at).map(b => ({ ...b, ...(this.accounts.get(b.id) ? { username: this.accounts.get(b.id)!.username } : {}) }))
   }
 
   setStatus(by: Account, raw: unknown, now: number): Status {
@@ -463,10 +561,10 @@ export class AccountBook {
 
   audit(): AuditLine[] { return [...this.log].reverse() }
 
-  counts(now: number): { accounts: number; admins: number; disabled: number; banned: number; sessions: number; bank: number; activeWeek: number } {
+  counts(now: number): { accounts: number; admins: number; disabled: number; banned: number; muted: number; reports: number; sessions: number; bank: number; activeWeek: number } {
     const all = [...this.accounts.values()]
     return {
-      accounts: all.length, admins: all.filter(a => a.role === 'admin').length, disabled: all.filter(a => a.disabled).length, banned: this.banned.size,
+      accounts: all.length, admins: all.filter(a => a.role === 'admin').length, disabled: all.filter(a => a.disabled).length, banned: this.bans(now).length, muted: this.mutes(now).length, reports: this.reports.filter(r => !r.done).length,
       sessions: [...this.sessions.values()].filter(s => s.expires > now).length, bank: all.reduce((sum, a) => sum + a.bank, 0),
       activeWeek: all.filter(a => now - a.lastLogin < 7 * 86_400_000).length,
     }

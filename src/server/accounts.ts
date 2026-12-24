@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
-import type { Progress, Role, Status } from '../shared/account'
-import { AccountBook, view, type Admit, type AuditLine, type Ban, type BankLine, type Done, type LoginResult } from './accountBook'
+import type { Progress, ReportIn, Role, Status } from '../shared/account'
+import { AccountBook, view, type Admit, type AuditLine, type Ban, type BankLine, type Mute, type Report, type Done, type LoginResult } from './accountBook'
 import type { AccountView } from '../shared/account'
 import type { Env } from './index'
 
@@ -16,7 +16,7 @@ export class Accounts extends DurableObject<Env> {
     void ctx.blockConcurrencyWhile(async () => {
       // everything but saved progress is small and is held in memory; progress is read when it is asked for
       const stored: [string, unknown][] = []
-      for (const prefix of ['a:', 's:', 'b:', 'l:', 'settings', 'audit']) for (const pair of await ctx.storage.list({ prefix })) stored.push(pair)
+      for (const prefix of ['a:', 's:', 'b:', 'l:', 'm:', 'reports', 'settings', 'audit']) for (const pair of await ctx.storage.list({ prefix })) stored.push(pair)
       this.book = new AccountBook({
         get: key => ctx.storage.get(key),
         put: (key, value) => { void ctx.storage.put(key, value) },
@@ -38,13 +38,15 @@ export class Accounts extends DurableObject<Env> {
   /** Which of these ids are accounts, and under what username. An id that is missing from the answer is a guest's, or nobody's. */
   reserve(room: string, ids: string[]): { bank: Record<string, number>; out: string[] } { return this.book.reserve(room, ids, Date.now()) }
   release(room: string, ids: string[]): void { this.book.release(room, ids) }
+  /** a room hands on a player's complaint */
+  report(r: ReportIn): void { this.book.report(r, Date.now()) }
   usernames(ids: string[]): Record<string, string> { return this.book.names(ids.slice(0, 200)) }
 
   /** True for an admin's session, or with `need` 'mod' a moderator's. With `what`, the thing they are about to do elsewhere is written in the log. */
   async isAdmin(session: unknown, what?: string, need: 'mod' | 'admin' = 'admin'): Promise<boolean> { return !!(await this.book.admin(session, Date.now(), what, need)) }
 
   /** Everything the admin panel does to accounts, bans and settings. Null when the session is not an admin's. */
-  async adminDo(session: unknown, op: string, arg: { id?: string; q?: string; username?: unknown; password?: unknown; role?: unknown; action?: unknown; value?: unknown; why?: unknown; status?: unknown; ids?: string[] }): Promise<AdminAnswer | null> {
+  async adminDo(session: unknown, op: string, arg: { id?: string; q?: string; hours?: unknown; n?: unknown; username?: unknown; password?: unknown; role?: unknown; action?: unknown; value?: unknown; why?: unknown; status?: unknown; ids?: string[] }): Promise<AdminAnswer | null> {
     const now = Date.now(), by = await this.book.admin(session, now, undefined, MOD_OPS.has(op) ? 'mod' : 'admin')
     if (!by) return null
     switch (op) {
@@ -53,9 +55,13 @@ export class Accounts extends DurableObject<Env> {
       case 'create': return this.book.create(by, arg.username, arg.password, arg.role, now)
       case 'progress': { const data = await this.book.progressOf(arg.id ?? ''); return data ? { ok: true, data } : { ok: false, why: 'no such account' } }
       case 'change': return this.book.change(by, arg.id ?? '', arg.action, arg.value, now)
-      case 'ban': return this.book.ban(by, arg.id, arg.why, now)
+      case 'ban': return this.book.ban(by, arg.id, arg.why, now, arg.hours)
       case 'unban': return this.book.unban(by, arg.id ?? '', now)
-      case 'bans': return { bans: this.book.bans() }
+      case 'bans': return { bans: this.book.bans(now), mutes: this.book.mutes(now) }
+      case 'mute': return this.book.mute(by, arg.id, arg.why, now, arg.hours)
+      case 'unmute': return this.book.unmute(by, arg.id ?? '', now)
+      case 'reports': return { reports: this.book.reportList() }
+      case 'settle': return this.book.settle(by, arg.n, arg.why, now)
       case 'ledger': return { ledger: this.book.ledger(arg.id ?? '') }
       case 'status': return { status: this.book.setStatus(by, arg.status, now) }
       case 'audit': return { audit: this.book.audit() }
@@ -66,14 +72,15 @@ export class Accounts extends DurableObject<Env> {
 }
 
 /** what a moderator may ask of the accounts; everything else is an admin's */
-const MOD_OPS = new Set(['counts', 'list', 'ban', 'unban', 'bans', 'audit', 'names', 'ledger'])
+const MOD_OPS = new Set(['counts', 'list', 'ban', 'unban', 'bans', 'audit', 'names', 'ledger', 'mute', 'unmute', 'reports', 'settle'])
 
 export type AdminAnswer =
   | { counts: ReturnType<AccountBook['counts']>; status: Status; me: string; role: Role }
   | { accounts: ReturnType<AccountBook['list']> }
-  | { ok: true; account?: AccountView; data?: Progress }
+  | { ok: true; account?: AccountView; data?: Progress; until?: number }
   | { ok: false; why: string }
-  | { bans: (Ban & { username?: string })[] }
+  | { bans: (Ban & { username?: string })[]; mutes: (Mute & { username?: string })[] }
+  | { reports: Report[] }
   | { ledger: BankLine[] }
   | { status: Status }
   | { audit: AuditLine[] }

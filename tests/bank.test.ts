@@ -91,6 +91,19 @@ describe('a room and the banks', () => {
     expect(core.match.players[0].money).toBe(1500)
     expect(core.match.banked).toBeFalsy()
   })
+  it('drops what a muted player says, and hands on a report once with the chat so far', () => {
+    const got: unknown[] = [], sent: unknown[] = []
+    const quiet = new RoomCore({ send: (_id, m) => sent.push(m), broadcast: m => sent.push(m), setAlarm: () => {}, save: () => {}, record: () => {}, keepReplay: () => null, muted: id => (id === 'b' ? 5000 : 0), report: r => got.push(r) }, { match: createMatch('ABCDE', 1), emptySince: null })
+    quiet.hello('a', 'Ann', 1000); quiet.hello('b', 'Bob', 1000)
+    sent.length = 0
+    quiet.receive('b', JSON.stringify({ t: 'chat', text: 'hi' }), 2000)
+    expect(sent).toEqual([{ t: 'error', why: 'muted' }])
+    quiet.receive('b', JSON.stringify({ t: 'chat', text: 'free again' }), 6000)
+    quiet.receive('a', JSON.stringify({ t: 'report', target: 'b', reason: 'rude' }), 6001)
+    quiet.receive('a', JSON.stringify({ t: 'report', target: 'b', reason: 'rude' }), 6002)
+    quiet.receive('a', JSON.stringify({ t: 'report', target: 'a', reason: 'me' }), 6003)
+    expect(got).toEqual([{ room: 'ABCDE', by: 'a', byName: 'Ann', target: 'b', targetName: 'Bob', reason: 'rude', chat: ['Bob: free again'] }])
+  })
   it('takes a logged-in player with their bank and a guest without one, and shows nobody what it is', () => {
     expect(core.match.players.map(p => p.bank)).toEqual([4000, undefined])
     core.banks({ a: 4000 }, 2000)

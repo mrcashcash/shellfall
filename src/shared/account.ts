@@ -47,4 +47,7 @@ export interface Status { /** a line from the operator for the first screen; emp
 export const DEFAULT_STATUS: Status = { notice: '', guests: true, rooms: true }
 
 /** Why a room turned a socket away for good: the client must not just try again. */
-export type Refusal = 'banned' | 'login' | 'session'
+export type Refusal = 'banned' | 'login' | 'session' | 'removed'
+
+/** One player's complaint about another, as a room hands it to the accounts. */
+export interface ReportIn { room: string; by: string; byName: string; target: string; targetName: string; reason: string; /** the room's last lines of chat, oldest first */ chat: string[] }

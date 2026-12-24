@@ -227,10 +227,38 @@ describe('what an admin can do', () => {
     await book.change(boss, dana.account.id, 'password', 'reset-456', now)
     expect(book.list('dana')[0].mustChange).toBe(true)
   })
+  it('ends a timed ban by itself and tells the player how long and why', async () => {
+    book.ban(boss, 'aaaaaaaaaaaaaaaa', 'rude', now, 24)
+    expect(await book.admit(null, 'aaaaaaaaaaaaaaaa', now)).toEqual({ ok: false, why: 'banned', until: now + 86_400_000, note: 'rude' })
+    expect(book.bans(now).map(b => b.id)).toEqual(['aaaaaaaaaaaaaaaa'])
+    expect(await book.admit(null, 'aaaaaaaaaaaaaaaa', now + 86_400_001)).toEqual({ ok: true, id: 'aaaaaaaaaaaaaaaa' })
+    expect(book.bans(now + 86_400_001)).toEqual([])
+  })
+  it('mutes for a while: the player gets in, and the room is told until when', async () => {
+    expect(book.mute(boss, 'aaaaaaaaaaaaaaaa', 'spam', now, 1)).toEqual({ ok: true, until: now + 3600_000 })
+    expect(await book.admit(null, 'aaaaaaaaaaaaaaaa', now)).toEqual({ ok: true, id: 'aaaaaaaaaaaaaaaa', muted: now + 3600_000 })
+    expect(await book.admit(null, 'aaaaaaaaaaaaaaaa', now + 3600_001)).toEqual({ ok: true, id: 'aaaaaaaaaaaaaaaa' })
+    expect(book.mute(boss, 'bbbbbbbbbbbbbbbb', '', now).ok && book.mutes(now).length).toBe(1)
+    expect(book.unmute(boss, 'bbbbbbbbbbbbbbbb', now)).toEqual({ ok: true })
+    expect(book.mute(boss, boss.id, '', now)).toEqual({ ok: false, why: 'that is you' })
+  })
+  it('keeps reports, open ones first, and how each was settled', async () => {
+    const r = { room: 'ABCDE', by: 'aaaaaaaaaaaaaaaa', byName: 'Ann', target: 'bbbbbbbbbbbbbbbb', targetName: 'Bob', reason: 'swearing', chat: ['Bob: !!!'] }
+    book.report(r, now)
+    book.report({ ...r, reason: 'again' }, now + 1)
+    expect(book.counts(now).reports).toBe(2)
+    expect(book.settle(boss, 1, 'muted', now + 2)).toEqual({ ok: true })
+    expect(book.reportList().map(k => [k.n, k.done?.what])).toEqual([[2, undefined], [1, 'muted']])
+    expect(book.settle(boss, 9, 'x', now)).toEqual({ ok: false, why: 'no such report' })
+  })
   it('lets a moderator keep order and nothing more', async () => {
     expect(await book.create(boss, 'mona', 'pass-123', 'mod', now)).toEqual({ ok: false, why: 'short' })
     await book.create(boss, 'mona', 'pass-123-long', 'mod', now)
     const mona = await loggedIn('mona', 'pass-123-long')
+    // not with the password the admin handed out
+    expect(await book.admin(mona.session, now, undefined, 'mod')).toBeNull()
+    expect(await book.changePassword(mona.session, 'pass-123-long', 'pass-123-long', now)).toEqual({ ok: false, why: 'same' })
+    await book.changePassword(mona.session, 'pass-123-long', 'mona-own-password', now)
     expect(await book.admin(mona.session, now)).toBeNull()
     const mod = (await book.admin(mona.session, now, undefined, 'mod'))!
     expect(mod.role).toBe('mod')

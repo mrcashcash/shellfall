@@ -1,6 +1,7 @@
 import { h } from '../dom'
 import { t } from '../i18n'
 import type { Link } from '../net'
+import { reportBox } from './report'
 import { EMOTES, EMOTE_GAP_MS, type EmoteId } from '../../shared/protocol'
 
 export interface Chat { el: HTMLElement; add(name: string, text: string, mine: boolean, team?: boolean): void; setLink(l: Link | null): void; /** shows the team-only switch while I am on a team */ setTeams(on: boolean): void }
@@ -34,7 +35,8 @@ export function createChat(): Chat {
       if (text) link?.send({ t: 'chat', text, ...(teamOnly.checked && !teamRow.hidden ? { team: true } : {}) })
       input.value = ''
     },
-  }, teamRow, input, h('button', { type: 'submit', class: 'quiet' }, t('chat.send'))))
+  }, teamRow, input, h('button', { type: 'submit', class: 'quiet' }, t('chat.send'))),
+    h('button', { type: 'button', class: 'link report-open', onclick: () => { if (link) reportBox(link) } }, t('report.open')))
   const toggle = h('button', {
     type: 'button', class: 'quiet chat-toggle', 'aria-expanded': 'false',
     onclick: () => {

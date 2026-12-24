@@ -3,6 +3,7 @@ import { DurableObject } from 'cloudflare:workers'
 import { SYSTEM, apply, createMatch } from '../shared/match'
 import type { ServerMsg } from '../shared/protocol'
 import { packReplay, randomReplayCode } from '../shared/replay'
+import type { Admit } from './accountBook'
 import { RoomCore, type Saved } from './core'
 import type { Env } from './index'
 
@@ -13,8 +14,10 @@ const MAX_TABS = 3
 /** every socket the room holds, in any state; and how many of those one address may hold */
 const HARD_SOCKETS = 64
 const PER_ADDRESS = 16
-interface Tag { net?: string; id?: string; gone?: boolean }
+interface Tag { net?: string; id?: string; gone?: boolean; /** until when this player may not chat */ muted?: number }
 const KEY = 'room'
+/** the ids an admin has put out of this room: they are not let back in */
+const BARRED = 'barred'
 
 /** One private game room. All rules live in RoomCore; this class is storage, sockets and the alarm. */
 export class Room extends DurableObject<Env> {
@@ -54,6 +57,8 @@ export class Room extends DurableObject<Env> {
           return code
         },
         bank: (changes, match, final) => { this.writes.push(this.accounts().pay(changes, match, final).catch(() => undefined)) },
+        muted: id => Math.max(0, ...this.ctx.getWebSockets().map(w => this.tag(w)).filter(k => !k.gone && k.id === id).map(k => k.muted ?? 0)),
+        report: r => { this.writes.push(this.accounts().report(r).catch(() => undefined)) },
         track: live => {
           const code = this.core?.match.code ?? live?.code
           if (code) this.writes.push(this.env.DIRECTORY.get(this.env.DIRECTORY.idFromName('main')).fetch('https://dir/track', { method: 'POST', body: JSON.stringify({ code, live }) }).catch(() => undefined))
@@ -69,7 +74,7 @@ export class Room extends DurableObject<Env> {
   }
 
   /** Every socket this person has here is told why and closed. */
-  private async putOut(id: string, why: 'banned' | 'session'): Promise<void> {
+  private async putOut(id: string, why: 'banned' | 'session' | 'removed'): Promise<void> {
     const theirs = this.live().filter(w => this.idOf(w) === id)
     for (const ws of theirs) {
       try { ws.send(JSON.stringify({ t: 'refused', why } satisfies ServerMsg)) } catch { /* socket is closing */ }
@@ -159,8 +164,33 @@ export class Room extends DurableObject<Env> {
     }
     // someone has been banned, or their account shut: any socket of theirs here is closed at once
     if (url.pathname === '/kick' && req.method === 'POST') {
-      const id = url.searchParams.get('id') ?? '', why = url.searchParams.get('why') === 'banned' ? 'banned' : 'session'
+      const id = url.searchParams.get('id') ?? '', asked = url.searchParams.get('why'), why = asked === 'banned' || asked === 'removed' ? asked : 'session'
+      // someone an admin took out of this one room stays out of it
+      if (why === 'removed') {
+        if (!(await this.ctx.storage.get(KEY))) return new Response('no such room', { status: 404 })
+        const barred = (await this.ctx.storage.get<string[]>(BARRED)) ?? []
+        if (!barred.includes(id)) await this.ctx.storage.put(BARRED, [...barred, id].slice(-64))
+      }
       await this.putOut(id, why)
+      return new Response('ok')
+    }
+    // someone has been muted, or the mute lifted: their sockets here are told, so it holds from this moment
+    if (url.pathname === '/mute' && req.method === 'POST') {
+      const id = url.searchParams.get('id') ?? '', until = Number(url.searchParams.get('until')) || 0
+      for (const ws of this.live()) if (this.idOf(ws) === id) ws.serializeAttachment({ ...this.tag(ws), muted: until } satisfies Tag)
+      return new Response('ok')
+    }
+    // who is in the room, for the operator's panel
+    if (url.pathname === '/people') {
+      const core = await this.load()
+      if (!core) return new Response('no such room', { status: 404 })
+      return Response.json({ people: core.match.players.filter(p => !p.bot).map(p => ({ id: p.id, name: p.name, here: p.connected, host: p.id === core.match.hostId })) })
+    }
+    // a line from the operator to everyone in the room
+    if (url.pathname === '/say' && req.method === 'POST') {
+      const core = await this.load()
+      if (!core) return new Response('no such room', { status: 404 })
+      core.say(await req.text())
       return new Response('ok')
     }
     if (url.pathname === '/exists') return Response.json({ exists: !!(await this.ctx.storage.get(KEY)) })
@@ -234,15 +264,18 @@ export class Room extends DurableObject<Env> {
       // A logged-in player is their account, whatever key this browser holds; anyone else is the guest that key makes them.
       // The accounts also say who is banned, and whether guests may play at all. If they cannot be asked, a guest plays on as
       // before; a session is never taken on trust.
-      const pass = await this.accounts().admit(hello.session ?? null, hashed).catch(() => (hello.session === undefined ? { ok: true as const, id: hashed, bank: undefined } : { ok: false as const, why: 'session' as const }))
+      const pass: Admit = await this.accounts().admit(hello.session ?? null, hashed).catch((): Admit => (hello.session === undefined ? { ok: true, id: hashed } : { ok: false, why: 'session' }))
       const tag = this.tag(ws)
       if (tag.gone || tag.id || ws.readyState !== WebSocket.OPEN) return
-      if (!pass.ok) {
-        try { ws.send(JSON.stringify({ t: 'refused', why: pass.why } satisfies ServerMsg)) } catch { /* socket is closing */ }
-        return this.shut(ws, 1008, pass.why)
+      const barred = pass.ok && ((await this.ctx.storage.get<string[]>(BARRED)) ?? []).includes(pass.id)
+      if (this.tag(ws).gone || this.tag(ws).id || ws.readyState !== WebSocket.OPEN) return
+      if (!pass.ok || barred) {
+        const no: ServerMsg = pass.ok ? { t: 'refused', why: 'removed' } : { t: 'refused', why: pass.why, ...(pass.until ? { until: pass.until } : {}), ...(pass.note ? { note: pass.note } : {}) }
+        try { ws.send(JSON.stringify(no)) } catch { /* socket is closing */ }
+        return this.shut(ws, 1008, no.why)
       }
       const who = pass.id
-      ws.serializeAttachment({ net: tag.net, id: who } satisfies Tag)
+      ws.serializeAttachment({ net: tag.net, id: who, ...(pass.muted ? { muted: pass.muted } : {}) } satisfies Tag)
       core.hello(who, hello.name, now, pass.bank)
       // judged by what the join came to, not by a guess beforehand: whoever did not get a seat is watching,
       // and watchers are capped so they can never take the places the players need

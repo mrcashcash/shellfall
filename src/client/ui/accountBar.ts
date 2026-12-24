@@ -47,7 +47,7 @@ function passwordBox(say: (text: string) => void, note: string | null = null): v
   const next = h('input', { type: 'password', autocomplete: 'new-password', minLength: PASSWORD_MIN, maxLength: 128, required: true, dir: 'ltr' })
   formBox(t('account.password.change'), note, [field(t('account.password.old'), old), field(t('account.password.new'), next)], t('account.password.change'), async () => {
     const problem = await changePassword(old.value, next.value)
-    return problem === null ? null : problem === 'short' ? t('account.password.short', { n: account()?.role === 'user' ? PASSWORD_MIN : ADMIN_PASSWORD_MIN }) : problem === 'wrong' ? t('account.password.wrong') : problem === 'busy' ? t('account.busy') : t('net.unreachable')
+    return problem === null ? null : problem === 'short' ? t('account.password.short', { n: account()?.role === 'user' ? PASSWORD_MIN : ADMIN_PASSWORD_MIN }) : problem === 'wrong' ? t('account.password.wrong') : problem === 'same' ? t('account.password.same') : problem === 'busy' ? t('account.busy') : t('net.unreachable')
   }, () => say(t('account.password.done')))
 }
 

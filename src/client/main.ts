@@ -199,7 +199,9 @@ function onMessage(m: ServerMsg): void {
   else if (m.t === 'refused') {
     // the room will not have us, and asking again would not change that: back to the first screen with the reason
     if (m.why === 'session') dropSession()
-    notice = t(m.why === 'banned' ? 'account.banned' : m.why === 'login' ? 'account.needLogin' : 'account.expired')
+    notice = m.why === 'banned'
+      ? [m.until ? t('account.banned.until', { when: new Date(m.until).toLocaleString() }) : t('account.banned'), m.note ? t('account.banned.why', { why: m.note }) : ''].filter(Boolean).join(' ')
+      : t(m.why === 'login' ? 'account.needLogin' : m.why === 'removed' ? 'room.removed' : 'account.expired')
     cupOpen = null
     leave()
     render()

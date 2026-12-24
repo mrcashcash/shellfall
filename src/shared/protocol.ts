@@ -8,6 +8,8 @@ export type ClientMsg =
   | { t: 'act'; action: Action }
   | { t: 'chat'; text: string; /** only to my own team */ team?: boolean }
   | { t: 'emote'; emote: EmoteId }
+  /** a complaint about another player in this room, for the people who run the game */
+  | { t: 'report'; target: string; reason: string }
   | { t: 'ping' }
 
 export type ServerMsg =
@@ -22,7 +24,7 @@ export type ServerMsg =
   | { t: 'emote'; from: string; emote: EmoteId }
   | { t: 'error'; why: string }
   /** the room will not have this socket, and trying again would not help */
-  | { t: 'refused'; why: Refusal }
+  | { t: 'refused'; why: Refusal; /** for a ban: when it ends (absent for one that does not), and what the player was told */ until?: number; note?: string }
   | { t: 'pong' }
 
 export const MAX_MSG_BYTES = 2048

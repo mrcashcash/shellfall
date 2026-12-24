@@ -132,7 +132,7 @@ export async function push(leaving = false): Promise<void> {
   } catch { /* tried again at the next change */ }
 }
 
-export type PasswordProblem = 'wrong' | 'short' | 'busy' | 'unreachable'
+export type PasswordProblem = 'wrong' | 'short' | 'same' | 'busy' | 'unreachable'
 export async function changePassword(old: string, next: string): Promise<PasswordProblem | null> {
   const a = account()
   if (!a) return 'unreachable'

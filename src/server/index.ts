@@ -112,11 +112,13 @@ async function admin(req: Request, env: Env, url: URL, parts: string[]): Promise
   const records = env.RECORDS.get(env.RECORDS.idFromName('main')), store = env.REPLAYS.get(env.REPLAYS.idFromName('main')), dir = env.DIRECTORY.get(env.DIRECTORY.idFromName('main'))
   const id = str(parts[3]), ID = /^[0-9a-f]{16}$/
   /** whoever this is, they are put out of every room they are in */
-  const kick = async (who: string, why: 'banned' | 'session') => {
+  /** something every live room is told, a few dozen at a time */
+  const everyRoom = async (path: string) => {
     const live = (await (await dir.fetch('https://dir/live?all=1')).json().catch(() => ({ rooms: [] }))) as { rooms: { code: string }[] }
-    // every live room, a few dozen at a time; a room that is missed still asks the accounts again before its next match
-    for (let i = 0; i < live.rooms.length; i += 40) await Promise.all(live.rooms.slice(i, i + 40).map(r => room(env, r.code).fetch(`https://room/kick?id=${who}&why=${why}`, { method: 'POST' }).catch(() => undefined)))
+    for (let i = 0; i < live.rooms.length; i += 40) await Promise.all(live.rooms.slice(i, i + 40).map(r => room(env, r.code).fetch(`https://room/${path}`, { method: 'POST' }).catch(() => undefined)))
   }
+  // a room that is missed still asks the accounts again before its next match
+  const kick = (who: string, why: 'banned' | 'session') => everyRoom(`kick?id=${who}&why=${why}`)
 
   switch (parts[2]) {
     case 'overview': {
@@ -146,12 +148,19 @@ async function admin(req: Request, env: Env, url: URL, parts: string[]): Promise
         if (!(await may())) return denied()
         const got = (await (await records.fetch(`https://records/admin/players?q=${encodeURIComponent(url.searchParams.get('q') ?? '')}`)).json()) as { players: { id: string }[] }
         const [names, bans] = await Promise.all([book.adminDo(session, 'names', { ids: got.players.map(p => p.id) }), book.adminDo(session, 'bans', {})])
-        const banned = new Set(bans && 'bans' in bans ? bans.bans.map(b => b.id) : []), known = names && 'names' in names ? names.names : {}
-        return json({ players: got.players.map(p => ({ ...p, username: known[p.id] ?? null, banned: banned.has(p.id) })) })
+        const banned = new Set(bans && 'bans' in bans ? bans.bans.map(b => b.id) : []), muted = new Set(bans && 'mutes' in bans ? bans.mutes.map(b => b.id) : []), known = names && 'names' in names ? names.names : {}
+        return json({ players: got.players.map(p => ({ ...p, username: known[p.id] ?? null, banned: banned.has(p.id), muted: muted.has(p.id) })) })
       }
       if (!post || parts.length !== 4 || !ID.test(id)) return none()
-      if (body.action === 'ban') { const res = await ask('ban', { id, why: body.value }); if (res.ok) await kick(id, 'banned'); return res }
+      if (body.action === 'ban') { const res = await ask('ban', { id, why: body.value, hours: body.hours }); if (res.ok) await kick(id, 'banned'); return res }
       if (body.action === 'unban') return ask('unban', { id })
+      if (body.action === 'mute') {
+        const got = await book.adminDo(session, 'mute', { id, why: body.value, hours: body.hours })
+        if (!got) return denied()
+        if ('ok' in got && got.ok) await everyRoom(`mute?id=${id}&until=${got.until ?? 0}`)
+        return json(got, 'ok' in got && !got.ok ? 400 : 200)
+      }
+      if (body.action === 'unmute') { const res = await ask('unmute', { id }); if (res.ok) await everyRoom(`mute?id=${id}&until=0`); return res }
       if (body.action === 'rating') {
         if (!(await may(`set rating to ${Number(body.value)} for player ${id}`, 'admin'))) return denied()
         return json({ ok: (await records.fetch(`https://records/admin/rating?id=${id}&rating=${Number(body.value)}`, { method: 'POST' })).ok })
@@ -171,10 +180,24 @@ async function admin(req: Request, env: Env, url: URL, parts: string[]): Promise
       return none()
     }
     case 'bans': return get ? ask('bans') : none()
+    case 'reports': {
+      if (get && parts.length === 3) return ask('reports')
+      return post && parts.length === 4 && /^\d{1,9}$/.test(id) ? ask('settle', { n: Number(id), why: body.what }) : none()
+    }
     case 'rooms': {
       if (get && parts.length === 3) return (await may()) ? dir.fetch('https://dir/live') : denied()
       const code = id.toUpperCase()
-      if (!post || parts.length !== 5 || parts[4] !== 'close' || !CODE.test(code)) return none()
+      if (!CODE.test(code)) return none()
+      if (get && parts.length === 4) { if (!(await may())) return denied(); const res = await room(env, code).fetch('https://room/people'); return res.ok ? res : none() }
+      if (post && parts.length === 5 && parts[4] === 'kick' && ID.test(str(body.id))) {
+        if (!(await may(`removed player ${str(body.id)} from room ${code}`))) return denied()
+        return json({ ok: (await room(env, code).fetch(`https://room/kick?id=${str(body.id)}&why=removed`, { method: 'POST' })).ok })
+      }
+      if (post && parts.length === 5 && parts[4] === 'say' && str(body.text).trim()) {
+        if (!(await may(`said to room ${code}: ${str(body.text).trim().slice(0, 80)}`))) return denied()
+        return json({ ok: (await room(env, code).fetch('https://room/say', { method: 'POST', body: str(body.text) })).ok })
+      }
+      if (!post || parts.length !== 5 || parts[4] !== 'close') return none()
       if (!(await may(`closed room ${code}`))) return denied()
       const res = await room(env, code).fetch('https://room/close', { method: 'POST' })
       // a room that had already gone is taken off the list all the same
