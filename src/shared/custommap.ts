@@ -72,7 +72,7 @@ export const MAPS_EACH = 5, MAPS_ALL = 2000
 export const MAP_LIFE_MS = 60 * 86_400_000
 /** how many lapsed maps one upload clears away */
 export const LAPSE_BATCH = 40
-export interface SharedMap { code: string; owner: string; at: number; /** given by its maker when they chose to list it for everyone */ name?: string; likes?: number; reports?: number }
+export interface SharedMap { code: string; owner: string; at: number; /** given by its maker when they chose to list it for everyone */ name?: string; likes?: number; reports?: number; /** how many of its reports the operator has looked at and set aside */ forgiven?: number }
 
 /**
  * Adds a shared map to the list. A person over their allowance loses their own oldest, never anyone else's;
@@ -91,8 +91,11 @@ export function admitMap(index: readonly SharedMap[], owner: string, code: strin
 /** this many different people reporting a listed map takes it off the list until someone has looked */
 export const REPORTS_TO_HIDE = 3
 
+/** Reports nobody has looked at yet. */
+const openReports = (m: SharedMap): number => (m.reports ?? 0) - (m.forgiven ?? 0)
+
 /** Reported off the list: by at least REPORTS_TO_HIDE people, and by at least half as many as like it, so a few cannot remove what many enjoy. */
-export const reportedAway = (m: SharedMap): boolean => (m.reports ?? 0) >= Math.max(REPORTS_TO_HIDE, Math.ceil((m.likes ?? 0) / 2))
+export const reportedAway = (m: SharedMap): boolean => openReports(m) >= Math.max(REPORTS_TO_HIDE, Math.ceil((m.likes ?? 0) / 2))
 
 /** A name for a listed map: letters, digits and spaces of any language, single-spaced, at most 24 long. Null if nothing is left. */
 export function mapName(raw: unknown): string | null {
@@ -106,6 +109,18 @@ export function publicMaps(index: readonly SharedMap[], sort: 'new' | 'liked', m
   return index.filter(m => m.name && !reportedAway(m))
     .map(m => ({ code: m.code, name: m.name!, likes: m.likes ?? 0, at: m.at }))
     .sort((a, b) => (sort === 'liked' ? b.likes - a.likes || b.at - a.at : b.at - a.at)).slice(0, most)
+}
+
+/** What the operator has to look at: listed maps with open reports, those already hidden first. */
+export function reportedMaps(index: readonly SharedMap[], most = 100): { code: string; name: string; likes: number; reports: number; at: number; hidden: boolean }[] {
+  return index.filter(m => m.name && openReports(m) > 0)
+    .map(m => ({ code: m.code, name: m.name!, likes: m.likes ?? 0, reports: openReports(m), at: m.at, hidden: reportedAway(m) }))
+    .sort((a, b) => Number(b.hidden) - Number(a.hidden) || b.reports - a.reports || b.at - a.at).slice(0, most)
+}
+
+/** The operator found nothing wrong: the reports so far no longer count. Whoever sent them cannot send them again. */
+export function clearReports(index: readonly SharedMap[], code: string): SharedMap[] {
+  return index.map(m => (m.code === code ? { ...m, forgiven: m.reports ?? 0 } : m))
 }
 
 /** One more voter on a like or a report: counted once a person, and not at all once the list is full. */
