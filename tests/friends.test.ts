@@ -23,16 +23,38 @@ describe('the lists a player sees', () => {
 
 describe('who may be added', () => {
   const names = { [A]: 'ann', [B]: 'bob' }
-  it('is another account, by an account', () => {
-    expect(mayAdd(A, B, names, 0)).toBeNull()
+  it('is another account, by an account that has played with them', () => {
+    expect(mayAdd(A, B, names, 0, true)).toBeNull()
+  })
+  it('is never a stranger: someone neither played with nor already asking', () => {
+    expect(mayAdd(A, B, names, 0, false)).toBe('stranger')
+    expect(mayAdd(A, B, names, 0)).toBe('stranger')
+  })
+  it('says the same of a stranger whether or not they are an account, so nobody can learn who is', () => {
+    expect(mayAdd(A, C, names, 0, false)).toBe('stranger')
   })
   it('is never oneself, a guest, or by a guest', () => {
-    expect(mayAdd(A, A, names, 0)).toBe('self')
-    expect(mayAdd(A, C, names, 0)).toBe('guest')
-    expect(mayAdd(C, A, names, 0)).toBe('login')
+    expect(mayAdd(A, A, names, 0, true)).toBe('self')
+    expect(mayAdd(A, C, names, 0, true)).toBe('guest')
+    expect(mayAdd(C, A, names, 0, true)).toBe('login')
   })
   it('is nobody once the list is full, and nothing that is not an id', () => {
-    expect(mayAdd(A, B, names, MAX_FRIENDS)).toBe('full')
-    expect(mayAdd(A, 'nope', names, 0)).toBe('guest')
+    expect(mayAdd(A, B, names, MAX_FRIENDS, true)).toBe('full')
+    expect(mayAdd(A, 'nope', names, 0, true)).toBe('stranger')
+  })
+})
+
+import { shownName } from '../src/shared/friends'
+
+describe('the name shown for someone on a list', () => {
+  it('is their login name only once the two are friends', () => {
+    expect(shownName('friends', 'bob', 'Bobby')).toBe('bob')
+  })
+  it('is the name they played under until then, so asking never gives away a login name', () => {
+    expect(shownName('asked', 'bob', 'Bobby')).toBe('Bobby')
+    expect(shownName('asking', 'bob', 'Bobby')).toBe('Bobby')
+  })
+  it('is a plain word when they never played together', () => {
+    expect(shownName('asking', 'bob', undefined)).toBe('A player')
   })
 })

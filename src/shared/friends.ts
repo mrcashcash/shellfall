@@ -19,11 +19,22 @@ export function friendLists(mine: readonly string[], theirs: readonly string[]):
 
 /**
  * Why `me` may not ask for `other`, or null if they may. `names` holds the accounts among the two, as the account book gives them:
- * an id missing from it is a guest. `have` is how many `me` has asked for already.
+ * an id missing from it is a guest. `have` is how many `me` has asked for already. `met` is whether `me` has played with `other`,
+ * or `other` has already asked for `me`: nobody else can be asked, and a stranger is told the same thing whether or not they
+ * are an account, so the answer cannot be used to find out who has one.
  */
-export function mayAdd(me: string, other: string, names: Record<string, string>, have: number): 'self' | 'login' | 'guest' | 'full' | null {
+export function mayAdd(me: string, other: string, names: Record<string, string>, have: number, met = false): 'self' | 'login' | 'stranger' | 'guest' | 'full' | null {
   if (!(me in names)) return 'login'
   if (me === other) return 'self'
-  if (!ID.test(other) || !(other in names)) return 'guest'
+  if (!met || !ID.test(other)) return 'stranger'
+  if (!(other in names)) return 'guest'
   return have >= MAX_FRIENDS ? 'full' : null
+}
+
+/**
+ * The name to show for someone on a list. A login name is shown only between friends: until both have asked, it is the name
+ * they played under, so asking for someone never reveals what they log in as.
+ */
+export function shownName(link: FriendLink, username: string, played: string | undefined): string {
+  return link === 'friends' ? username : played || 'A player'
 }

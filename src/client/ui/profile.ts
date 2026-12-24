@@ -68,16 +68,16 @@ export function profileScreen(act: { back(): void; invite(): void }): HTMLElemen
       if (!who) return
       let got: Friends | null = null
       try {
-        const res = await fetch('/api/friends', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...auth(), ...change, known: me!.met.map(m => m.id) }) })
+        const res = await fetch('/api/friends', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...auth(), ...change }) })
         got = res.ok ? ((await res.json()) as Friends) : null
       } catch { got = null }
       if (!got) return
       canAdd.clear()
       for (const id of got.canAdd) canAdd.add(id)
-      const row = (f: { id: string; name: string }, ...tail: (Node | string | false)[]) => h('li', null, h('bdi', null, f.name), ...tail)
+      const row = (f: { id: string; name: string }, ...tail: (Node | string | false)[]) => h('li', null, h('bdi', null, nm(f.name)), ...tail)
       friends.replaceChildren(h('h2', null, t('profile.friends')),
         got.friends.length + got.asking.length + got.asked.length === 0 ? h('p', { class: 'note' }, t('profile.friends.none')) : h('ul', { class: 'met' },
-          got.asking.map(f => h('li', null, h('bdi', null, t('profile.friends.asking', { name: f.name })), h('button', { type: 'button', class: 'primary', onclick: () => void ask({ add: f.id }) }, t('profile.friends.accept')))),
+          got.asking.map(f => h('li', null, h('bdi', null, t('profile.friends.asking', { name: nm(f.name) })), h('button', { type: 'button', class: 'primary', onclick: () => void ask({ add: f.id }) }, t('profile.friends.accept')))),
           got.friends.map(f => row(f, h('button', { type: 'button', class: 'quiet', onclick: () => act.invite() }, t('profile.invite')),
             h('button', { type: 'button', class: 'link', onclick: async () => { if (await confirmBox(t('profile.friends.remove.confirm', { name: f.name }), t('profile.friends.remove'), { danger: true })) void ask({ remove: f.id }) } }, t('profile.friends.remove')))),
           got.asked.map(f => row(f, h('small', null, t('profile.friends.asked')), h('button', { type: 'button', class: 'link', onclick: () => void ask({ remove: f.id }) }, t('profile.friends.remove'))))))
