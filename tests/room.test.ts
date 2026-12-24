@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { createMatch, currentPlayerId } from '../src/shared/match'
+import { SYSTEM, apply, createMatch, currentPlayerId } from '../src/shared/match'
+import { CHECK_MS, FULL_WAIT, MIN_WAIT } from '../src/shared/queue'
 import type { ClientMsg, ServerMsg } from '../src/shared/protocol'
 import { EMPTY_ROOM_MS, RoomCore, publicName, type Listing, type Saved } from '../src/server/core'
 
@@ -402,5 +403,67 @@ describe('the time a finished match went into the books', () => {
     expect(core.resultAt).toBe(results[0].at)
     // and it survives the room going to sleep
     expect(new RoomCore(transport, saved!).resultAt).toBe(results[0].at)
+  })
+})
+
+describe('an open game', () => {
+  let listed: (Listing | null)[]
+  function table(id: string, ...names: string[]) {
+    const match = createMatch('ABCDE', 42)
+    apply(match, SYSTEM, { a: 'queue', id }, now)
+    listed = []
+    core = new RoomCore({ ...transport, list: l => { listed.push(l) } }, { match, emptySince: now })
+    for (const n of names) core.hello(n[0].toLowerCase(), n, now)
+  }
+  it('asks who is there when the wait is over, and starts when both answer', () => {
+    table('duel', 'Ann', 'Bob')
+    expect(alarm).toBe(now + FULL_WAIT)
+    runTo(now + FULL_WAIT)
+    expect(core.match.check).toEqual({ until: now + CHECK_MS, here: [] })
+    expect(last('state', '*')!.view.check).toBeDefined()
+    expect(alarm).toBe(now + CHECK_MS)
+    say('a', { t: 'act', action: { a: 'here' } })
+    expect(core.match.phase).toBe('lobby')
+    say('b', { t: 'act', action: { a: 'here' } })
+    expect(core.match.phase).toBe('playing')
+    expect(alarm).toBe(core.match.turnEndsAt)
+  })
+  it('starts without the one who did not answer when the roll-call runs out', () => {
+    table('skirmish', 'Ann', 'Bob', 'Cy')
+    runTo(now + MIN_WAIT)
+    say('a', { t: 'act', action: { a: 'here' } })
+    say('b', { t: 'act', action: { a: 'here' } })
+    expect(core.match.phase).toBe('lobby')
+    runTo(now + CHECK_MS)
+    expect(core.match.players.map(p => p.id)).toEqual(['a', 'b'])
+    expect(core.match.phase).toBe('playing')
+  })
+  it('is listed as its kind with that many seats, and not while it asks who is there', () => {
+    table('skirmish', 'Ann')
+    expect(listed.at(-1)).toMatchObject({ code: 'ABCDE', host: '', players: 1, seats: 4, queue: 'skirmish' })
+    core.hello('b', 'Bob', now)
+    expect(listed.at(-1)).toMatchObject({ players: 2 })
+    runTo(now + MIN_WAIT)
+    expect(listed.at(-1)).toBeNull()
+  })
+  it('is off the list once every seat is taken', () => {
+    table('duel', 'Ann', 'Bob')
+    expect(listed.at(-1)).toBeNull()
+  })
+  it('is still cleaned up when everyone has gone', () => {
+    table('duel', 'Ann', 'Bob')
+    core.close('a', now); core.close('b', now)
+    runTo(now + EMPTY_ROOM_MS)
+    expect(saved).toBeNull()
+  })
+  it('keeps a record of its match, though no start was ever sent', () => {
+    table('skirmish', 'Ann', 'Bob', 'Cy')
+    runTo(now + MIN_WAIT)
+    say('a', { t: 'act', action: { a: 'here' } })
+    say('b', { t: 'act', action: { a: 'here' } })
+    runTo(now + CHECK_MS)
+    expect(saved!.rec?.setup.phase).toBe('lobby')
+    expect(saved!.rec?.setup.check?.here).toEqual(['a', 'b'])
+    expect(saved!.rec?.steps).toHaveLength(1)
   })
 })

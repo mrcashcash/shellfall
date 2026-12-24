@@ -13,6 +13,9 @@ import { medalsWon } from '../progress'
 import { art } from './art'
 import type { ProfileRank } from '../../shared/rated'
 import { missionsBlock, rankBlock, shootingBlock, type ShootingView } from './standing'
+import type { MyClub } from '../clubs'
+import { clubScreen, type ClubView } from './club'
+import { clubTag } from './rankBadge'
 import './profile.css'
 
 /** What the server keeps about the one asking. */
@@ -29,6 +32,8 @@ export interface Me {
   shooting?: ShootingView
   /** today's missions and how far along they are */
   missions?: MissionView
+  /** the club they are in, when they are in one */
+  club?: MyClub
 }
 
 interface Friends { account: boolean; friends: { id: string; name: string; /** the room they are waiting in, when it can be joined */ room?: string }[]; asked: { id: string; name: string }[]; asking: { id: string; name: string }[]; canAdd: string[] }
@@ -104,12 +109,19 @@ export function profileScreen(act: { back(): void; invite(): void }): HTMLElemen
     }
     drawMet()
     void ask()
+    // the club screen takes this page's place, and coming back draws the page afresh: the club may have changed meanwhile
+    const openClub = (view: ClubView): void => {
+      const club = clubScreen(view, me.club?.id ?? null, { back: () => club.replaceWith(profileScreen(act)) })
+      root.replaceWith(club)
+    }
     body.replaceChildren(
       levelBar(me),
       h('ul', { class: 'stats' },
         stat(t('profile.played'), String(me.played)), stat(t('profile.won'), String(me.won)), stat(t('profile.winRate'), me.played ? `${Math.round((me.won / me.played) * 100)}%` : '–')),
       h('h2', null, t('rank.title')),
       me.standing ? rankBlock(me.standing, me.rank, me.peak ?? 0) : h('p', { class: 'note' }, t('rank.placement.why', { n: 5 })),
+      h('h2', null, td('club.title')),
+      clubBlock(me.club, openClub),
       ...(me.missions ? [h('h2', null, td('mission.title')), missionsBlock(me.missions), h('p', { class: 'note' }, td('mission.note'))] : []),
       h('h2', null, t('shoot.title')),
       me.shooting ? shootingBlock(me.shooting) : h('p', { class: 'note' }, t('shoot.none')),
@@ -123,11 +135,24 @@ export function profileScreen(act: { back(): void; invite(): void }): HTMLElemen
       metList,
     )
   })
-  return h('aside', { class: 'side profile', 'aria-label': t('home.profile.title') },
+  const root = h('aside', { class: 'side profile', 'aria-label': t('home.profile.title') },
     h('header', { class: 'side-head' }, h('h1', null, t('home.profile.title')), h('button', { type: 'button', class: 'quiet', onclick: () => act.back() }, t('editor.back'))),
     h('p', { class: 'note' }, who ? t('profile.account', { name: who.username }) : t('profile.guest')),
     body,
   )
+  return root
+}
+
+/** The player's club on their own page: which it is and the way into it, or the two ways to get one. */
+function clubBlock(club: MyClub | undefined, open: (view: ClubView) => void): HTMLElement {
+  if (!club) {
+    return h('div', { class: 'club-line' },
+      h('button', { type: 'button', class: 'quiet', onclick: () => open({ at: 'find' }) }, td('club.find')),
+      h('button', { type: 'button', class: 'quiet', onclick: () => open({ at: 'new' }) }, td('club.new')))
+  }
+  return h('div', { class: 'club-line' },
+    clubTag(String(club.tag), club.colour), h('bdi', null, nm(String(club.name))), h('small', null, td(`club.role.${club.role}`)),
+    h('button', { type: 'button', class: 'primary', onclick: () => open({ at: 'club', id: club.id }) }, td('club.open')))
 }
 
 /** The last matches this player finished: how each went, on what, against whom, and how long ago. */

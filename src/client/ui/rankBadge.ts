@@ -1,6 +1,9 @@
 import type { Rank } from '../../shared/tiers'
-import { h } from '../dom'
+import { PALETTE } from '../../shared/match'
+import { css, h } from '../dom'
 import { t, td } from '../i18n'
+import type { RankEntry } from '../ranks'
+import './club.css'
 
 type Shown = Pick<Rank, 'tier' | 'division' | 'placed'> & Partial<Pick<Rank, 'left'>>
 
@@ -16,6 +19,17 @@ export function rankName(r: Shown): string {
   if (!r.placed) return t('rank.unplaced')
   const tier = td(`rank.${r.tier}`)
   return r.division ? `${tier} ${td(`rank.division.${r.division}`)}` : tier
+}
+
+/** A club's tag in the club's colour, as it stands before a member's name. A colour off the palette falls back to the first. */
+export function clubTag(tag: string, colour = 0): HTMLElement {
+  return h('span', { class: 'club-tag', dir: 'ltr', style: `color:${css(PALETTE[colour] ?? PALETTE[0])}`, title: td('club.tag.title', { tag }) }, tag)
+}
+
+/** Fills the slot kept beside a name: the rank badge into it, and the club tag, when there is one, between it and the name. */
+export function fillRankSlot(slot: HTMLElement, r: RankEntry): void {
+  slot.append(rankBadge(r, 'small'))
+  if (r.tag) slot.after(clubTag(r.tag, r.clubColour))
 }
 
 /**

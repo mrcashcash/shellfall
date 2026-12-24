@@ -1,16 +1,19 @@
 import { mapThumb } from './mapThumb'
 import { art } from './art'
 import { keepTab, lobbyTabs, type LobbyTab } from './lobbyTabs'
+import { clock, openStage } from './openGame'
 import { portrait } from '../scene/portrait'
 import './lobby.css'
 import { copyBox } from './dialog'
-import { rankBadge } from './rankBadge'
+import { fillRankSlot } from './rankBadge'
 import { balanceTeams, fairness } from '../../shared/fair'
 import { CASH_CHOICES, DEFAULT_RULES, MODES, MAPS, PALETTE, RULE_CHOICES, bankOn, rulesOf } from '../../shared/match'
 import type { Mode, Rules } from '../../shared/match'
+import { queueOf, type Queue } from '../../shared/queue'
 import type { MapId } from '../../shared/types'
 import { WEAPON_IDS } from '../../shared/weapons'
 import { account } from '../account'
+import { audio } from '../audio'
 import { css, h } from '../dom'
 import { nm, t, td } from '../i18n'
 import { LOOKS, lookName, lookProgress, lookRule, PAINTS, paintName, paintRule, progressText, readCounters, unlocked } from '../looks'
@@ -22,6 +25,36 @@ const RULE_KEYS = ['gravity', 'wind', 'crates', 'sudden', 'weather', 'buildings'
 const BODY_NUMS = [0, 1, 2, 3, 4, 5, 6, 7] as const
 /** the page of the room screen in use, and how far down it is scrolled: both are kept across the redraw every change brings */
 let tabNow: LobbyTab = 'players', scrolled = 0
+
+/** the open game this player last had a seat in, and the roll-call already rung for: both outlive the redraw every change brings */
+let seatedIn = '', rung = 0
+
+/** Runs `draw` now and every second after, until the element it keeps fresh has left the page. */
+function everySecond(el: HTMLElement, draw: () => void): HTMLElement {
+  draw()
+  const timer = window.setInterval(() => { if (el.isConnected) draw(); else clearInterval(timer) }, 1000)
+  return el
+}
+
+/** The foot of an open game, which nobody hosts: who is still needed, the countdown, or the roll-call before it begins. */
+function openFoot(link: Link, q: Queue): HTMLElement {
+  const v = store.view!
+  // the server's times, read on this device's clock
+  const left = (at: number) => at - (Date.now() + store.skew)
+  const stage = openStage(v, store.you)
+  if (stage === 'short') return h('p', { class: 'note waiting' }, td('open.need', { n: v.players.filter(p => !p.bot && p.connected).length, min: q.min }))
+  if (stage === 'count') {
+    const line = h('p', { class: 'note waiting', role: 'timer' })
+    return everySecond(line, () => { line.textContent = td('open.starts', { time: clock(left(v.startsAt!)) }) })
+  }
+  const check = v.check!
+  if (stage === 'answered') return h('p', { class: 'note waiting' }, td('open.answered', { n: check.here.length, total: v.players.length }))
+  // asked whether they are still there: a player in another tab should notice, so the title says so and a chime rings once
+  document.title = td('title.starting')
+  if (rung !== check.until) { rung = check.until; audio.ready() }
+  const btn: HTMLButtonElement = h('button', { type: 'button', class: 'primary big', onclick: () => link.act({ a: 'here' }) })
+  return everySecond(btn, () => { btn.textContent = td('open.here', { secs: Math.max(0, Math.ceil(left(check.until) / 1000)) }) })
+}
 
 /** What differs from a normal match, in words, or nothing. */
 function rulesSummary(r: Rules): string {
@@ -40,8 +73,11 @@ export function lobbyScreen(link: Link, leave: () => void): HTMLElement {
   const me = store.me()
   // a tournament duel is played as it was set up: there is nothing for its host to choose
   const cup = !!v.config.tournament
-  const host = store.isHost() && !cup
-  const full = v.players.length >= 8
+  const host = store.isHost() && !cup && !v.config.queue
+  // an open game: nobody hosts it, and it seats as many as its kind takes
+  const queue = queueOf(v.config.queue)
+  const full = v.players.length >= (queue?.seats ?? 8)
+  if (queue && me) seatedIn = v.code
   const url = `${location.origin}/r/${v.code}`
   const hostName = store.player(v.hostId)?.name
 
@@ -59,7 +95,7 @@ export function lobbyScreen(link: Link, leave: () => void): HTMLElement {
   const fairText = h('span', null), fair = host && v.players.length >= 2 ? h('p', { class: 'fair' }, h('i', { 'aria-hidden': 'true' }), fairText) : null
   const showRanks = (): void => {
     const ranks = ranksFor(people, showRanks)
-    for (const [id, slot] of slots) if (ranks[id] && !slot.firstChild) slot.append(rankBadge(ranks[id], 'small'))
+    for (const [id, slot] of slots) if (ranks[id] && !slot.firstChild) fillRankSlot(slot, ranks[id])
     if (!fair) return
     const how = fairness(fairPoints(v.players, ranks, v.config.teams))
     fair.className = `fair fair-${how}`
@@ -180,6 +216,7 @@ export function lobbyScreen(link: Link, leave: () => void): HTMLElement {
   const start = host
     ? [h('button', { type: 'button', class: 'primary big', disabled: short || (v.config.teams && new Set(v.players.map(p => p.team)).size < 2), onclick: () => link.act({ a: 'start' }) }, t('lobby.start')),
        short && h('p', { class: 'note' }, t(mode === 'range' ? 'lobby.range.one' : 'lobby.needTwo'))]
+    : queue ? [me ? openFoot(link, queue) : h('p', { class: 'note waiting' }, td(seatedIn === v.code ? 'open.leftOut' : 'open.full'))]
     : [h('p', { class: 'note waiting' }, cup ? t('cup.waiting') : me ? (hostName ? t('lobby.waiting', { host: nm(hostName) }) : t('lobby.waiting.host')) : t('lobby.full'))]
 
   // a logged-in player is told what they will start with, and that bringing more than the room gives makes the match unrated
@@ -188,7 +225,8 @@ export function lobbyScreen(link: Link, leave: () => void): HTMLElement {
   const held = account()?.bank
   const bank = me && held !== undefined && !cup
     ? h('p', { class: 'note bank-note' }, !bankOn(v.config) ? t('lobby.bank.off', { money: held.toLocaleString('en-US') })
-      : t(held > cash ? 'lobby.bank.more' : 'lobby.bank.less', { money: held.toLocaleString('en-US'), start: Math.max(cash, held).toLocaleString('en-US') }))
+      // an open game is played on the room's money, whatever an account holds
+      : t(held > cash && !queue ? 'lobby.bank.more' : 'lobby.bank.less', { money: held.toLocaleString('en-US'), start: (queue ? cash : Math.max(cash, held)).toLocaleString('en-US') }))
     : null
 
   // ---------- the screen: a head and a foot that stay put, and one page between them ----------
@@ -201,7 +239,8 @@ export function lobbyScreen(link: Link, leave: () => void): HTMLElement {
     h('button', { type: 'button', role: 'tab', 'aria-selected': String(id === tabNow), onclick: () => { if (id === tabNow) return; tabNow = id; scrolled = 0; el.replaceWith(lobbyScreen(link, leave)) } },
       t(`lobby.tab.${id}`), badge[id] ? h('small', null, badge[id]!) : null)))
   const el: HTMLElement = h('aside', { class: 'panel lobby' },
-    h('header', null, h('div', null, h('h2', null, t('lobby.room'), ' ', h('span', { class: 'code', dir: 'ltr' }, v.code)), h('p', { class: 'note' }, t('lobby.seats', { n: v.players.length }))), copy),
+    h('header', null, h('div', null, queue ? h('h2', { class: 'kind' }, td('open.title', { kind: td(`open.${queue.id}.name`) })) : h('h2', null, t('lobby.room'), ' ', h('span', { class: 'code', dir: 'ltr' }, v.code)),
+      h('p', { class: 'note' }, queue ? td('open.seats', { n: v.players.length, seats: queue.seats }) : t('lobby.seats', { n: v.players.length }))), copy),
     tabs, page,
     h('footer', null, bank, ...start, h('button', { type: 'button', class: 'link', onclick: leave }, t('leave.room'))),
   )

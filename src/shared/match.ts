@@ -1,3 +1,4 @@
+import { CHECK_MS, queueOf, startTime } from './queue'
 import { decodeMap } from './custommap'
 import { dailySeed, dailySetup, dayOf, isDay, isWeek, weekKey } from './daily'
 import {
@@ -27,7 +28,7 @@ export const MAPS: MapId[] = ['hills', 'islands', 'canyon', 'plains', 'peaks']
 export const MAP_NAMES: Record<MapId, string> = { hills: 'Rolling hills', islands: 'Islands', canyon: 'Canyon', plains: 'Open plains', peaks: 'High peaks' }
 export const TEAM_NAMES = ['Hawks', 'Wolves']
 export const GEAR: GearId[] = ['teleport', 'calm', 'decoy', 'mine']
-export interface Config { rounds: number; turnSecs: number; teams: boolean; map: MapId; size?: 'full' | 'compact'; cash?: number; /** shown in the public list while in the lobby */ open?: boolean; rules?: Rules; mode?: Mode; /** which campaign level this room is playing, if any */ campaign?: number | null; /** the day this room is playing as its daily challenge, if any */ daily?: string | null; /** true when the host has put their own drawn map on */ custom?: boolean; /** set when this room is one duel of a tournament */ tournament?: { code: string; round: number; slot: number }; /** false when the host wants everyone on the room's starting money, whatever their accounts hold */ bank?: boolean; /** what the shop charges, as a percentage of the listed prices: set by the operator when the room is made, never by the host */ prices?: number }
+export interface Config { rounds: number; turnSecs: number; teams: boolean; map: MapId; size?: 'full' | 'compact'; cash?: number; /** shown in the public list while in the lobby */ open?: boolean; /** set when this is an open game nobody hosts: which kind (see queue.ts) */ queue?: string; rules?: Rules; mode?: Mode; /** which campaign level this room is playing, if any */ campaign?: number | null; /** the day this room is playing as its daily challenge, if any */ daily?: string | null; /** true when the host has put their own drawn map on */ custom?: boolean; /** set when this room is one duel of a tournament */ tournament?: { code: string; round: number; slot: number }; /** false when the host wants everyone on the room's starting money, whatever their accounts hold */ bank?: boolean; /** what the shop charges, as a percentage of the listed prices: set by the operator when the room is made, never by the host */ prices?: number }
 
 /**
  * What something costs in this room. The operator can make the whole shop dearer or cheaper; a match played for a public
@@ -198,6 +199,10 @@ export interface Match {
   held?: Record<string, { color: number; body: number; team?: 0 | 1; host: boolean; at: number }>
   /** once the match is over: who wants another, and on which map. Gone as soon as the room is back in the lobby */
   votes?: Record<string, Vote>
+  /** an open game: when it will ask who is there, once enough are seated */
+  startsAt?: number
+  /** an open game about to begin: who has said they are there, and until when the rest may */
+  check?: { until: number; here: string[] }
 }
 
 /** what one person asks for at the end of a match */
@@ -227,6 +232,10 @@ export type Action =
   | { a: 'use'; item: GearId; x?: number; z?: number }
   | { a: 'map'; data: string | null }
   | { a: 'seed'; allow: string[]; tournament: { code: string; round: number; slot: number } }
+  /** the server makes a fresh room into an open game of one kind */
+  | { a: 'queue'; id: string }
+  /** a seated player says they are there, when an open game asks before it begins */
+  | { a: 'here' }
   | { a: 'pick'; target: string; name?: string }
   /** the room tells the match what a logged-in player's account holds; null for a seat that is nobody's account */
   | { a: 'bank'; id: string; money: number | null }
@@ -248,6 +257,9 @@ export type Effect =
 
 export interface MatchView {
   code: string
+  /** an open game: when it will begin, and the roll-call before it does */
+  startsAt?: number
+  check?: { until: number; here: string[] }
   /** someone began on more money than the room gives, so the match is not rated */
   banked?: boolean
   /** tallies of those watching, best first; their own call this round; and whether a call can still be made */
@@ -310,6 +322,7 @@ export function minesFor(m: Match, viewer?: string): Mine[] {
 export function publicView(m: Match, now: number, withTerrain: boolean, viewer?: string): MatchView {
   const v: MatchView = {
     code: m.code, phase: m.phase, config: m.config, hostId: m.hostId, ...(m.banked ? { banked: true } : {}),
+    ...(m.startsAt !== undefined ? { startsAt: m.startsAt } : {}), ...(m.check ? { check: m.check } : {}),
     // what an account holds, and what it staked, are between it and the room: nobody is shown them
     players: m.players.some(p => p.bank !== undefined || p.stake !== undefined) ? m.players.map(({ bank: _bank, stake: _stake, ...p }) => p) : m.players, tanks: m.world?.tanks ?? [],
     wind: m.world?.wind ?? { x: 0, y: 0, z: 0 }, round: m.round, order: m.order, turn: currentPlayerId(m), turnEndsAt: m.turnEndsAt,
@@ -408,6 +421,8 @@ function roundOver(m: Match): boolean {
 }
 
 function fixHost(m: Match): void {
+  // an open game is nobody's
+  if (m.config.queue) { m.hostId = ''; return }
   const host = playerOf(m, m.hostId)
   if (host && !host.bot && host.connected) return
   m.hostId = humansOn(m)[0]?.id ?? m.players.find(p => !p.bot)?.id ?? ''
@@ -954,6 +969,23 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       m.config = { ...m.config, rounds: 3, turnSecs: 40, teams: false, open: false, mode: 'classic', size: 'full', campaign: null, daily: null, custom: false, tournament: { ...action.tournament } }
       return null
     }
+    case 'queue': {
+      const q = queueOf(action.id)
+      if (!sys || !inLobby || m.players.length > 0 || m.config.tournament || !q) return 'not allowed'
+      m.config = { ...m.config, rounds: q.rounds, turnSecs: 40, teams: false, open: true, mode: 'classic', campaign: null, daily: null, custom: false, queue: q.id }
+      return null
+    }
+    case 'here': {
+      if (!me || !inLobby || !m.check) return 'nothing to answer'
+      if (!m.check.here.includes(by)) m.check.here.push(by)
+      fx.push({ e: 'state' })
+      if (!m.players.every(p => m.check!.here.includes(p.id))) return null
+      delete m.check
+      delete m.startsAt
+      // some may have gone while the rest answered: too few is a wait for more, not a game
+      if (m.players.length < (queueOf(m.config.queue)?.min ?? 2)) return null
+      return run(m, SYSTEM, { a: 'start' }, now, fx)
+    }
     case 'join': {
       if (!sys || typeof action.id !== 'string') return 'not allowed'
       const known = playerOf(m, action.id)
@@ -963,7 +995,8 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
         if (wasEmpty) resume(m, now, fx)
         giveClockBack(m, known.id)
       } else if (!inLobby) return 'match already started'
-      else if (m.players.length >= MAX_PLAYERS) return 'room is full'
+      else if (m.players.length >= (queueOf(m.config.queue)?.seats ?? MAX_PLAYERS)) return 'room is full'
+      else if (m.check && !m.held?.[action.id]) return 'that game is starting'
       else if (m.config.daily && humansIn(m) >= 1) return 'that room is a daily challenge'
       else if (m.allow && !m.allow.includes(action.id)) return 'that room is for a tournament match'
       else {
@@ -1115,7 +1148,7 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
     }
     case 'start': {
       // the server itself starts a tournament duel
-      if (!(host || (sys && m.config.tournament)) || !inLobby) return 'only the host can start'
+      if (!(host || (sys && (m.config.tournament || m.config.queue))) || !inLobby) return 'only the host can start'
       const day = m.config.daily
       if (day) {
         // the day's match is played exactly as set, whatever was changed in the lobby after choosing it:
@@ -1265,6 +1298,21 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
         advance(m, now, fx)
       }
       else if (m.phase === 'shop') startRound(m, now, fx)
+      else if (inLobby && m.config.queue) {
+        if (m.check) {
+          if (now < m.check.until) return null
+          // whoever did not answer is left out; the rest play if they are still enough, and wait for more if not
+          const here = m.check.here
+          m.players = m.players.filter(p => here.includes(p.id))
+          delete m.check
+          delete m.startsAt
+          fx.push({ e: 'state' })
+          if (m.players.length >= (queueOf(m.config.queue)?.min ?? 2)) return run(m, SYSTEM, { a: 'start' }, now, fx)
+        } else if (m.startsAt !== undefined && now >= m.startsAt) {
+          m.check = { until: now + CHECK_MS, here: [] }
+          fx.push({ e: 'state' })
+        }
+      }
       return null
     }
     case 'buy': {
@@ -1325,6 +1373,20 @@ export function apply(m: Match, by: string, action: Action, now: number): Effect
     why = 'bad message'
   }
   if (why) return [{ e: 'reject', to: by, why }]
+  // an open game keeps its own clock: it runs while enough are seated, and only in the lobby
+  const q = queueOf(m.config.queue)
+  if (q) {
+    const was = m.startsAt
+    if (m.phase !== 'lobby') { delete m.startsAt; delete m.check }
+    // nobody is left to answer: the roll-call is off, and the table is anyone's again
+    else if (m.check && !m.players.some(p => !p.bot && p.connected)) { delete m.check; delete m.startsAt }
+    else if (!m.check) {
+      const at = startTime(q, m.players.filter(p => !p.bot && p.connected).length, m.startsAt, now)
+      if (at === undefined) delete m.startsAt
+      else m.startsAt = at
+    }
+    if (m.startsAt !== was && !fx.some(e => e.e === 'state')) fx.push({ e: 'state' })
+  }
   // several state changes in one action become a single broadcast, placed last
   const states = fx.filter(e => e.e === 'state') as Extract<Effect, { e: 'state' }>[]
   if (states.length <= 1) return fx

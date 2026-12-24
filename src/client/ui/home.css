@@ -13,6 +13,13 @@
 .home .hint { margin: 0; padding: 0 4px; }
 .home .hint + .hint { margin-top: -6px; }
 
+/* open games: one button a kind, side by side while there is room and one under another when there is not */
+.home .open-games h3 { margin: 4px 0 6px; }
+.home .open-games .kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 6px; }
+.home .open-games button { display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 0; min-height: 0; padding: 8px 4px; text-align: center; line-height: 1.2; overflow-wrap: anywhere; }
+.home .open-games button span { font-size: 12px; opacity: 0.75; }
+.home .open-games button small { font-size: 12px; color: var(--amber); }
+
 /* the pages that open from the menu (profile, tables, privacy and the rest) */
 aside.side { background: rgba(21, 18, 58, 0.9); border-radius: 18px; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45); backdrop-filter: blur(14px); scrollbar-width: thin; }
 

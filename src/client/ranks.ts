@@ -29,7 +29,10 @@ export function fairPoints(seats: readonly { id: string; bot: number; team?: num
   })
 }
 
-const known = new Map<string, Rank>()
+/** What is kept for one player: their rank, and the tag and colour of their club when they are in one. */
+export type RankEntry = Rank & { tag?: string; clubColour?: number }
+
+const known = new Map<string, RankEntry>()
 /** every id asked about this visit: being fetched now, answered, or the time its ask failed */
 const asked = new Map<string, 'asking' | 'done' | number>()
 /** screens to tell when an answer comes in */
@@ -44,6 +47,14 @@ function clean(raw: unknown): Rank | null {
   return { tier: r.tier!, division: r.division!, placed: r.placed, points: num(r.points), left: num(r.left), into: num(r.into), span: num(r.span) }
 }
 
+/** The club part of an answer: the tag is shown beside names and the colour picks from the palette, so only well shaped ones pass. */
+export function cleanClub(raw: unknown): { tag?: string; clubColour?: number } {
+  const r = raw as { tag?: unknown; clubColour?: unknown } | null
+  if (!r || typeof r !== 'object' || typeof r.tag !== 'string' || !/^[A-Z0-9]{2,4}$/.test(r.tag)) return {}
+  const c = r.clubColour
+  return { tag: r.tag, ...(typeof c === 'number' && Number.isInteger(c) && c >= 0 && c <= 7 ? { clubColour: c } : {}) }
+}
+
 /**
  * The ranks already known for these players. Any of them not asked about yet this visit is fetched, once, and `onChange`
  * is called when the answer brings something new. A player the server does not know simply never gets a rank.
@@ -53,7 +64,7 @@ export function ranksMoved(): void {
   for (const [id, state] of asked) if (state === 'done') asked.delete(id)
 }
 
-export function ranksFor(ids: string[], onChange: () => void): Record<string, Rank> {
+export function ranksFor(ids: string[], onChange: () => void): Record<string, RankEntry> {
   const now = Date.now()
   const need = [...new Set(ids)].filter(id => {
     if (!PLAYER_ID.test(id)) return false
@@ -71,7 +82,7 @@ export function ranksFor(ids: string[], onChange: () => void): Record<string, Ra
         for (const id of need) {
           asked.set(id, 'done')
           const rank = body && body.ranks && Object.hasOwn(body.ranks, id) ? clean(body.ranks[id]) : null
-          if (rank) { known.set(id, rank); fresh = true }
+          if (rank) { known.set(id, { ...rank, ...cleanClub(body.ranks![id]) }); fresh = true }
         }
         return fresh
       })
@@ -84,7 +95,7 @@ export function ranksFor(ids: string[], onChange: () => void): Record<string, Ra
         for (const fn of tell) fn()
       })
   }
-  const out: Record<string, Rank> = {}
+  const out: Record<string, RankEntry> = {}
   for (const id of ids) { const rank = known.get(id); if (rank) out[id] = rank }
   return out
 }

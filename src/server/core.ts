@@ -8,6 +8,7 @@ import { resultOf, type MatchResult } from '../shared/ranking'
 import { MAP_CHARS } from '../shared/custommap'
 import { RULES_VERSION, matchFingerprint, newRecording, packMatchReplay, record, runMatchReplay, type MatchReplay, type Recording, type ReplayData } from '../shared/replay'
 import { MAX_PLAYERS, WATER_LEVEL } from '../shared/constants'
+import { queueOf } from '../shared/queue'
 import type { Aim, Field, SimEvent, Struct, Tank } from '../shared/types'
 
 /** A room with no human connected for this long deletes itself. */
@@ -27,7 +28,7 @@ export interface Paid { id: string; at: string; net: Record<string, number> }
 export interface Live { code: string; phase: string; round: number; rounds: number; players: number; people: number; host: string; mode: string; open: boolean; /** the people in it now, so a friend can be found; never shown on a page */ ids?: string[]; /** not a room a newcomer can be seated in */ closed?: boolean }
 
 /** What the public list shows about an open room. */
-export interface Listing { code: string; host: string; players: number; seats: number; map: string; teams: boolean; /** connected people, bots left out */ people: number; mode: string; rounds: number; /** a host has changed the rules */ custom: boolean; /** the average rank points of its people, added by the room when it can ask the books */ level?: number }
+export interface Listing { code: string; host: string; players: number; seats: number; map: string; teams: boolean; /** connected people, bots left out */ people: number; mode: string; rounds: number; /** a host has changed the rules */ custom: boolean; /** an open game: which kind */ queue?: string; /** the average rank points of its people, added by the room when it can ask the books */ level?: number }
 
 // whole words only (after undoing the usual digit-for-letter swaps), so place names and surnames are left alone
 const RUDE = /\b(fuck\w*|shit\w*|cunt\w*|bitch\w*|asshole\w*|nigg\w*|fag\w*|rape\w*|nazi\w*|whore\w*|dick|cock|pussy|slut\w*)\b/
@@ -110,6 +111,8 @@ export function buildMatchReplay(rec: Recording, m: Match): MatchReplay {
     if (p.bank !== undefined && (!bankOn(setup.config) || p.bank <= p.money)) delete p.bank
   }
   setup.hostId = as(setup.hostId)
+  // an open game's record begins in its roll-call: who had answered goes by the same stand-in ids
+  if (setup.check) setup.check.here = setup.check.here.map(as)
   // the scene picks the clear-weather sky from the first and last letters of the room code: these two give the same sky
   const sky = clearSky(m.code, 0)
   setup.code = 'A' + (['B', 'C', 'D', 'E', 'F', 'G'].find(c => clearSky('A' + c, 0) === sky) ?? 'B')
@@ -169,17 +172,21 @@ export class RoomCore {
    */
   private apply(by: string, action: Action, now: number): Effect[] {
     const m = this.match
-    if (m.phase === 'lobby' && action?.a === 'start') {
+    // an open game is never sent a start: it begins on the last answer to its roll-call, or when the roll-call runs out
+    const starts = m.phase === 'lobby' && (action?.a === 'start' || (!!m.config.queue && (action?.a === 'here' || action?.a === 'timeout')))
+    if (starts) {
       // The accounts set each bank aside just before a start. A start that reaches here without that brings none: what
       // was heard when a player joined is not money to play with.
       if (!this.granted && this.io.bank) for (const p of m.players) if (p.bank !== undefined) p.bank = 0
       this.granted = false
     }
-    const setup = m.phase === 'lobby' && action?.a === 'start' ? structuredClone(m) : null
+    const before = starts ? structuredClone(m) : null
     const live = m.phase !== 'lobby' && m.phase !== 'over'
     const wasOver = m.phase === 'over'
     const fx = apply(m, by, action, now)
     if (fx.some(e => e.e === 'reject')) return fx
+    // only what did begin a match is the start of its record
+    const setup = m.phase !== 'lobby' ? before : null
     // a record is a nicety: failing to keep one must never get in the way of the match
     try {
       if (setup) { this.rec = newRecording(setup, now); this.kept = null }
@@ -413,6 +420,9 @@ export class RoomCore {
       }
     } else if (this.timed() && now >= m.turnEndsAt) {
       fx = this.apply(SYSTEM, { a: 'timeout' }, now)
+    } else if (this.openAt() !== null && now >= this.openAt()!) {
+      // an open game: time to ask who is there, or the asking is over
+      fx = this.apply(SYSTEM, { a: 'timeout' }, now)
     }
     this.dispatch(fx, now)
     this.settle(now, fx.length > 0)
@@ -424,6 +434,13 @@ export class RoomCore {
   private timed(): boolean {
     const p = this.match.phase
     return p === 'playing' || p === 'resolving' || p === 'shop'
+  }
+
+  /** When an open game in its lobby next needs the clock: the end of its roll-call, or else the end of its wait. Null for anything else. */
+  private openAt(): number | null {
+    const m = this.match
+    if (m.phase !== 'lobby' || !m.config.queue) return null
+    return m.check?.until ?? m.startsAt ?? null
   }
 
   private botToMove(): string | null {
@@ -513,8 +530,10 @@ export class RoomCore {
     const m = this.match
     // and never one a stranger could not take a seat in: a set challenge, a tournament duel, a one-player mode
     const closed = !!m.config.daily || !!m.config.tournament || !!m.allow || m.config.campaign != null || m.config.mode === 'range'
-    const entry: Listing | null = m.config.open && !closed && m.phase === 'lobby' && anyone && m.players.length < MAX_PLAYERS
-      ? { code: m.code, host: publicName(m.players.find(p => p.id === m.hostId)?.name ?? ''), players: m.players.length, people: m.players.filter(p => !p.bot && p.connected).length, seats: MAX_PLAYERS, map: m.config.map ?? 'hills', teams: !!m.config.teams, mode: m.config.mode ?? 'classic', rounds: m.config.rounds, custom: JSON.stringify(rulesOf(m.config)) !== JSON.stringify(DEFAULT_RULES) || !!m.config.custom }
+    // an open game has as many seats as its kind, nobody's name on it, and is not for newcomers while it asks who is there
+    const q = queueOf(m.config.queue), seats = q?.seats ?? MAX_PLAYERS
+    const entry: Listing | null = m.config.open && !closed && m.phase === 'lobby' && anyone && m.players.length < seats && !(q && m.check)
+      ? { code: m.code, host: q ? '' : publicName(m.players.find(p => p.id === m.hostId)?.name ?? ''), ...(q ? { queue: q.id } : {}), players: m.players.length, people: m.players.filter(p => !p.bot && p.connected).length, seats, map: m.config.map ?? 'hills', teams: !!m.config.teams, mode: m.config.mode ?? 'classic', rounds: m.config.rounds, custom: JSON.stringify(rulesOf(m.config)) !== JSON.stringify(DEFAULT_RULES) || !!m.config.custom }
       : null
     const key = JSON.stringify(entry)
     if (key !== this.lastListing) { this.lastListing = key; this.io.list?.(entry) }
@@ -526,7 +545,7 @@ export class RoomCore {
     // the time of the result is part of what is kept, whatever else did or did not change
     if (changed || this.at !== was) this.io.save(this.saved())
     if (this.emptySince !== null) return this.io.setAlarm(this.emptySince + EMPTY_ROOM_MS)
-    if (!this.timed()) return this.io.setAlarm(null)
+    if (!this.timed()) return this.io.setAlarm(this.openAt())
     const aimed = this.planned?.turn === this.match.turnEndsAt
     this.io.setAlarm(this.botToMove() ? Math.min(this.botAt() - (aimed ? 0 : this.botLead()), this.match.turnEndsAt) : this.match.turnEndsAt)
   }

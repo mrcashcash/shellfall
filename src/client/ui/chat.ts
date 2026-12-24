@@ -3,7 +3,7 @@ import { css, h } from '../dom'
 import { t } from '../i18n'
 import type { Link } from '../net'
 import { reportBox } from './report'
-import { rankBadge } from './rankBadge'
+import { fillRankSlot } from './rankBadge'
 import { rankIds } from './rankIds'
 import { ranksFor } from '../ranks'
 import { EMOTES, EMOTE_GAP_MS, type EmoteId } from '../../shared/protocol'
@@ -25,7 +25,7 @@ export function createChat(): Chat {
   const showRanks = (): void => {
     const slots = [...log.querySelectorAll<HTMLElement>('.rank-slot:empty')]
     const ranks = ranksFor(rankIds(slots.map(s => ({ id: s.dataset.id ?? '' }))), showRanks)
-    for (const slot of slots) { const rank = ranks[slot.dataset.id ?? '']; if (rank) slot.append(rankBadge(rank, 'small')) }
+    for (const slot of slots) { const rank = ranks[slot.dataset.id ?? '']; if (rank) fillRankSlot(slot, rank) }
   }
   const log = h('div', { class: 'log', 'aria-live': 'polite' }, empty)
   const input: HTMLInputElement = h('input', { type: 'text', maxLength: 200, placeholder: t('chat.placeholder'), 'aria-label': t('chat.label'), autocomplete: 'off', enterKeyHint: 'send' })

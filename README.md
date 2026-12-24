@@ -76,6 +76,10 @@ Shooting is kept apart from rank. Each player has lifetime figures (hit rate, di
 
 Every day there are three missions, the same for everyone, drawn from those shooting counters: an easy one, a medium one and a hard one (land hits, deal damage, hit in a strong wind and so on). Finishing one pays experience (40, 70 or 120), and all three in one day pay 100 more. They move on in matches against other tanks that are played to the end, and change at midnight UTC. Progress is on the profile and on the results screen. The rules are in `src/shared/missions.ts`.
 
+Open games are public rooms nobody hosts, in three sizes: Duel (2), Skirmish (up to 4) and Big battle (up to 8). A player takes a seat from the home screen and the game begins by itself: ten seconds after the last seat is taken, or a minute after enough are seated (2, 2 and 3), whichever comes first. Before it begins everyone has 15 seconds to press "I'm here"; whoever does not is left out, and the rest play if they are still enough. They are played on the room's money and count for rank like any match. The rules are in `src/shared/queue.ts`.
+
+Clubs: a player can start one (a name, a 2 to 4 character tag, a colour, open or by request) or join one, and is in at most one. A club holds up to 30 members with an owner and officers; its points are the average rank points of its five best placed members. The tag shows before a member's name in rooms, matches and chat, and every member can open the club's own private room. The rules are in `src/shared/clubs.ts`, the storage in `src/server/clubBook.ts`.
+
 Rank also shows and counts elsewhere:
 
 - A small badge sits beside each person's name in the room, in the match and in chat, and each recent match on the profile says what it did to the rank.

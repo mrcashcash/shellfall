@@ -7,9 +7,10 @@ import { dayOf, isChallenge } from '../shared/daily'
 import { START_RATING, weekOf, type MatchResult, SEASON_PLACES, seasonLabel, seasonOf } from '../shared/ranking'
 import { applyResult, migrate, profileRank, soften, type Book } from '../shared/rated'
 import { PLACEMENT, rankChange, rankOf } from '../shared/tiers'
-import { BOT, RD_MAX } from '../shared/skill'
+import { BOT, RD_MAX, START } from '../shared/skill'
 import { MARKSMAN_SHOTS, addShooting, cleanShooting, emptyShooting, figures, grade, keepShooting } from '../shared/shooting'
 import type { Env } from './index'
+import { CLUB_TABLES, ClubBook } from './clubBook'
 
 const KEEP_MATCHES = 5000
 const ID = /^[0-9a-f]{16}$/
@@ -37,6 +38,7 @@ function standing(row: Record<string, SqlStorageValue>): Record<string, unknown>
  */
 export class Records extends DurableObject<Env> {
   private sql: SqlStorage
+  private clubs: ClubBook
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
@@ -77,12 +79,16 @@ export class Records extends DurableObject<Env> {
     this.sql.exec('CREATE TABLE IF NOT EXISTS missions (day TEXT NOT NULL, id TEXT NOT NULL, progress TEXT NOT NULL, PRIMARY KEY (day, id))')
     // kept replays that are to be taken away and have not yet been confirmed gone
     this.sql.exec('CREATE TABLE IF NOT EXISTS drops (code TEXT PRIMARY KEY)')
+    // clubs live here too: their points come from their members' ranks
+    this.sql.exec(CLUB_TABLES)
+    this.clubs = new ClubBook(this.sql, fn => ctx.storage.transactionSync(fn))
     // the replay a match was kept under, for books begun before matches had one
     if (!this.sql.exec("SELECT name FROM pragma_table_info('matches') WHERE name = 'replay'").toArray().length) this.sql.exec('ALTER TABLE matches ADD COLUMN replay TEXT')
   }
 
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url), q = url.searchParams
+    if (url.pathname.startsWith('/club')) return this.clubs.handle(req, url)
     // the replay store has taken these away: they come off the list of those still to go
     if (url.pathname === '/dropped' && req.method === 'POST') {
       const codes = ((await req.json().catch(() => [])) as unknown[]).filter((c): c is string => typeof c === 'string' && REPLAY_CODE.test(c)).slice(0, 500)
@@ -146,7 +152,7 @@ export class Records extends DurableObject<Env> {
         last: log[0] ?? null,
         shooting: this.shootingOf(id),
         // today's missions are the player's own business: shown on their own page only
-        ...(q.get('own') === '1' ? { missions: missionView(dayOf(Date.now()), cleanProgress(this.sql.exec('SELECT progress FROM missions WHERE day = ? AND id = ?', dayOf(Date.now()), id).toArray()[0]?.progress)) } : {}),
+        ...(q.get('own') === '1' ? { club: this.clubs.of(id) ?? undefined, missions: missionView(dayOf(Date.now()), cleanProgress(this.sql.exec('SELECT progress FROM missions WHERE day = ? AND id = ?', dayOf(Date.now()), id).toArray()[0]?.progress)) } : {}),
       })
     }
     // the rank of each player in a room, for the badge by their seat
@@ -155,7 +161,11 @@ export class Records extends DurableObject<Env> {
       const out: Record<string, unknown> = {}
       for (const id of ids) {
         const row = this.sql.exec('SELECT rating, rd, ranked, tier FROM players WHERE id = ?', id).toArray()[0]
-        if (row) out[id] = rankOf({ r: row.rating as number, rd: row.rd as number }, row.ranked as number, row.tier as string)
+        // their club's tag and colour ride along, for the same badge
+        const club = this.clubs.of(id)
+        if (row) out[id] = { ...rankOf({ r: row.rating as number, rd: row.rd as number }, row.ranked as number, row.tier as string), ...(club ? { tag: club.tag, clubColour: club.colour } : {}) }
+        // a club member who has not finished a match yet still wears the tag, on the blank plate of someone unplaced
+        else if (club) out[id] = { ...rankOf(START, 0, ''), tag: club.tag, clubColour: club.colour }
       }
       return Response.json({ ranks: out })
     }
@@ -258,6 +268,8 @@ export class Records extends DurableObject<Env> {
         // nor do the people they met keep them on their lists
         this.sql.exec('DELETE FROM met WHERE other = ?', id)
         this.sql.exec('DELETE FROM friends WHERE id = ? OR other = ?', id, id)
+        // their club passes to the next in line, or goes with them if they were the last in it
+        this.clubs.forget(id)
         // old matches stay for the others who played in them, with this player's name and id taken out
         for (const m of this.sql.exec("SELECT n, players, replay FROM matches WHERE players LIKE ?", `%"${id}"%`).toArray()) {
           if (typeof m.replay === 'string' && REPLAY_CODE.test(m.replay)) this.sql.exec('INSERT OR IGNORE INTO drops (code) VALUES (?)', m.replay)

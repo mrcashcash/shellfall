@@ -1,4 +1,5 @@
 import { roomLevel } from '../shared/quick'
+import { queueOf } from '../shared/queue'
 import { mayConnect, netKey } from '../shared/limit'
 import { DurableObject } from 'cloudflare:workers'
 import { CASH_CHOICES, SYSTEM, apply, createMatch } from '../shared/match'
@@ -164,6 +165,9 @@ export class Room extends DurableObject<Env> {
         if (set && CASH_CHOICES.includes(set.cash)) saved.match.config.cash = set.cash
         if (set && set.prices !== 100) saved.match.config.prices = set.prices
       }
+      // an open game: a table of one kind, that nobody hosts
+      const queue = queueOf(url.searchParams.get('queue'))
+      if (queue) apply(saved.match, SYSTEM, { a: 'queue', id: queue.id }, now)
       // a quick-match room is on the public list from the start
       if (url.searchParams.get('open') === '1') saved.match.config.open = true
       await this.ctx.storage.put(KEY, saved)

@@ -1,0 +1,34 @@
+/* A club's tag wherever it stands before a name: the colour is the club's own, set on the element. */
+.club-tag { flex: none; font-weight: 800; font-size: 0.86em; letter-spacing: 0.04em; text-shadow: 0 1px 1px rgba(0, 0, 0, 0.5); }
+/* in the match strip the name follows in the same line, with no gap of its own */
+.strip li .who .club-tag { margin-inline-end: 4px; }
+
+/* The club screen borrows the profile's lists and figures; a row here carries buttons, so it wraps on a phone. */
+.club .met li { flex-wrap: wrap; row-gap: 6px; }
+.club .met li.you bdi { color: var(--amber); }
+.club .met bdi { flex: 1 1 9ch; }
+.club .met button { min-height: 34px; padding: 4px 12px; font-size: 14px; }
+.club .met button.link { padding: 4px 0; align-self: center; }
+.club .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.club .met .acts { margin-inline-start: auto; }
+.club .profile-body > .acts > button { flex: 1 1 150px; }
+.club .search { display: flex; gap: 8px; }
+.club .search input { flex: 1; min-width: 0; }
+.club .search button { flex: none; }
+.club-form, .club .field { display: grid; gap: 6px; }
+.club-form { gap: 14px; }
+.club .field small { font-size: 12px; opacity: 0.7; }
+.club .field .label { font-size: 14px; color: rgba(243, 234, 216, 0.8); }
+.club #club-tag { text-transform: uppercase; max-width: 9em; letter-spacing: 0.08em; }
+.club .problem { color: #ffb3a1; }
+.club .problem:empty, .club > .note:empty { display: none; }
+.club-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.club-head .club-tag { font-size: 20px; }
+.club-head strong { font: 700 22px/1.1 var(--display); min-width: 0; overflow-wrap: anywhere; }
+
+/* the player's own club on their profile: what it is, then the way in */
+.club-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 10px 12px; border-radius: var(--r-s, 9px); background: rgba(243, 234, 216, 0.06); }
+.club-line bdi { font-weight: 600; flex: 1 1 9ch; min-width: 0; overflow-wrap: anywhere; }
+.club-line small { opacity: 0.7; }
+.club-line button { flex: 1 1 130px; }
+.club-line bdi ~ button { flex: none; }

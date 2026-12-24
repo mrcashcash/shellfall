@@ -95,7 +95,7 @@ export function overScreen(link: Link, leave: () => void, playLevel?: (level: nu
         h('button', { type: 'button', class: earned > 0 && level < LEVELS.length - 1 ? 'quiet' : 'primary big', onclick: () => playLevel(level) }, t('over.retry')))
     : store.isHost()
     ? h('button', { type: 'button', class: 'primary big', onclick: () => link.act({ a: 'rematch' }) }, bar?.leader ? td('over.again.on', { map: t(`map.${bar.leader}`) }) : t('over.again'))
-    : h('p', { class: 'note waiting' }, t('over.hostCan'))
+    : v.config.queue ? null : h('p', { class: 'note waiting' }, t('over.hostCan'))
 
   // one slim strip above the buttons: who wants another match, and on which map. Each press sends the whole vote
   const vote = (what: Parameters<typeof changedVote>[1]) => link.act({ a: 'vote', ...changedVote(v.votes?.mine, what) })

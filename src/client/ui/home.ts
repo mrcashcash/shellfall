@@ -9,6 +9,8 @@ import { campaignStars, dailyBest, medalsWon } from '../progress'
 import { h } from '../dom'
 import { LANGS, lang, nm, setLang, t, td, type Lang } from '../i18n'
 import { TABS, TILES, firstTab, type Tab, type Tile } from './menu'
+import { waitingAt } from './openGame'
+import { QUEUES, queueOf } from '../../shared/queue'
 import './home.css'
 
 export interface HomeActions {
@@ -51,7 +53,9 @@ function record(): HTMLElement | null {
 
 /** The first screen: pick a name, then play online, play alone, or look at the extras, each on its own tab. */
 export function homeScreen(act: HomeActions, invited: string | null, notice: string | null): HTMLElement {
-  const name = h('input', { id: 'name', maxLength: 16, autocomplete: 'nickname', placeholder: t('name.default'), value: localStorage.getItem('shellfall.name') ?? '' })
+  const name = h('input', { id: 'name', maxLength: 16, autocomplete: 'nickname', placeholder: t('name.default'), value: localStorage.getItem('shellfall.name') ?? '',
+    // kept as typed, so the profile and a club know the name before the first room is joined
+    onchange: () => { const n = name.value.trim(); if (n) localStorage.setItem('shellfall.name', n) } })
   const code = h('input', { id: 'code', maxLength: 5, autocapitalize: 'characters', autocomplete: 'off', placeholder: 'ABCDE', dir: 'ltr', value: invited ?? '', class: 'code' })
   const err = h('p', { class: 'err', role: 'alert' }, notice ?? '')
   const who = () => {
@@ -72,10 +76,10 @@ export function homeScreen(act: HomeActions, invited: string | null, notice: str
   // ---------- online ----------
   const createBtn: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', onclick: () => go(createBtn, () => act.create(who())) }, t('home.create'))
   // quick match: join a room with a seat, or open a public one and wait there. A room can fill between the pick and the join, so it asks again
-  const quickBtn: HTMLButtonElement = h('button', { type: 'button', class: 'primary', onclick: () => go(quickBtn, async () => {
+  const findSeat = async (url: string): Promise<string | null> => {
     const skip: string[] = []
     for (let tries = 0; tries < 3; tries++) {
-      const r = (await (await fetch('/api/quick', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...auth(), skip }) })).json().catch(() => ({}))) as { code?: string; error?: string }
+      const r = (await (await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...auth(), skip }) })).json().catch(() => ({}))) as { code?: string; error?: string }
       if (r.error === 'closed for now') return t('net.shut')
       if (!r.code) break
       const problem = await act.seat(who(), r.code)
@@ -83,7 +87,8 @@ export function homeScreen(act: HomeActions, invited: string | null, notice: str
       skip.push(r.code)
     }
     return t('home.quick.none')
-  }) }, t('home.quick'))
+  }
+  const quickBtn: HTMLButtonElement = h('button', { type: 'button', class: 'primary', onclick: () => go(quickBtn, () => findSeat('/api/quick')) }, t('home.quick'))
   const joinBtn: HTMLButtonElement = h('button', { type: 'submit', class: invited ? 'primary' : 'quiet' }, invited ? t('home.join.code', { code: invited }) : t('home.join'))
   const form = h('form', {
     class: 'join',
@@ -95,18 +100,30 @@ export function homeScreen(act: HomeActions, invited: string | null, notice: str
     },
   }, h('label', { for: 'code' }, t('home.code.label')), h('div', { class: 'row' }, code, joinBtn))
 
+  // open games: rooms nobody hosts, which begin by themselves. One button a kind, taking a seat the way quick match does
+  const waits = new Map<string, HTMLElement>()
+  const openGames = h('div', { class: 'open-games' }, h('h3', null, td('open.heading')), h('div', { class: 'kinds' }, QUEUES.map(q => {
+    const btn: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', onclick: () => go(btn, () => findSeat(`/api/queue/${q.id}`)) }, h('strong', null, td(`open.${q.id}.name`)), h('span', null, q.seats === 2 ? td('open.size.two') : td('open.size.upTo', { n: q.seats })),
+      waits.set(q.id, h('small', null, td('open.nobody'))).get(q.id)!)
+    return btn
+  })))
+
   // open lobbies, refreshed while this screen is up
   const rooms = h('div', { class: 'open', hidden: true })
   const refresh = async () => {
     if (!rooms.isConnected && rooms.dataset.ready) return clearInterval(timer)
     rooms.dataset.ready = '1'
     try {
-      const r = (await (await fetch('/api/rooms')).json()) as { rooms?: { code: string; host: string; players: number; seats: number; map: string; teams: boolean; mode?: string; rounds?: number; custom?: boolean }[] }
+      const r = (await (await fetch('/api/rooms')).json()) as { rooms?: { code: string; host: string; players: number; seats: number; map: string; teams: boolean; mode?: string; rounds?: number; custom?: boolean; queue?: string }[] }
       const list = r.rooms ?? []
+      for (const [id, el] of waits) {
+        const n = waitingAt(list, id)
+        el.textContent = n ? td('open.waiting', { n }) : td('open.nobody')
+      }
       rooms.hidden = list.length === 0
       rooms.replaceChildren(h('h3', null, t('home.rooms')), h('ul', null, list.map(o => {
         const btn: HTMLButtonElement = h('button', { type: 'button', class: 'quiet tiny', onclick: () => go(btn, () => act.join(who(), o.code)) }, t('home.rooms.join'))
-        return h('li', null, h('span', null, h('b', null, t('home.rooms.host', { name: nm(o.host) })), h('small', null, ' ' + t(o.teams ? 'home.rooms.count.teams' : 'home.rooms.count', { players: o.players, seats: o.seats })),
+        return h('li', null, h('span', null, h('b', null, queueOf(o.queue) ? td(`open.${o.queue}.name`) : t('home.rooms.host', { name: nm(o.host) })), h('small', null, ' ' + t(o.teams ? 'home.rooms.count.teams' : 'home.rooms.count', { players: o.players, seats: o.seats })),
           o.mode ? h('small', { class: 'detail' }, t(o.custom ? 'home.rooms.detail.custom' : 'home.rooms.detail', { mode: td(`mode.${o.mode}.name`), rounds: o.rounds ?? 0 })) : null), btn)
       })))
     } catch { /* the list is a nicety; the code box still works */ }
@@ -180,7 +197,7 @@ export function homeScreen(act: HomeActions, invited: string | null, notice: str
   const grid = { solo: h('ul', { class: 'tiles' }, TILES.solo.map(tile)), more: h('ul', { class: 'tiles' }, TILES.more.map(tile)) }
   const foot = h('div', { class: 'foot' }, Object.keys(LANGS).length > 1 && language, h('button', { type: 'button', class: 'link', onclick: () => act.privacy() }, t('privacy.title')))
   const panes: Record<Tab, HTMLElement> = {
-    online: h('div', { class: 'pane' }, invited ? [form, h('p', { class: 'or' }, t('home.or.own')), createBtn] : [quickBtn, createBtn, h('p', { class: 'or' }, t('home.or.join')), form], rooms),
+    online: h('div', { class: 'pane' }, invited ? [form, h('p', { class: 'or' }, t('home.or.own')), createBtn] : [quickBtn, createBtn, h('p', { class: 'or' }, t('home.or.join')), form], openGames, rooms),
     solo: h('div', { class: 'pane' }, grid.solo, levels),
     more: h('div', { class: 'pane' }, grid.more, medals, foot),
   }

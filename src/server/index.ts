@@ -3,6 +3,7 @@ import { missionView } from '../shared/missions'
 import { roomLevel } from '../shared/quick'
 import { friendLists, mayAdd, shownName } from '../shared/friends'
 import { levelOf } from '../shared/level'
+import { CLUB_ID } from '../shared/clubs'
 import { MAP_CHARS, mapName } from '../shared/custommap'
 import { publicName } from './core'
 import { netKey } from '../shared/limit'
@@ -52,6 +53,8 @@ async function allowed(env: Env, req: Request, kind: string, max: number): Promi
 }
 
 const room = (env: Env, code: string) => env.ROOM.get(env.ROOM.idFromName(code))
+/** what may be asked of one club by POST */
+const CLUB_OPS = ['join', 'leave', 'answer', 'kick', 'role', 'settings', 'mine', 'room']
 
 /** The most a browser may send in one request. Nothing real is large: the biggest is a drawn map, about 22 kB. */
 const MAX_BODY = 64_000
@@ -266,6 +269,28 @@ export default {
     const url = new URL(req.url)
     const parts = url.pathname.split('/').filter(Boolean)
 
+    // an open game: the code of a table of this kind with a seat left, or of a new one
+    if (parts[0] === 'api' && parts[1] === 'queue' && parts.length === 3 && req.method === 'POST') {
+      if (!/^[a-z]{1,16}$/.test(parts[2])) return Response.json({ error: 'no such game' }, { status: 404 })
+      if (!(await allowed(env, req, 'quick', 120))) return Response.json({ error: 'too many, try later' }, { status: 429 })
+      if (!(await roomsOpen(env))) return shut()
+      const body = (await bodyOf(req)) as { skip?: unknown } | null
+      const skip = Array.isArray(body?.skip) ? body.skip.filter((c): c is string => typeof c === 'string' && CODE.test(c)).slice(0, 5) : []
+      const dir = env.DIRECTORY.get(env.DIRECTORY.idFromName('main'))
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const code = randomCode()
+        // the directory finds the table and holds the new one in a single step, so two who ask at once sit together
+        const res = await dir.fetch(`https://dir/seat?queue=${parts[2]}&fresh=${code}&skip=${skip.join(',')}`)
+        if (res.status === 404) return Response.json({ error: 'no such game' }, { status: 404 })
+        if (!res.ok) continue
+        const got = (await res.json()) as { code: string; made: boolean }
+        if (!got.made) return Response.json({ code: got.code, made: false })
+        if ((await room(env, code).fetch(`https://room/create?code=${code}&queue=${parts[2]}`)).ok) return Response.json({ code, made: true })
+        // that code was taken: the seat held under it is given up
+        await dir.fetch('https://dir/set', { method: 'POST', body: JSON.stringify({ code, entry: null }) })
+      }
+      return Response.json({ error: 'could not create a room' }, { status: 503 })
+    }
     // quick match: the code of an open room with a seat, or of a new public room
     if (parts[0] === 'api' && parts[1] === 'quick' && req.method === 'POST') {
       if (!(await allowed(env, req, 'quick', 120))) return Response.json({ error: 'too many, try later' }, { status: 429 })
@@ -282,6 +307,36 @@ export default {
         const code = randomCode()
         const res = await room(env, code).fetch(`https://room/create?code=${code}&open=1`)
         if (res.ok) return Response.json({ code, made: true })
+      }
+      return Response.json({ error: 'could not create a room' }, { status: 503 })
+    }
+    // clubs: reading is open. Anything else is asked by someone proved in the body, never in an address; the record books keep the clubs
+    if (parts[0] === 'api' && parts[1] === 'clubs') {
+      const books = env.RECORDS.get(env.RECORDS.idFromName('main')), id = parts[2] ?? ''
+      const none = () => Response.json({ error: 'not found' }, { status: 404 })
+      if (req.method === 'GET' && parts.length === 2) return books.fetch(`https://records/clubs?q=${encodeURIComponent((url.searchParams.get('q') ?? '').slice(0, 24))}`)
+      if (req.method === 'GET' && parts.length === 3) return CLUB_ID.test(id) ? books.fetch(`https://records/clubs/${id}`) : Response.json({ error: 'no such club' }, { status: 404 })
+      const op = parts.length === 2 ? 'create' : parts.length === 4 && CLUB_OPS.includes(parts[3]) ? parts[3] : ''
+      if (req.method !== 'POST' || !op) return none()
+      if (op !== 'create' && !CLUB_ID.test(id)) return Response.json({ error: 'no such club' }, { status: 404 })
+      // a club is a name on a public list: an address makes a few an hour. The rest is ordinary use, and gets plenty
+      if (!(await (op === 'create' ? allowed(env, req, 'clubmake', 5) : allowed(env, req, 'club', 600)))) return Response.json({ error: 'too many, try later' }, { status: 429 })
+      const body = (await bodyOf(req)) as Record<string, unknown> | null
+      const who = await whoIs(env, body)
+      if (!body || !who) return Response.json({ error: 'bad request' }, { status: 400 })
+      // only the fields a club action reads go on; the books check each of them
+      const ask = (more: object = {}) => books.fetch(`https://records/club/${op}?who=${who}&club=${id}`, { method: 'POST', body: JSON.stringify({ name: body.name, as: body.as, tag: body.tag, colour: body.colour, join: body.join, target: body.target, accept: body.accept, role: body.role, ...more }) })
+      if (op !== 'room') return ask()
+      // the club's own private room: the books keep its code, and only from here can it be seen whether that room still stands
+      const kept = await ask()
+      if (!kept.ok) return kept
+      const was = ((await kept.json()) as { code: string }).code
+      if (CODE.test(was) && ((await room(env, was).fetch('https://room/exists').then(r => r.json()).catch(() => null)) as { exists?: boolean } | null)?.exists) return Response.json({ code: was })
+      if (!(await roomsOpen(env))) return shut()
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const code = randomCode()
+        // two members asking at once both make a room; the books keep the first and both are told that one
+        if ((await room(env, code).fetch(`https://room/create?code=${code}`)).ok) return ask({ set: code, was })
       }
       return Response.json({ error: 'could not create a room' }, { status: 503 })
     }
@@ -407,7 +462,9 @@ export default {
       const [profile, met] = await Promise.all([books.fetch(`https://records/profile?id=${id}&own=1`), books.fetch(`https://records/met?id=${id}`)])
       // someone who has not finished a match yet has no page in the books: they stand at the start
       const me = profile.ok ? ((await profile.json()) as Record<string, unknown>) : { id, name: '', rating: null, played: 0, won: 0, rank: null, matches: [], xp: 0, ...levelOf(0), missions: missionView(dayOf(Date.now()), []) }
-      return Response.json({ ...me, met: ((await met.json()) as { rows: unknown[] }).rows })
+      // their club comes with their page; someone with no page yet may still be in one
+      const club = profile.ok ? me.club : await books.fetch(`https://records/club/of?who=${id}`).then(async r => ((await r.json()) as { club?: unknown }).club ?? undefined).catch(() => undefined)
+      return Response.json({ ...me, club, met: ((await met.json()) as { rows: unknown[] }).rows })
     }
 
     // friends, for accounts: the lists of the one asking, and asking for or letting go of another account

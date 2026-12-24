@@ -15,7 +15,7 @@ import { store } from '../store'
 import { portrait } from '../scene/portrait'
 import { solutionText, turnShare, vitalTone } from '../../shared/hudBits'
 import { ranksFor } from '../ranks'
-import { rankBadge } from './rankBadge'
+import { fillRankSlot } from './rankBadge'
 import { rankIds } from './rankIds'
 import type { Action } from '../../shared/keymap'
 import { keys } from '../input'
@@ -206,7 +206,7 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
   let rankSlots = new Map<string, HTMLElement>()
   const showRanks = (): void => {
     const ranks = ranksFor(rankIds(store.view?.players ?? []), showRanks)
-    for (const [id, slot] of rankSlots) if (ranks[id] && !slot.firstChild) slot.append(rankBadge(ranks[id], 'small'))
+    for (const [id, slot] of rankSlots) if (ranks[id] && !slot.firstChild) fillRankSlot(slot, ranks[id])
   }
 
   const hud: Hud = {
