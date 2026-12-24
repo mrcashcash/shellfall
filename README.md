@@ -74,6 +74,7 @@ Before the first deploy:
 2. `npx wrangler login`, once, with the Cloudflare account that will own the game.
 3. `npx wrangler secret put ADMIN_PASSWORD` with a password of at least 24 characters. Without it nobody can open `/admin`, and no accounts can be made.
 4. `npm run deploy`. The first deploy creates the storage for rooms, records, replays, tournaments and accounts (migrations `v1` to `v6` in `wrangler.jsonc`). Wrangler prints the address.
+5. Once the address is known, write it into the link-preview picture in `index.html`: change `content="/share.jpg"` on the `og:image` line to the full address (for example `https://your-address/share.jpg`) and deploy again. Chat apps ignore a picture given without the full address, so until then a pasted room link shows the title and the line of text but no picture.
 
 After it is up, check by hand: the first screen loads, a practice match can be played to its results, `/admin` opens with the password, and an account made there can log in on a second device and see its level.
 
