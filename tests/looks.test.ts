@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { PAINTS, unlocked } from '../src/client/looks'
+import { GEARS, PAINTS, TOPS, unlocked } from '../src/client/looks'
 import { SYSTEM, apply, createMatch, type Action, type Match } from '../src/shared/match'
 
 const T0 = 1_000_000
@@ -82,5 +82,33 @@ describe('unlocking paint', () => {
   })
   it('treats damaged counters as zero', () => {
     expect(unlocked({ played: NaN, won: NaN, stars: NaN })).toEqual([true, false, false, false, false, false])
+  })
+})
+
+describe('tank parts', () => {
+  it('takes a turret top and a running gear from 0 to 2, and ignores junk', () => {
+    const m = lobby('a', 'b'), a = () => m.players.find(p => p.id === 'a')!
+    apply(m, 'a', { a: 'setup', top: 2, gear: 1 }, T0)
+    expect([a().top, a().gear]).toEqual([2, 1])
+    for (const junk of [3, -1, 0.5, NaN, '1', null, {}, true]) {
+      apply(m, 'a', { a: 'setup', top: junk, gear: junk } as unknown as Action, T0)
+      expect([a().top, a().gear]).toEqual([2, 1])
+    }
+  })
+  it('changes nothing about how the tank plays', () => {
+    const plays = (setup: object) => {
+      const m = lobby('a', 'b')
+      apply(m, 'a', { a: 'setup', ...setup } as Action, T0)
+      apply(m, 'a', { a: 'start' }, T0)
+      return JSON.stringify(m.world)
+    }
+    expect(plays({ top: 2, gear: 2 })).toBe(plays({}))
+  })
+  it('has three of each, the first always open and the rest earned', () => {
+    for (const list of [TOPS, GEARS]) {
+      expect(list).toHaveLength(3)
+      expect(unlocked({ played: 0, won: 0, stars: 0 }, list)).toEqual([true, false, false])
+      expect(unlocked({ played: 99, won: 99, stars: 99 }, list)).toEqual([true, true, true])
+    }
   })
 })
