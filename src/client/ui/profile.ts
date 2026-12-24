@@ -9,6 +9,8 @@ import { LOOKS, type LookKind, lookName, lookRule, readCounters, unlocked } from
 import { auth } from '../net'
 import { medalsWon } from '../progress'
 import { art } from './art'
+import type { ProfileRank } from '../../shared/rated'
+import { rankBlock, shootingBlock, type ShootingView } from './standing'
 import './profile.css'
 
 /** What the server keeps about the one asking. */
@@ -17,6 +19,12 @@ export interface Me {
   xp: number; level: number; into: number; need: number
   met: { id: string; name: string; games: number; last: number }[]
   matches?: StoredMatch[]
+  /** absent for someone the record books have no page for yet */
+  standing?: ProfileRank
+  peak?: number
+  /** the newest change to their rank points, and why it was smaller than usual if it was */
+  last?: { at: number; points: number; delta: number; note: string; moved: string } | null
+  shooting?: ShootingView
 }
 
 interface Friends { account: boolean; friends: { id: string; name: string }[]; asked: { id: string; name: string }[]; asking: { id: string; name: string }[]; canAdd: string[] }
@@ -90,8 +98,11 @@ export function profileScreen(act: { back(): void; invite(): void }): HTMLElemen
     body.replaceChildren(
       levelBar(me),
       h('ul', { class: 'stats' },
-        stat(t('profile.rating'), me.rating === null || me.rank === null ? t('profile.unrated') : `${me.rating} (#${me.rank})`),
-        stat(t('profile.played'), String(me.played)), stat(t('profile.won'), String(me.won))),
+        stat(t('profile.played'), String(me.played)), stat(t('profile.won'), String(me.won)), stat(t('profile.winRate'), me.played ? `${Math.round((me.won / me.played) * 100)}%` : '–')),
+      h('h2', null, t('rank.title')),
+      me.standing ? rankBlock(me.standing, me.rank, me.peak ?? 0) : h('p', { class: 'note' }, t('rank.placement.why', { n: 5 })),
+      h('h2', null, t('shoot.title')),
+      me.shooting ? shootingBlock(me.shooting) : h('p', { class: 'note' }, t('shoot.none')),
       h('p', { class: 'note' }, nextLook() ?? t('profile.allOpen')),
       h('h2', null, t('home.medals', { won: got.filter(id => MEDALS.some(k => k.id === id)).length, total: MEDALS.length })),
       medalGrid(got),

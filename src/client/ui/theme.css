@@ -132,3 +132,9 @@ dialog.box { border-radius: var(--r-win); background: linear-gradient(180deg, #2
   .shop > footer .primary, .shop > footer .undo { min-height: 38px; padding-block: 6px; }
   .shop .goods .shot { height: 44px; }
 }
+
+/* ranks: a struck plate wherever a player's standing is shown */
+.rank-badge { display: inline-grid; flex: none; width: 22px; height: 25px; vertical-align: middle; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.45)); }
+.rank-badge.large { width: 58px; height: 67px; }
+.rank-badge svg { width: 100%; height: 100%; display: block; }
+.rank-badge.unplaced { filter: none; opacity: 0.8; }
