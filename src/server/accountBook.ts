@@ -538,16 +538,19 @@ export class AccountBook {
     // one person can have only so many complaints waiting, so nobody fills the list alone
     if (this.reports.filter(k => !k.done && k.by === r.by).length >= 5) return
     // A guest is whoever their browser says, so all guests together have one allowance. When it is full, or the whole
-    // list is full of open reports, a waiting guest report makes room for the new one: the oldest from the room that has
-    // the most of them, so a flood from one room pushes out its own and nobody else's. An account holder's is never pushed out.
+    // list is full of open reports, a new guest report can only take the place of an older one from its own room, and
+    // only if that room is the one with the most waiting: a flood pushes out its own and nobody else's. Otherwise the
+    // new report is not kept. That is the accepted price: while one room floods, a guest elsewhere may go unheard until
+    // an admin settles some; an account holder's report is always kept.
     if (!this.accounts.has(r.by)) {
       const open = this.reports.filter(k => !k.done), waiting = open.filter(k => !this.accounts.has(k.by))
       if (waiting.length >= 30 || open.length >= KEEP_REPORTS) {
         if (!waiting.length) return
         const perRoom = new Map<string, number>()
         for (const k of waiting) perRoom.set(k.room, (perRoom.get(k.room) ?? 0) + 1)
-        const busiest = [...perRoom].reduce((a, b) => (b[1] > a[1] ? b : a))[0]
-        const gone = waiting.filter(k => k.room === busiest).reduce((a, b) => (b.at < a.at ? b : a))
+        const room = typeof r.room === 'string' ? r.room.slice(0, 8) : '', own = perRoom.get(room) ?? 0
+        if (!own || own < Math.max(...perRoom.values())) return
+        const gone = waiting.filter(k => k.room === room).reduce((a, b) => (b.at < a.at ? b : a))
         this.reports.splice(this.reports.indexOf(gone), 1)
         this.store.delete(`r:${gone.n}`)
       }

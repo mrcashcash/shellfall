@@ -261,10 +261,12 @@ describe('what an admin can do', () => {
     expect(book.reportList().filter(k => !k.done)).toHaveLength(5)
     expect(reopen().reportList()).toHaveLength(6)
     // and guests, who can be anyone they like, share one allowance between them
+    book.report({ ...r, room: 'OTHER', by: 'dddddddddddddddd', reason: 'quiet' }, now + 90)
     for (let i = 0; i < 40; i++) book.report({ ...r, by: i.toString(16).padStart(16, 'c'), reason: 'flood' }, now + 100 + i)
     expect(book.reportList().filter(k => !k.done)).toHaveLength(30)
-    // one lone report from another room is not pushed out by the flood
-    book.report({ ...r, room: 'OTHER', by: 'dddddddddddddddd', reason: 'quiet' }, now + 90)
+    // one lone report from another room is not pushed out by the flood, and cannot push the flood's out either
+    book.report({ ...r, room: 'THIRD', by: 'ffffffffffffffff', reason: 'late' }, now + 190)
+    expect(book.reportList().some(k => k.room === 'THIRD')).toBe(false)
     for (let i = 0; i < 10; i++) book.report({ ...r, by: i.toString(16).padStart(16, 'e'), reason: 'flood' }, now + 200 + i)
     expect(book.reportList().some(k => k.room === 'OTHER')).toBe(true)
     // the newest are the ones kept
