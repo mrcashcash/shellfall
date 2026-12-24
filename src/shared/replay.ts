@@ -10,7 +10,7 @@ export const MAX_REPLAYS = 500
 export const MAX_REPLAY_CHARS = 400_000
 
 /** Who a tank in a replay belongs to. Ids are stand-ins made for the replay, not the room's own. */
-export interface ReplayPlayer { id: string; name: string; color: number; body: 0 | 1 | 2 | 3; bot: 0 | 1 | 2 | 3; team?: 0 | 1 }
+export interface ReplayPlayer { id: string; name: string; color: number; body: 0 | 1 | 2 | 3; bot: 0 | 1 | 2 | 3; team?: 0 | 1; /** looks only: paint scheme and what the tank carries; left out when plain */ paint?: number; top?: number; gear?: number }
 
 /** Everything needed to show the shot that ended a round, to anyone, without the room it happened in. */
 export interface ReplayData {
@@ -22,7 +22,7 @@ export interface ReplayData {
   rounds: number
   teams: boolean
   map: MapId
-  /** which of the four clear-weather skies the players saw */
+  /** which of the clear-weather skies the players saw; see clearSky */
   sky: number
   weather: Weather
   wind: Vec3

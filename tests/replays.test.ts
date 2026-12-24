@@ -60,6 +60,14 @@ describe('replays', () => {
     expect(r.shot.events.some(e => e.k === 'death')).toBe(true)
     expect(r.at).toBe(now)
   })
+  it('carries each tank\'s paint and fittings, and nothing for a plain one', () => {
+    const { shooter, aim } = setUpKill()
+    Object.assign(core.match.players[0], { paint: 2, top: 1, gear: 2 })
+    core.receive(shooter, JSON.stringify({ t: 'act', action: { a: 'fire', aim } }), now)
+    const [first, second] = kept[0].players
+    expect(first).toMatchObject({ paint: 2, top: 1, gear: 2 })
+    expect(Object.keys(second)).not.toEqual(expect.arrayContaining(['paint', 'top', 'gear']))
+  })
   it('gives players stand-in ids and names fit for strangers', () => {
     const { shooter, aim } = setUpKill()
     core.receive(shooter, JSON.stringify({ t: 'act', action: { a: 'fire', aim } }), now)

@@ -1,3 +1,4 @@
+import { clearSky } from '../shared/sky'
 import { botAim, botBanter, botDrive, botGear } from '../shared/bot'
 import { DEFAULT_RULES, SYSTEM, apply, currentPlayerId, minesFor, publicView, rulesOf, type Action, type Effect, type Match } from '../shared/match'
 import { EMOTE_GAP_MS, MAX_CHAT, MAX_MSGS_PER_SEC, MAX_MSG_BYTES, isEmote, type ClientMsg, type ServerMsg } from '../shared/protocol'
@@ -70,9 +71,9 @@ export function buildReplay(m: Match, before: Before, shot: Shot, now: number): 
   return {
     v: 1, at: now, round: m.round, rounds: m.config.rounds, teams: !!m.config.teams, map: m.config.map ?? 'hills',
     // the client picks the clear-weather sky from the room code and the round; the code itself stays private
-    sky: (m.code.charCodeAt(0) + m.code.charCodeAt(m.code.length - 1) + m.round) % 4,
+    sky: clearSky(m.code, m.round),
     weather: m.weather ?? 'clear', wind: before.wind, water: before.water,
-    players: m.players.map(p => ({ id: as(p.id), name: publicName(p.name), color: p.color, body: p.body, bot: p.bot, ...(p.team !== undefined ? { team: p.team } : {}) })),
+    players: m.players.map(p => ({ id: as(p.id), name: publicName(p.name), color: p.color, body: p.body, bot: p.bot, ...(p.team !== undefined ? { team: p.team } : {}), ...(p.paint ? { paint: p.paint } : {}), ...(p.top ? { top: p.top } : {}), ...(p.gear ? { gear: p.gear } : {}) })),
     tanks: before.tanks.map(t => ({ ...t, id: as(t.id), ...(t.decoy ? { decoy: as(t.decoy) } : {}) })),
     structs: before.structs, fires: before.fires, fields: before.fields,
     terrain: Array.from(before.heights, h => Math.round(h * 100) / 100),
@@ -92,8 +93,8 @@ export function buildMatchReplay(rec: Recording, m: Match): MatchReplay {
   for (const p of setup.players) { p.id = as(p.id); p.name = publicName(p.name) }
   setup.hostId = as(setup.hostId)
   // the scene picks the clear-weather sky from the first and last letters of the room code: these two give the same sky
-  const sky = (m.code.charCodeAt(0) + m.code.charCodeAt(m.code.length - 1)) % 4
-  setup.code = 'A' + (['B', 'C', 'D', 'E'].find(c => (65 + c.charCodeAt(0)) % 4 === sky) ?? 'B')
+  const sky = clearSky(m.code, 0)
+  setup.code = 'A' + (['B', 'C', 'D', 'E', 'F', 'G'].find(c => clearSky('A' + c, 0) === sky) ?? 'B')
   delete setup.held; delete setup.allow; delete setup.picks; delete setup.watchers
   // left from an earlier match's mode, keyed by real ids, and set afresh when a match starts
   delete setup.bases; delete setup.prize; delete setup.hill; delete setup.bolt

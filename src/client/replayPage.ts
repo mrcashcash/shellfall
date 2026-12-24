@@ -1,3 +1,4 @@
+import { CLEAR_SKIES } from '../shared/sky'
 import { GRID } from '../shared/constants'
 import type { MatchView } from '../shared/match'
 import type { ServerMsg } from '../shared/protocol'
@@ -101,7 +102,7 @@ function looksRight(d: unknown): d is ReplayData {
 function viewOf(d: ReplayData, run: number): MatchView {
   const players = d.players.map(p => ({ ...p, connected: true, money: 0, score: 0, kills: 0, ammo: {}, items: {} }) as unknown as Player)
   // the scene picks the sky from the first and last letters of the room code and the round; these two letters give the sky that was seen
-  const code = 'A' + String.fromCharCode(68 + ((((d.sky - 133 - d.round) % 4) + 4) % 4))
+  const code = 'A' + String.fromCharCode(68 + ((((d.sky - 133 - d.round) % CLEAR_SKIES) + CLEAR_SKIES) % CLEAR_SKIES))
   return {
     code, phase: 'playing', config: { rounds: d.rounds, turnSecs: 0, teams: d.teams, map: d.map }, hostId: '', players,
     tanks: structuredClone(d.tanks), wind: d.wind, round: d.round, order: players.map(p => p.id), turn: d.shot.shooter, turnEndsAt: run, now: Date.now(),

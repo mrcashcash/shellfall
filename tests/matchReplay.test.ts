@@ -1,3 +1,4 @@
+import { clearSky } from '../src/shared/sky'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // every call the room makes to the rules is written down here, so the proof below needs nothing from the room itself
@@ -205,7 +206,7 @@ describe('a whole match kept as a replay', () => {
     expect((JSON.parse(packed) as MatchReplay).setup.players.map(p => [p.id, p.name])).toEqual([['p1', 'Ann'], ['p2', 'A player']])
     // the sky seen in the room is the sky seen in the replay
     const code = (JSON.parse(packed) as MatchReplay).setup.code
-    expect((code.charCodeAt(0) + code.charCodeAt(code.length - 1)) % 4).toBe(('A'.charCodeAt(0) + 'E'.charCodeAt(0)) % 4)
+    for (const round of [0, 1, 5]) expect(clearSky(code, round)).toBe(clearSky('ABCDE', round))
   })
   it('leaves out what those watching guessed, and still gives the same match', () => {
     core.hello(ANN, 'Ann', now)
