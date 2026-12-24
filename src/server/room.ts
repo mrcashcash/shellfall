@@ -1,3 +1,4 @@
+import { mayConnect, netKey } from '../shared/limit'
 import { DurableObject } from 'cloudflare:workers'
 import { SYSTEM, apply, createMatch } from '../shared/match'
 import type { ServerMsg } from '../shared/protocol'
@@ -9,8 +10,10 @@ const MAX_SOCKETS = 32
 const MAX_SILENT = 6
 const MAX_WATCHERS = 8
 const MAX_TABS = 3
-/** every socket the room holds, in any state */
+/** every socket the room holds, in any state; and how many of those one address may hold */
 const HARD_SOCKETS = 64
+const PER_ADDRESS = 16
+interface Tag { net?: string; id?: string; gone?: boolean }
 const KEY = 'room'
 
 /** One private game room. All rules live in RoomCore; this class is storage, sockets and the alarm. */
@@ -62,17 +65,23 @@ export class Room extends DurableObject<Env> {
 
   /** Sockets that are open and have not been turned away. One being closed lingers until the other end answers, and must not count. */
   private live(): WebSocket[] {
-    return this.ctx.getWebSockets().filter(w => w.readyState === WebSocket.OPEN && !(w.deserializeAttachment() as { gone?: boolean } | null)?.gone)
+    return this.ctx.getWebSockets().filter(w => w.readyState === WebSocket.OPEN && !this.tag(w).gone)
   }
 
-  /** Turns a socket away: it is marked first, so that from this moment it counts for nothing, whoever it said it was. */
+  /** What a socket carries: the address it came from, who it said it is, and whether it was turned away. */
+  private tag(ws: WebSocket): Tag {
+    return (ws.deserializeAttachment() as Tag | null) ?? {}
+  }
+
+  /** Turns a socket away: it is marked first, so that from this moment it counts as nobody. It stays charged to its address until it is really gone. */
   private shut(ws: WebSocket, code: number, why: string): void {
-    try { ws.serializeAttachment({ gone: true }) } catch { /* already closed */ }
+    try { ws.serializeAttachment({ net: this.tag(ws).net, gone: true }) } catch { /* already closed */ }
     try { ws.close(code, why) } catch { /* already closed */ }
   }
 
   private idOf(ws: WebSocket): string | null {
-    return (ws.deserializeAttachment() as { id?: string } | null)?.id ?? null
+    const tag = this.tag(ws)
+    return tag.gone ? null : tag.id ?? null
   }
 
   private sendTo(id: string | null, msg: ServerMsg): void {
@@ -123,11 +132,15 @@ export class Room extends DurableObject<Env> {
     // sockets that have not said who they are do not count against the room, and only a few may wait at once:
     // otherwise anyone could fill a room with silent connections and lock its players out
     const socks = this.live(), silent = socks.filter(w => !this.idOf(w))
-    // sockets being closed are not counted above, so there is a ceiling on them too: a client that never answers a close cannot pile them up
-    if (socks.length - silent.length >= MAX_SOCKETS || this.ctx.getWebSockets().length >= HARD_SOCKETS) return new Response('room is busy', { status: 503 })
+    // every connection, in any state, is charged to the address it came from: one address that opens too many, says nothing,
+    // or never answers a close uses up its own share and is refused, and the places of everyone else are untouched
+    const net = netKey(req.headers.get('cf-connecting-ip') ?? 'local')
+    if (!mayConnect(this.ctx.getWebSockets().map(w => this.tag(w).net ?? ''), net, PER_ADDRESS, HARD_SOCKETS)) return new Response('too many connections', { status: 429 })
+    if (socks.length - silent.length >= MAX_SOCKETS) return new Response('room is busy', { status: 503 })
     for (const w of silent.slice(0, Math.max(0, silent.length - MAX_SILENT + 1))) this.shut(w, 1008, 'say hello first')
     const pair = new WebSocketPair()
     this.ctx.acceptWebSocket(pair[1])
+    pair[1].serializeAttachment({ net } satisfies Tag)
     return new Response(null, { status: 101, webSocket: pair[0] })
   }
 
@@ -136,16 +149,19 @@ export class Room extends DurableObject<Env> {
     if (!core) return ws.close(1001, 'room closed')
     const now = Date.now()
     // a socket that was turned away has nothing more to say
-    if ((ws.deserializeAttachment() as { gone?: boolean } | null)?.gone) return
+    if (this.tag(ws).gone) return
     const id = this.idOf(ws)
     if (id) core.receive(id, raw, now)
     else {
       const hello = RoomCore.parseHello(raw)
-      if (!hello) return ws.close(1008, 'say hello first')
+      if (!hello) return this.shut(ws, 1008, 'say hello first')
       // players are known to each other by a hash, so the secret token never leaves this socket
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(hello.token))
       const hashed = [...new Uint8Array(digest)].slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('')
-      ws.serializeAttachment({ id: hashed })
+      // working out the hash let other messages in: this socket may have been turned away, closed, or have said hello twice meanwhile
+      const tag = this.tag(ws)
+      if (tag.gone || tag.id || ws.readyState !== WebSocket.OPEN) return
+      ws.serializeAttachment({ net: tag.net, id: hashed } satisfies Tag)
       core.hello(hashed, hello.name, now)
       // judged by what the join came to, not by a guess beforehand: whoever did not get a seat is watching,
       // and watchers are capped so they can never take the places the players need

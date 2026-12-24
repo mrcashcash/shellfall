@@ -185,3 +185,14 @@ describe('map expiry in small steps', () => {
     expect(LAPSE_BATCH).toBeLessThanOrEqual(100)
   })
 })
+
+describe('connections are charged to the address they come from', () => {
+  it('refuses only the address that is over its share, and everyone once the room is full', async () => {
+    const { mayConnect } = await import('../src/shared/limit')
+    const held = [...Array(4).fill('a'), 'b']
+    expect(mayConnect(held, 'a', 4, 10)).toBe(false)
+    expect(mayConnect(held, 'b', 4, 10)).toBe(true)
+    expect(mayConnect(held, 'c', 4, 10)).toBe(true)
+    expect(mayConnect(held, 'c', 4, 5)).toBe(false)
+  })
+})

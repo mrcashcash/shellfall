@@ -142,6 +142,8 @@ export default {
     if (parts[0] === 'ws' && parts.length === 2) {
       const code = parts[1].toUpperCase()
       if (!CODE.test(code)) return new Response('no such room', { status: 404 })
+      // a generous allowance for real play and reconnecting; it stops one address opening connections without end
+      if (!(await allowed(env, req, 'ws', 300))) return new Response('too many connections, try later', { status: 429 })
       return room(env, code).fetch(req)
     }
 

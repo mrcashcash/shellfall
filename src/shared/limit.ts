@@ -21,3 +21,8 @@ export function prune(hits: Map<string, number[]>, now: number, windowMs: number
   const stalest = [...hits].sort((a, b) => Math.max(...a[1]) - Math.max(...b[1]))
   for (const [key] of stalest.slice(0, hits.size - most)) hits.delete(key)
 }
+
+/** May `net` open one more connection, given the addresses of those already held (in any state)? */
+export function mayConnect(held: readonly string[], net: string, perNet: number, total: number): boolean {
+  return held.length < total && held.filter(n => n === net).length < perNet
+}
