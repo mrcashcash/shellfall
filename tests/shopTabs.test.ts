@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { keepShopTab, shopTabs, shortBy } from '../src/client/ui/shopTabs'
 import { en } from '../src/client/lang/en'
-import { he } from '../src/client/lang/he'
 
 describe('the tabs of the supply stop', () => {
   it('gives a player the three shelves and the round just played', () => {
@@ -29,5 +28,5 @@ describe('how far short of a price someone is', () => {
 
 it('names every new label of the supply stop in both languages', () => {
   for (const k of ['shop.tab.shells', 'shop.tab.upgrades', 'shop.tab.gear', 'shop.tab.round', 'shop.short', 'shop.wallet', 'shop.pack', 'shop.waiting'])
-    for (const d of [en, he] as Record<string, string>[]) expect(d[k], k).toBeTruthy()
+    for (const d of [en] as Record<string, string>[]) expect(d[k], k).toBeTruthy()
 })

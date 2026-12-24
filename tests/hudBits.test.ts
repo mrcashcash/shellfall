@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { solutionText, turnShare, vitalTone } from '../src/shared/hudBits'
 import { en } from '../src/client/lang/en'
-import { he } from '../src/client/lang/he'
 
 describe('how much of a turn is left, as a share of the bar', () => {
   it('is full at the start and empty at the end', () => {
@@ -38,7 +37,7 @@ describe('the line under the trigger', () => {
   })
 })
 
-it('names the new labels of the match screen in both languages', () => {
+it('names the new labels of the match screen in the dictionary', () => {
   for (const k of ['hud.fire.hint'])
-    for (const d of [en, he] as Record<string, string>[]) expect(d[k], k).toBeTruthy()
+    for (const d of [en] as Record<string, string>[]) expect(d[k], k).toBeTruthy()
 })

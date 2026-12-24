@@ -1,24 +1,21 @@
 import { WEAPONS, WEAPON_IDS } from '../shared/weapons'
 import { en } from './lang/en'
-import { he } from './lang/he'
 
-export type Lang = 'en' | 'he'
+/** The game is in English. The type and the tables stay shaped for more than one language, so another can be added as a file. */
+export type Lang = 'en'
 export type Key = keyof typeof en
 export type Vars = Record<string, string | number>
 
 /** Each language under its own name, for the picker. */
-export const LANGS: Record<Lang, string> = { en: 'English', he: 'עברית' }
-const DICTS: Record<Lang, Record<string, string>> = { en, he }
-const RTL: readonly Lang[] = ['he']
+export const LANGS: Record<Lang, string> = { en: 'English' }
+const DICTS: Record<Lang, Record<string, string>> = { en }
+const RTL: readonly Lang[] = []
 const STORE = 'shellfall.lang'
 const isLang = (v: unknown): v is Lang => typeof v === 'string' && Object.hasOwn(DICTS, v)
 
-/** The language to show: a saved choice if there is one, else Hebrew for a Hebrew browser, else English. */
-export function pickLang(saved: string | null | undefined, browserLanguages: readonly string[]): Lang {
-  if (isLang(saved)) return saved
-  const first = (browserLanguages[0] ?? '').toLowerCase()
-  // "iw" is the old code for Hebrew, which some browsers still send
-  return /^(he|iw)(-|$)/.test(first) ? 'he' : 'en'
+/** The language to show: a saved choice if it is one the game has, else English. What the browser asks for decides nothing while there is one language. */
+export function pickLang(saved: string | null | undefined, _browserLanguages: readonly string[]): Lang {
+  return isLang(saved) ? saved : 'en'
 }
 
 /** Puts `vars` into the `{name}` places of a template. A place with nothing to fill it is left as written. */

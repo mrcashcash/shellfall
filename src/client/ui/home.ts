@@ -177,7 +177,7 @@ export function homeScreen(act: HomeActions, invited: string | null, notice: str
   }, (Object.keys(LANGS) as Lang[]).map(l => h('option', { value: l, selected: l === lang(), lang: l }, LANGS[l]))))
 
   const grid = { solo: h('ul', { class: 'tiles' }, TILES.solo.map(tile)), more: h('ul', { class: 'tiles' }, TILES.more.map(tile)) }
-  const foot = h('div', { class: 'foot' }, language, h('button', { type: 'button', class: 'link', onclick: () => act.privacy() }, t('privacy.title')))
+  const foot = h('div', { class: 'foot' }, Object.keys(LANGS).length > 1 && language, h('button', { type: 'button', class: 'link', onclick: () => act.privacy() }, t('privacy.title')))
   const panes: Record<Tab, HTMLElement> = {
     online: h('div', { class: 'pane' }, invited ? [form, h('p', { class: 'or' }, t('home.or.own')), createBtn] : [quickBtn, createBtn, h('p', { class: 'or' }, t('home.or.join')), form], rooms),
     solo: h('div', { class: 'pane' }, grid.solo, levels),

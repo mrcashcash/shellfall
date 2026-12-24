@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { chatKey, sameSpeaker } from '../src/shared/chat'
 import { en } from '../src/client/lang/en'
-import { he } from '../src/client/lang/he'
 
 describe('the keys of the chat', () => {
   it('opens on T when it is shut and nobody is typing', () => {
@@ -34,8 +33,8 @@ describe('lines that follow one another', () => {
 })
 
 describe('the chat window', () => {
-  it('has its new words in both languages', () => {
+  it('has its new words in the dictionary', () => {
     for (const k of ['chat.title', 'chat.close', 'chat.empty', 'chat.hint', 'chat.toggle.label', 'chat.unread'])
-      for (const d of [en, he] as Record<string, string>[]) expect(d[k], k).toBeTruthy()
+      for (const d of [en] as Record<string, string>[]) expect(d[k], k).toBeTruthy()
   })
 })

@@ -32,7 +32,6 @@ describe('tutorial', () => {
 })
 
 import { en } from '../src/client/lang/en'
-import { he } from '../src/client/lang/he'
 
 describe('the part of the tutorial that teaches the shop', () => {
   it('waits for the shop to open, then for something to be bought', () => {
@@ -65,8 +64,8 @@ describe('the part of the tutorial that teaches the shop', () => {
     expect(further(null, undefined)).toBe('turn')
   })
   it('has words for every step in both languages', () => {
-    for (const s of STEPS) for (const d of [en, he] as Record<string, string>[]) expect(d[`tip.${s.id}`], s.id).toBeTruthy()
-    for (const d of [en, he] as Record<string, string>[]) expect(d['tip.shop.buy']).toBeTruthy()
+    for (const s of STEPS) for (const d of [en] as Record<string, string>[]) expect(d[`tip.${s.id}`], s.id).toBeTruthy()
+    for (const d of [en] as Record<string, string>[]) expect(d['tip.shop.buy']).toBeTruthy()
   })
 })
 
