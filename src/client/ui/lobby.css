@@ -81,7 +81,19 @@
 .lobby .seats .name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .lobby .seats .who { display: flex; align-items: center; gap: 7px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lobby .seats .who .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; }
+/* the rank plate sits on the name's line, a little smaller than elsewhere; the slot takes no room until it is filled */
+.lobby .seats .rank-slot { flex: none; display: flex; align-items: center; }
+.lobby .seats .rank-slot:empty { display: none; }
+.lobby .seats .rank-slot .rank-badge { width: 17px; height: 20px; }
 .lobby .seats .meta { margin: 0; font-size: 12px; opacity: 0.65; text-align: start; }
+/* how even the match looks, for the host: quiet words behind a coloured light */
+.lobby .fair-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; margin-top: -8px; padding-inline: 4px; }
+.lobby .fair { display: flex; align-items: center; gap: 7px; min-width: 0; margin: 0; font-size: 12.5px; color: var(--soft, rgba(243, 234, 216, 0.72)); }
+.lobby .fair i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.lobby .fair-even i { background: var(--mint, #7df0c4); }
+.lobby .fair-leaning i { background: var(--amber); }
+.lobby .fair-lopsided i { background: #ff6b5e; }
+.lobby .fair-row button { min-height: 30px; padding: 3px 10px; font-size: 13px; }
 .lobby .bots { margin: 0; padding: 10px 12px; border-radius: 10px; border: 1px dashed var(--line); }
 .lobby .bots span { flex: 1; font-weight: 600; }
 .lobby .brief { padding: 10px 12px; border-radius: 10px; background: var(--well, rgba(0, 0, 0, 0.25)); border: 1px solid var(--line); font-size: 13px; line-height: 1.45; }

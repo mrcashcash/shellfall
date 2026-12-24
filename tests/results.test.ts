@@ -71,3 +71,65 @@ describe('the experience the results show', () => {
     expect(xpOfMatch(view([p(A16, 300), p(B16, 120)]), 'c'.repeat(16))).toBe(0)
   })
 })
+
+import type { ProfileRank } from '../src/shared/rated'
+import { rankLine, ratedView } from '../src/client/ui/results'
+
+const NOW = 1_800_000_000_000
+const change = (delta: number, more: Partial<{ at: number; note: string; moved: string }> = {}) => ({ at: NOW - 4000, points: 800 + delta, delta, note: '', moved: '', ...more })
+const standing = (left: number, games: number) => ({
+  rank: { tier: 'captain', division: 2, points: 870, into: 3, span: 67, placed: left === 0, left },
+  sure: true, next: null, history: Array.from({ length: games }, (_, i) => ({ at: NOW - (games - i) * 1000 })),
+} as unknown as ProfileRank)
+
+describe('the rank line on the results', () => {
+  it('says how many points a rated match gave or took, the loss with a real minus sign', () => {
+    expect(rankLine(change(18), standing(0, 9), NOW, true)).toEqual({ headline: { key: 'over.rank.gain', args: { n: 18 } }, moved: null, note: null })
+    expect(rankLine(change(-12), standing(0, 9), NOW, true)?.headline).toEqual({ key: 'over.rank.loss', args: { n: '−12' } })
+    expect(rankLine(change(0), standing(0, 9), NOW, true)?.headline).toEqual({ key: 'over.rank.same', args: {} })
+  })
+  it('counts the placement matches played while the player is unplaced', () => {
+    expect(rankLine(change(30), standing(3, 2), NOW, true)?.headline).toEqual({ key: 'over.rank.placement', args: { n: 2, total: 5 } })
+  })
+  it('says placement is done when the fifth rated match has just finished, and leaves the name to the screen', () => {
+    expect(rankLine(change(30), standing(0, 5), NOW, true)?.headline).toEqual({ key: 'over.rank.placed', args: {} })
+    expect(rankLine(change(30), standing(0, 6), NOW, true)?.headline.key).toBe('over.rank.gain')
+  })
+  it('passes on a move up or down and why the match counted for less, and nothing it does not know', () => {
+    expect(rankLine(change(20, { moved: 'up', note: 'bots' }), standing(0, 9), NOW, true)).toMatchObject({ moved: 'up', note: 'bots' })
+    expect(rankLine(change(-20, { moved: 'down', note: 'left' }), standing(0, 9), NOW, true)).toMatchObject({ moved: 'down', note: 'left' })
+    expect(rankLine(change(5, { moved: 'sideways', note: 'weather' }), standing(0, 9), NOW, true)).toMatchObject({ moved: null, note: null })
+    expect(rankLine(change(5, { note: 'repeat' }), standing(0, 9), NOW, true)?.note).toBe('repeat')
+  })
+  it('shows nothing for a match that was not rated, or with nothing to go on', () => {
+    expect(rankLine(change(18), standing(0, 9), NOW, false)).toBeNull()
+    expect(rankLine(null, standing(0, 9), NOW, true)).toBeNull()
+    expect(rankLine(undefined, standing(0, 9), NOW, true)).toBeNull()
+    expect(rankLine(change(18), undefined, NOW, true)).toBeNull()
+  })
+  it('shows nothing for a change left over from an earlier match', () => {
+    const TEN = 10 * 60_000
+    expect(rankLine(change(18, { at: NOW - TEN - 1 }), standing(0, 9), NOW, true)).toBeNull()
+    expect(rankLine(change(18, { at: NOW + TEN + 1 }), standing(0, 9), NOW, true)).toBeNull()
+    expect(rankLine(change(18, { at: NOW - TEN }), standing(0, 9), NOW, true)).not.toBeNull()
+    expect(rankLine(change(18, { at: NOW + TEN }), standing(0, 9), NOW, true)).not.toBeNull()
+  })
+})
+
+describe('whether the match counts toward rank, as far as the browser can tell', () => {
+  const bot = (id: string) => ({ ...p(id, 0), bot: 1 }) as ReturnType<typeof p>
+  it('counts between two people, or one person and a bot', () => {
+    expect(ratedView(view([p('a', 300), p('b', 120)]))).toBe(true)
+    expect(ratedView(view([p('a', 300), bot('x')], { mode: 'classic', campaign: null, daily: null }))).toBe(true)
+  })
+  it('does not count alone, or among bots only', () => {
+    expect(ratedView(view([p('a', 300)]))).toBe(false)
+    expect(ratedView(view([bot('x'), bot('y')]))).toBe(false)
+  })
+  it('does not count on the range, in a daily challenge or on a campaign level', () => {
+    const two = [p('a', 300), p('b', 120)]
+    expect(ratedView(view(two, { mode: 'range' }))).toBe(false)
+    expect(ratedView(view(two, { daily: '2026-12-24' }))).toBe(false)
+    expect(ratedView(view(two, { campaign: 0 }))).toBe(false)
+  })
+})

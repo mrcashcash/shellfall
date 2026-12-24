@@ -10,7 +10,8 @@ import { levelOf } from '../../shared/level'
 import { MEDALS } from '../../shared/achievements'
 import { art } from './art'
 import { fetchMe, levelBar } from './profile'
-import { headline, justWon, winnersOf, xpOfMatch } from './results'
+import { rankBadge, rankName } from './rankBadge'
+import { headline, justWon, rankLine, ratedView, winnersOf, xpOfMatch } from './results'
 import './results.css'
 
 /** The end of a match: a podium for the top three, then what every player did. */
@@ -48,10 +49,25 @@ export function overScreen(link: Link, leave: () => void, playLevel?: (level: nu
   // what the match was worth: the server gives it, so the level shown is asked for once the result has had time to land
   const gain = xpOfMatch(v, store.you)
   const gained = gain > 0 ? h('div', { class: 'gain' }, h('strong', null, t('over.xp', { n: gain }))) : null
-  if (gained) setTimeout(() => void fetchMe().then(me => {
-    if (!me || !gained.isConnected) return
-    const up = levelOf(Math.max(0, me.xp - gain)).level < me.level
-    gained.replaceChildren(h('strong', null, t('over.xp', { n: gain }) + (up ? `  ${t('over.levelUp', { n: me.level })}` : '')), levelBar(me))
+  // what it did to their rank: empty, and so not shown, until the server has said
+  const ranking = ratedView(v) ? h('div', { class: 'gain rank-gain' }) : null
+  if (gained || ranking) setTimeout(() => void fetchMe().then(me => {
+    if (!me) return
+    if (gained?.isConnected) {
+      const up = levelOf(Math.max(0, me.xp - gain)).level < me.level
+      gained.replaceChildren(h('strong', null, t('over.xp', { n: gain }) + (up ? `  ${t('over.levelUp', { n: me.level })}` : '')), levelBar(me))
+    }
+    const line = ranking?.isConnected ? rankLine(me.last, me.standing, Date.now(), true) : null
+    if (!ranking || !line || !me.standing) return
+    const rank = me.standing.rank, name = rankName(rank), shot = me.shooting
+    ranking.replaceChildren(
+      rankBadge(rank, 'large'),
+      h('div', { class: 'what' },
+        h('strong', null, t(line.headline.key, { ...line.headline.args, name })),
+        h('span', null, rank.placed ? `${name} · ${t('rank.points', { n: rank.points })}` : name),
+        line.moved && h('span', { class: line.moved === 'up' ? 'promoted' : 'demoted' }, t(line.moved === 'up' ? 'rank.promoted' : 'rank.demoted', { name })),
+        line.note && h('small', null, td(`over.rank.note.${line.note}`)),
+        shot && shot.recentShots >= shot.needs && h('small', null, t('over.grade', { letter: shot.grade.letter, n: shot.grade.score }))))
   }), 3000)
   // medals this match added, large; main sets them as the match ends, in the same turn this screen is made
   const medals = h('ul', { class: 'earned' })
@@ -76,6 +92,7 @@ export function overScreen(link: Link, leave: () => void, playLevel?: (level: nu
       h('ol', { class: 'podium' }, steps),
       medals,
       gained,
+      ranking,
       level !== null && LEVELS[level] && h('p', { class: 'campaign' },
         h('strong', null, t('over.campaign.level', { n: level + 1, name: td(`level.${level}.name`) })),
         h('span', { class: 'stars', 'aria-label': t('stars.label', { n: earned }) }, '★'.repeat(earned) + '☆'.repeat(3 - earned)),

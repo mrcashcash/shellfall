@@ -1,23 +1,34 @@
 import { confirmBox, copyBox } from './dialog'
+import { BOARD_TABS, boardCell, boardColumns, boardUrl, type BoardTab } from '../../shared/boardRows'
+import type { Rank, TierId } from '../../shared/tiers'
 import type { CupView } from '../../shared/tournament'
-import { dayOf, weekKey } from '../../shared/daily'
 import { audio } from '../audio'
 import { h } from '../dom'
-import { nm, t } from '../i18n'
+import { nm, t, td } from '../i18n'
 import { auth, myId } from '../net'
+import { rankBadge } from './rankBadge'
 
-interface Row { id: string; name: string; rating?: number; played?: number; won?: number; score?: number }
-type Tab = 'all' | 'week' | 'season' | 'daily' | 'twist'
+type Row = Record<string, unknown>
+const DIVISIONS = [0, 1, 2, 3] as const
 
-/** The record books: ratings of all time, this week's table, and today's challenge. */
+/** The rank a row carries, or null when it has none to show (the challenge tables, or a row from an older server). */
+function rowRank(r: Row): Pick<Rank, 'tier' | 'division' | 'placed'> | null {
+  if (typeof r.tier !== 'string') return null
+  // an odd division draws as the lowest one, never as a broken plate
+  return { tier: r.tier as TierId, division: DIVISIONS.find(d => d === r.division) ?? 3, placed: r.placed === true }
+}
+
+/** The record books: ratings of all time, this week's and this season's tables, the best shots, and the challenges. */
 export function tablesScreen(act: { back(): void }): HTMLElement {
-  let tab: Tab = 'all', me = ''
+  let tab: BoardTab = 'all', me = ''
   void myId().then(id => { me = id; void load() })
   const body = h('div', { class: 'table-body', role: 'status' }, t('tables.loading'))
-  const tabs = h('div', { class: 'tools', role: 'group', 'aria-label': t('tables.title') }, (['all', 'week', 'season', 'daily', 'twist'] as Tab[]).map(id => {
+  const note = h('p', { class: 'note' }, t('tables.note'))
+  const tabs = h('div', { class: 'tools', role: 'group', 'aria-label': t('tables.title') }, BOARD_TABS.map(id => {
     const b: HTMLButtonElement = h('button', { type: 'button', class: id === tab ? 'on' : '', 'aria-pressed': String(id === tab), onclick: () => {
       tab = id
       for (const el of tabs.children) { el.classList.toggle('on', el === b); el.setAttribute('aria-pressed', String(el === b)) }
+      note.textContent = t(tab === 'marksman' ? 'tables.note.marksman' : 'tables.note')
       void load()
     } }, t(`tables.tab.${id}`))
     return b
@@ -26,18 +37,22 @@ export function tablesScreen(act: { back(): void }): HTMLElement {
   async function load(): Promise<void> {
     const asked = tab
     try {
-      const url = tab === 'twist' ? `/api/daily/${weekKey(Date.now())}` : tab === 'daily' ? `/api/daily/${dayOf(Date.now())}` : `/api/leaderboard${tab === 'week' ? '?span=week' : tab === 'season' ? '?span=season' : ''}`
-      const got = (await (await fetch(url)).json()) as { rows?: Row[]; last?: { place: number; name: string }[] }
-      const rows = got.rows ?? []
+      const got = (await (await fetch(boardUrl(tab, Date.now()))).json()) as { rows?: Row[]; last?: { place: number; name: string }[] }
+      const rows = Array.isArray(got.rows) ? got.rows : []
       if (asked !== tab) return
+      const challenge = tab === 'daily' || tab === 'twist'
       // last season's top places stand above this season's table
       honours.replaceChildren(...(tab === 'season' && got.last?.length ? [h('p', { class: 'note' }, t('tables.lastSeason', { names: got.last.map(p => `${p.place}. ${nm(p.name)}`).join('   ') }))] : []))
-      if (!rows.length) { body.replaceChildren(h('p', { class: 'note' }, t(tab === 'daily' || tab === 'twist' ? 'tables.empty.daily' : 'tables.empty'))); return }
+      if (!rows.length) { body.replaceChildren(h('p', { class: 'note' }, t(challenge ? 'tables.empty.daily' : tab === 'marksman' ? 'tables.empty.marksman' : 'tables.empty'))); return }
+      const cols = boardColumns(tab)
       body.replaceChildren(h('table', null,
-        h('thead', null, h('tr', null, h('th', null, '#'), h('th', null, t('tables.player')),
-          tab === 'daily' || tab === 'twist' ? h('th', { class: 'num' }, t('tables.score')) : [h('th', { class: 'num' }, t('tables.rating')), h('th', { class: 'num' }, t('tables.won')), h('th', { class: 'num' }, t('tables.played'))])),
-        h('tbody', null, rows.map((r, i) => h('tr', { class: r.id === me ? 'you' : '' }, h('td', null, String(i + 1)), h('td', null, nm(r.name)),
-          tab === 'daily' || tab === 'twist' ? h('td', { class: 'num' }, String(r.score ?? 0)) : [h('td', { class: 'num' }, String(r.rating ?? 0)), h('td', { class: 'num' }, String(r.won ?? 0)), h('td', { class: 'num' }, String(r.played ?? 0))])))))
+        h('thead', null, h('tr', null, h('th', null, '#'), h('th', null, t('tables.player')), cols.map(c => h('th', { class: c.num ? 'num' : '' }, td(c.label))))),
+        h('tbody', null, rows.map((r, i) => {
+          const rank = challenge ? null : rowRank(r)
+          return h('tr', { class: r.id === me ? 'you' : '' }, h('td', null, String(i + 1)),
+            h('td', null, h('span', { class: 'who' }, rank && rankBadge(rank, 'small'), nm(typeof r.name === 'string' ? r.name : ''))),
+            cols.map(c => h('td', { class: c.num ? 'num' : '' }, boardCell(r, c.key))))
+        }))))
     } catch { if (asked === tab) body.replaceChildren(h('p', { class: 'note' }, t('tables.failed'))) }
   }
   const forget: HTMLButtonElement = h('button', { type: 'button', class: 'link', onclick: async () => {
@@ -54,7 +69,7 @@ export function tablesScreen(act: { back(): void }): HTMLElement {
     h('header', { class: 'side-head' }, h('h1', null, t('tables.title')), h('button', { type: 'button', class: 'quiet', onclick: () => act.back() }, t('editor.back'))),
     tabs,
     honours,
-    h('p', { class: 'note' }, t('tables.note')),
+    note,
     body,
     forget,
   )

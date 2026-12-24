@@ -35,6 +35,13 @@
 .over .podium .you .block { outline: 2px solid var(--amber); outline-offset: 2px; }
 
 .over .gain { padding: 10px 14px; border-radius: 12px; background: rgba(125, 240, 196, 0.08); border: 1px solid rgba(125, 240, 196, 0.3); }
+/* what the match did to the player's rank: the plate on the left, the words stacked beside it */
+.over .rank-gain { display: flex; align-items: center; gap: 12px; }
+.over .rank-gain:empty { display: none; }
+.over .rank-gain .what { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.over .rank-gain .what span { font-size: 14px; }
+.over .rank-gain .what .promoted { color: var(--amber); font-weight: 700; }
+.over .rank-gain .what small { font-size: 12px; opacity: 0.7; }
 .over .earned:empty { display: none; }
 .over .awards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
 .over .awards li { display: grid; gap: 1px; padding: 9px 12px; border-radius: 10px; background: rgba(255, 200, 87, 0.08); border: 1px solid rgba(255, 200, 87, 0.3); }

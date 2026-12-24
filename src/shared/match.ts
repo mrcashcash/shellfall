@@ -208,6 +208,8 @@ export type Action =
   /** the room tells the match what a logged-in player's account holds; null for a seat that is nobody's account */
   | { a: 'bank'; id: string; money: number | null }
   | { a: 'config'; config: Partial<Config> } | { a: 'addBot'; skill: 1 | 2 | 3 } | { a: 'kick'; target: string }
+  /** the host puts players on sides: player id to 0 or 1; anyone not named stays put */
+  | { a: 'sides'; sides: Record<string, number> }
   | { a: 'start' } | { a: 'aim'; aim: Aim } | { a: 'drive'; dx: number; dz: number } | { a: 'fire'; aim: Aim }
   | { a: 'buy'; item: WeaponId | ItemId | UpgradeId } | { a: 'undo' } | { a: 'ready' } | { a: 'timeout' } | { a: 'resolved' } | { a: 'rematch' }
 
@@ -857,7 +859,7 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
   const inLobby = m.phase === 'lobby'
   const myTurn = m.phase === 'playing' && currentPlayerId(m) === by
   // a tournament duel is played as it was set up: nobody changes the rules, adds a bot, or plays it twice
-  if (m.config.tournament && ['config', 'addBot', 'kick', 'map', 'rematch', 'start'].includes(action.a) && !sys) return 'not in a tournament match'
+  if (m.config.tournament && ['config', 'addBot', 'kick', 'sides', 'map', 'rematch', 'start'].includes(action.a) && !sys) return 'not in a tournament match'
 
   switch (action.a) {
     case 'pick': {
@@ -1026,6 +1028,23 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       if (!host || !inLobby) return 'only the host can do that'
       if (action.target === by || !playerOf(m, action.target)) return 'cannot kick that seat'
       m.players = m.players.filter(p => p.id !== action.target)
+      fx.push({ e: 'state' })
+      return null
+    }
+    case 'sides': {
+      if (!host || !inLobby) return 'only the host can do that'
+      const given = action.sides
+      if (!m.config.teams || !given || typeof given !== 'object' || Array.isArray(given)) return 'no such side'
+      // checked in full before anyone is moved, so a refusal changes nothing
+      const next = new Map(m.players.map(p => [p.id, p.team]))
+      for (const [id, side] of Object.entries(given)) {
+        if (!next.has(id)) return 'no such tank'
+        if (side !== 0 && side !== 1) return 'no such side'
+        next.set(id, side)
+      }
+      const sides = [...next.values()]
+      if (!sides.includes(0) || !sides.includes(1)) return 'both sides need a tank'
+      for (const p of m.players) p.team = next.get(p.id)
       fx.push({ e: 'state' })
       return null
     }

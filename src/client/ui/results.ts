@@ -1,5 +1,7 @@
 import { gainsOf } from '../../shared/level'
 import type { MatchView } from '../../shared/match'
+import type { ProfileRank } from '../../shared/rated'
+import { PLACEMENT } from '../../shared/tiers'
 
 /** How the match went for the one looking at the results. Someone who only watched has no stake in it. */
 export type Mood = 'won' | 'lost' | 'draw' | 'watched'
@@ -47,3 +49,40 @@ export function xpOfMatch(v: Pick<MatchView, 'players' | 'config'>, you: string)
 
 /** The medals the match just finished added to this player's tally, for the results to show large. Set as the match ends. */
 export const justWon: { ids: string[] } = { ids: [] }
+
+/** What the results say of the player's rank after the match. The screen puts the rank's name into `args` where the line wants one. */
+export interface RankLine {
+  headline: { key: 'over.rank.gain' | 'over.rank.loss' | 'over.rank.same' | 'over.rank.placement' | 'over.rank.placed'; args: Record<string, string | number> }
+  /** set when the match took them up or down a division or tier */
+  moved: 'up' | 'down' | null
+  /** why the match counted for less than usual, when it did */
+  note: 'repeat' | 'left' | 'bots' | null
+}
+
+/** a change older than this belongs to an earlier match */
+const FRESH = 10 * 60_000
+
+/** Whether the match just finished counts toward rank, as far as the browser can tell: the server has the last word. */
+export function ratedView(v: Pick<MatchView, 'players' | 'config'>): boolean {
+  return v.players.length >= 2 && v.players.some(p => !p.bot) && v.config.mode !== 'range' && !v.config.daily && v.config.campaign == null
+}
+
+/**
+ * The rank line for the results, from the newest change the server holds. Null when there is nothing to say: the match
+ * was not rated, the server sent no standing, or the newest change is not from this match.
+ */
+export function rankLine(last: { at: number; delta: number; note: string; moved: string } | null | undefined, standing: ProfileRank | undefined, now: number, rated: boolean): RankLine | null {
+  if (!rated || !last || !standing || Math.abs(now - last.at) > FRESH) return null
+  const { rank } = standing
+  const headline: RankLine['headline'] = !rank.placed ? { key: 'over.rank.placement', args: { n: PLACEMENT - rank.left, total: PLACEMENT } }
+    // the fifth rated match is the one that ends placement
+    : standing.history.length === PLACEMENT ? { key: 'over.rank.placed', args: {} }
+    : last.delta > 0 ? { key: 'over.rank.gain', args: { n: last.delta } }
+    : last.delta < 0 ? { key: 'over.rank.loss', args: { n: '−' + Math.abs(last.delta) } }
+    : { key: 'over.rank.same', args: {} }
+  return {
+    headline,
+    moved: last.moved === 'up' || last.moved === 'down' ? last.moved : null,
+    note: last.note === 'repeat' || last.note === 'left' || last.note === 'bots' ? last.note : null,
+  }
+}

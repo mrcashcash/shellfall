@@ -407,6 +407,10 @@ aside.side table { width: 100%; border-collapse: collapse; font-size: 14px; }
 aside.side th, aside.side td { text-align: start; padding: 5px 8px; border-bottom: 1px solid var(--line); }
 aside.side .num { text-align: end; font-variant-numeric: tabular-nums; }
 aside.side tr.you td { color: var(--sun, #ffc857); font-weight: 600; }
+/* the record books: six tabs share the row evenly and wrap on a narrow phone; the rank plate sits before the name */
+.tables .tools button { flex: 1 1 auto; min-width: 0; }
+.tables .who { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.tables th.num, .tables td.num { white-space: nowrap; }
 .cup-in { display: grid; gap: 10px; }
 .cup .entrants { margin: 0; padding-inline-start: 20px; columns: 2; font-size: 14px; }
 .cup .champion { margin: 0; font-size: 18px; font-weight: 700; color: var(--sun, #ffc857); }

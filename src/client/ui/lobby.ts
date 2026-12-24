@@ -4,6 +4,8 @@ import { keepTab, lobbyTabs, type LobbyTab } from './lobbyTabs'
 import { portrait } from '../scene/portrait'
 import './lobby.css'
 import { copyBox } from './dialog'
+import { rankBadge } from './rankBadge'
+import { balanceTeams, fairness } from '../../shared/fair'
 import { CASH_CHOICES, DEFAULT_RULES, MODES, MAPS, PALETTE, RULE_CHOICES, bankOn, rulesOf } from '../../shared/match'
 import type { Mode, Rules } from '../../shared/match'
 import type { MapId } from '../../shared/types'
@@ -13,6 +15,7 @@ import { css, h } from '../dom'
 import { nm, t, td } from '../i18n'
 import { LOOKS, lookName, lookProgress, lookRule, PAINTS, paintName, paintRule, progressText, readCounters, unlocked } from '../looks'
 import type { Link } from '../net'
+import { fairPoints, ranksFor, seatPoints } from '../ranks'
 import { store } from '../store'
 
 const RULE_KEYS = ['gravity', 'wind', 'crates', 'sudden', 'weather', 'buildings', 'friendly'] as const
@@ -50,12 +53,28 @@ export function lobbyScreen(link: Link, leave: () => void): HTMLElement {
   }, t('lobby.copy'))
 
   // ---------- who is here ----------
+  // ranks come in a moment after the room is drawn: each person's seat keeps a slot for the badge, filled when it is known
+  const people = v.players.filter(p => !p.bot).map(p => p.id)
+  const slots = new Map<string, HTMLElement>()
+  const fairText = h('span', null), fair = host && v.players.length >= 2 ? h('p', { class: 'fair' }, h('i', { 'aria-hidden': 'true' }), fairText) : null
+  const showRanks = (): void => {
+    const ranks = ranksFor(people, showRanks)
+    for (const [id, slot] of slots) if (ranks[id] && !slot.firstChild) slot.append(rankBadge(ranks[id], 'small'))
+    if (!fair) return
+    const how = fairness(fairPoints(v.players, ranks, v.config.teams))
+    fair.className = `fair fair-${how}`
+    fairText.textContent = t(`lobby.fair.${how}`)
+  }
+  const balance = () => {
+    const ranks = ranksFor(people, showRanks)
+    link.act({ a: 'sides', sides: balanceTeams(v.players.map(p => ({ id: p.id, points: seatPoints(p, ranks[p.id]) }))) })
+  }
   const seats = h('ul', { class: 'seats' }, v.players.map(p => {
     const face = portrait(p.body, p.color, p.paint ?? 0)
     return h('li', { class: p.id === store.you ? 'you' : '' },
       face ? h('img', { class: 'face', src: face, alt: '', width: 288, height: 192 }) : h('span', { class: 'dot', style: `background:${css(p.color)}` }),
       h('div', { class: 'name' },
-        h('span', { class: 'who', dir: 'auto' }, h('i', { class: 'dot', style: `background:${css(p.color)}` }), p.name),
+        h('span', { class: 'who', dir: 'auto' }, h('i', { class: 'dot', style: `background:${css(p.color)}` }), p.bot ? null : slots.set(p.id, h('span', { class: 'rank-slot' })).get(p.id)!, p.name),
         h('span', { class: 'meta' }, [td(`body.${p.body}.name`), p.id === v.hostId && t('lobby.meta.host'), p.bot ? t('lobby.meta.bot', { skill: t(`skill.${p.bot}`).toLowerCase() }) : '', p.id === store.you && t('lobby.meta.you')].filter(Boolean).join(', '))),
       v.config.teams && p.team !== undefined ? h('span', { class: `side side${p.team}` }, t(`team.${p.team}`)) : null,
       host && p.id !== store.you ? h('button', { type: 'button', class: 'tiny', 'aria-label': t('lobby.remove.label', { name: nm(p.name) }), onclick: () => link.act({ a: 'kick', target: p.id }) }, t('lobby.remove')) : null,
@@ -67,8 +86,10 @@ export function lobbyScreen(link: Link, leave: () => void): HTMLElement {
     size: v.config.size === 'compact' ? t('lobby.summary.compact') : '', teams: v.config.teams ? t('lobby.summary.teams') : '',
     cash: v.config.cash ?? 1500, house: changed ? t('lobby.summary.house', { rules: changed }) : '',
   })
+  showRanks()
   const players = [
     seats,
+    fair && h('div', { class: 'fair-row' }, fair, v.config.teams && v.players.length >= 3 ? h('button', { type: 'button', class: 'quiet', onclick: balance }, t('lobby.balance')) : null),
     host && h('div', { class: 'bots' }, h('span', null, t('lobby.addBot')),
       ([1, 2, 3] as const).map(s => h('button', { type: 'button', class: 'quiet', disabled: full, onclick: () => link.act({ a: 'addBot', skill: s }) }, t(`skill.${s}`)))),
     v.config.teams && me && me.team !== undefined
