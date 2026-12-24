@@ -4,7 +4,7 @@ import type { MapId } from '../../shared/types'
 import { WEAPON_IDS } from '../../shared/weapons'
 import { css, h } from '../dom'
 import { nm, t, td } from '../i18n'
-import { PAINTS, paintName, paintRule, progressText, readCounters, unlocked } from '../looks'
+import { LOOKS, lookName, lookProgress, lookRule, PAINTS, paintName, paintRule, progressText, readCounters, unlocked } from '../looks'
 import type { Link } from '../net'
 import { store } from '../store'
 
@@ -70,6 +70,16 @@ export function lobbyScreen(link: Link, leave: () => void): HTMLElement {
       }, paintName(i))
     })),
     nextPaint >= 0 ? h('p', { class: 'note' }, t('paint.next', { name: paintName(nextPaint), progress: progressText(nextPaint, counters) })) : null,
+    ...(['top', 'gear'] as const).map(kind => {
+      const open = unlocked(counters, LOOKS[kind]), worn = me[kind] ?? 0
+      return h('div', { class: 'bodies paints', role: 'group', 'aria-label': t(`lobby.${kind}`) }, LOOKS[kind].map((_, i) => {
+        const on = worn === i, locked = !open[i] && !on, name = lookName(kind, i), progress = lookProgress(kind, i, counters)
+        return h('button', {
+          type: 'button', class: on ? 'on' : '', disabled: locked, 'aria-pressed': String(on), title: locked ? t('paint.locked.title', { progress }) : lookRule(kind, i) || t('paint.always'),
+          'aria-label': locked ? t('paint.locked.label', { name, progress }) : name, onclick: () => link.act({ a: 'setup', [kind]: i }),
+        }, name)
+      }))
+    }),
     v.config.teams && me.team !== undefined
       ? h('button', { type: 'button', class: 'quiet', onclick: () => link.act({ a: 'setup', team: me.team === 0 ? 1 : 0 }) }, t('lobby.team.switch', { mine: t(`team.${me.team}`), other: t(`team.${me.team === 0 ? 1 : 0}`) }))
       : null,

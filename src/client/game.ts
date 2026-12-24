@@ -810,7 +810,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     }
   }
 
-  interface Seat { wreck: boolean; id: string; name: string; color: number; body: number; paint?: number; x: number; y: number; z: number; heading: number; elevation: number; alive: boolean; hp: number; shield: number; active: boolean }
+  interface Seat { wreck: boolean; id: string; name: string; color: number; body: number; paint?: number; top?: number; gear?: number; x: number; y: number; z: number; heading: number; elevation: number; alive: boolean; hp: number; shield: number; active: boolean }
 
   function seat(list: Seat[]): void {
     const keep = new Set(list.map(s => s.id))
@@ -822,13 +822,13 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     }
     for (const s of list) {
       let u = units.get(s.id)
-      if (u && (u.model.body !== s.body || u.model.color !== s.color || u.model.paint !== (s.paint ?? 0))) {
+      if (u && (u.model.body !== s.body || u.model.color !== s.color || u.model.paint !== (s.paint ?? 0) || u.model.top !== (s.top ?? 0) || u.model.gear !== (s.gear ?? 0))) {
         stage.scene.remove(u.model.group)
         u.model.dispose()
         u = undefined
       }
       if (!u) {
-        u = { model: buildTank(s.body, s.color, s.paint ?? 0, tankWorld), fall: null }
+        u = { model: buildTank(s.body, s.color, s.paint ?? 0, tankWorld, { top: s.top, gear: s.gear }), fall: null }
         setApartName(u.model.group)
         units.set(s.id, u)
         stage.scene.add(u.model.group)
@@ -852,7 +852,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   }
 
   /** Lines tanks up on the demo ground: the menu backdrop and the lobby's view of who is in the room. */
-  function showcase(list: { id: string; name: string; color: number; body: number; paint?: number }[]): Seat[] {
+  function showcase(list: { id: string; name: string; color: number; body: number; paint?: number; top?: number; gear?: number }[]): Seat[] {
     const n = list.length, r = n <= 1 ? 0 : 7 + n * 1.3
     return list.map((p, i) => {
       const a = (i / n) * Math.PI * 2 + 0.5
@@ -935,7 +935,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         const p = store.player(t.decoy ?? t.id)
         const mine = !!t.decoy && (t.decoy === store.you || (v.config.teams && p?.team === store.me()?.team))
         return {
-          wreck: !t.alive && !t.decoy, id: t.id, name: t.target ? say('label.target') : mine ? say('label.decoy') : p?.name ?? '?', color: p?.color ?? (t.target ? 0xf2f2ee : 0xffffff), body: p?.body ?? 0, paint: p?.paint, x: t.pos.x, y: t.pos.y, z: t.pos.z,
+          wreck: !t.alive && !t.decoy, id: t.id, name: t.target ? say('label.target') : mine ? say('label.decoy') : p?.name ?? '?', color: p?.color ?? (t.target ? 0xf2f2ee : 0xffffff), body: p?.body ?? 0, paint: p?.paint, top: p?.top, gear: p?.gear, x: t.pos.x, y: t.pos.y, z: t.pos.z,
           heading: t.heading, elevation: t.elevation, alive: t.alive, hp: (t.hp * 100) / (t.max ?? 100), shield: t.shield, active: v.turn === t.id,
         }
       }))
@@ -966,7 +966,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         hero = null
         if (won) {
           const away = (t: Tank) => Math.hypot(t.pos.x - won.pos.x, t.pos.z - won.pos.z)
-          const wreck = v.tanks.filter(t => !t.alive && !t.decoy).sort((a, b) => away(a) - away(b))[0]
+          const wreck = v.tanks.filter(t => !t.alive && !t.decoy && t.id !== won.id).sort((a, b) => away(a) - away(b))[0]
           hero = heroTake(won.pos, wreck?.pos ?? null, survey(), stage.sunDir, calm.matches)
           rig.film(hero)
         }

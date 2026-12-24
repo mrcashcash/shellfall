@@ -55,11 +55,11 @@ interface Mood { rain?: boolean; night?: boolean; lightElev?: number; name: stri
   air: AirLook }
 export const MOODS: Mood[] = [
   { name: 'Golden hour', elev: 15, azim: 228, sun: 0xffd3a6, power: 4.0, fog: 0xd8a983, haze: 0.00095, sky: 0.35, clouds: 0.3, thick: 0.55, rayleigh: 1.6, exposure: 0.72, env: 1.05,
-    shoal: 0x33c7b2, shoalAmount: 0.7, foam: 1, horizon: [0.85, 11], rim: [0xffc890, 0.35], air: { shafts: 0.26, clouds: 0.25, wet: 0, contact: 1, glare: 0.22 } },
+    shoal: 0x33c7b2, shoalAmount: 0.7, foam: 1, horizon: [0.85, 11], rim: [0xffc890, 0.35], air: { shafts: 0.2, clouds: 0.25, wet: 0, contact: 1, glare: 0.12 } },
   { name: 'Midday', elev: 50, azim: 205, sun: 0xfff3dc, power: 5.2, fog: 0xb4cde0, haze: 0.0009, sky: 0.45, clouds: 0.22, thick: 0.5, rayleigh: 1.1, exposure: 0.62, env: 0.75,
     shoal: 0x33c7b2, shoalAmount: 0.75, foam: 1, horizon: [0.8, 12], rim: [0xffffff, 0], air: { shafts: 0.1, clouds: 0.65, wet: 0, contact: 1, glare: 0.05 } },
   { name: 'Dusk', elev: 5, azim: 252, sun: 0xff9460, power: 3.2, fog: 0xcf8f78, haze: 0.0014, sky: 0.6, clouds: 0.45, thick: 0.6, rayleigh: 2.6, exposure: 0.9, env: 2.4,
-    shoal: 0x5a9c96, shoalAmount: 0.6, foam: 0.8, horizon: [0.8, 9], rim: [0xff9a70, 0.5], air: { shafts: 0.55, clouds: 0, wet: 0, contact: 1, glare: 0.3 } },
+    shoal: 0x5a9c96, shoalAmount: 0.6, foam: 0.8, horizon: [0.8, 9], rim: [0xff9a70, 0.5], air: { shafts: 0.42, clouds: 0, wet: 0, contact: 1, glare: 0.17 } },
   { name: 'Storm', rain: true, elev: 34, azim: 140, sun: 0xc3cad6, power: 1.2, fog: 0x7f8892, haze: 0.0026, sky: 0.7, clouds: 0.92, thick: 0.95, rayleigh: 1.0, exposure: 0.78, env: 1.25,
     shoal: 0x6d8f8c, shoalAmount: 0.55, foam: 0.8, horizon: [1, 6], rim: [0xffffff, 0], air: { shafts: 0.7, clouds: 0.45, wet: 1, contact: 1, glare: 0.05 } },
   { name: 'Night', night: true, elev: -7, lightElev: 15, azim: 30, sun: 0xa9bcff, power: 3.4, fog: 0x141f36, haze: 0.0014, sky: 1.0, clouds: 0.18, thick: 0.5, rayleigh: 0.6, exposure: 1.1, env: 3.2,

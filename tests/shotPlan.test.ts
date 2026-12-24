@@ -89,11 +89,12 @@ describe('pickHero: whose portrait closes a round', () => {
   it('is the best score at the end of the match, if that tank still stands', () => {
     expect(pickHero('over', [alive('a'), alive('b'), alive('c')], scores, 'a')).toBe('b')
   })
-  it('falls back to whoever still stands, best score first', () => {
-    expect(pickHero('over', [alive('a'), alive('b', false), alive('c')], scores, null)).toBe('c')
+  it('is still the match winner when their tank is a wreck, so the name on the screen matches the tank', () => {
+    expect(pickHero('over', [alive('a'), alive('b', false), alive('c')], scores, null)).toBe('b')
   })
   it('is nobody when no tank is left, and never a decoy or a practice target', () => {
-    expect(pickHero('over', [alive('b', false)], scores, null)).toBeNull()
+    expect(pickHero('shop', [alive('b', false)], scores, null)).toBeNull()
+    expect(pickHero('over', [], scores, null)).toBeNull()
     expect(pickHero('over', [{ id: 'd', alive: true, decoy: 'b' }, { id: 't', alive: true, target: true }], scores, null)).toBeNull()
   })
   it('is nobody while a round is being played', () => {

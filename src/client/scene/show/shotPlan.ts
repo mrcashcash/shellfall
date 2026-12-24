@@ -75,8 +75,10 @@ export function planShot(ask: ShotAsk): ShotPlan {
 /** Whose tank the camera settles on when a round or the match is over; null when there is nobody to show. */
 export function pickHero(phase: Phase, tanks: readonly { id: string; alive: boolean; decoy?: string; target?: boolean }[], scores: readonly { id: string; score: number }[], lastSurvivor: string | null): string | null {
   if (phase !== 'shop' && phase !== 'over') return null
-  const standing = tanks.filter(t => t.alive && !t.decoy && !t.target).map(t => t.id)
+  const real = tanks.filter(t => !t.decoy && !t.target), standing = real.filter(t => t.alive).map(t => t.id)
   if (phase === 'shop' && lastSurvivor && standing.includes(lastSurvivor)) return lastSurvivor
   const score = (id: string) => scores.find(s => s.id === id)?.score ?? 0
-  return standing.sort((a, b) => score(b) - score(a))[0] ?? null
+  // the match goes to the best score, and the screen names that player, so it is their tank even as a wreck
+  const from = phase === 'over' ? real.map(t => t.id) : standing
+  return from.sort((a, b) => score(b) - score(a))[0] ?? null
 }

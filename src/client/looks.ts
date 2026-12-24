@@ -29,15 +29,15 @@ export const PAINTS: readonly Paint[] = [
 /** What stands on the turret. Like paint, the position is the number sent to the server, so new ones go on the end. */
 export const TOPS: readonly Paint[] = [
   { name: 'Standard', rule: '', need: {} },
-  { name: 'Rally fin', rule: 'Play 3 matches', need: { played: 3 } },
-  { name: "Crow's nest", rule: 'Win 5 matches', need: { won: 5 } },
+  { name: 'Stowage rack', rule: 'Play 3 matches', need: { played: 3 } },
+  { name: 'Sensor mast', rule: 'Win 5 matches', need: { won: 5 } },
 ]
 
 /** What runs along the sides of the hull. */
 export const GEARS: readonly Paint[] = [
   { name: 'Standard', rule: '', need: {} },
-  { name: 'Skirts', rule: 'Play 6 matches', need: { played: 6 } },
-  { name: 'Spikes', rule: 'Earn 10 campaign stars', need: { stars: 10 } },
+  { name: 'Armour skirts', rule: 'Play 6 matches', need: { played: 6 } },
+  { name: 'Cage armour', rule: 'Earn 10 campaign stars', need: { stars: 10 } },
 ]
 
 /** Which looks of a list are open for these counts, in the list's order. Counts that are not numbers are taken as none. */
@@ -64,3 +64,17 @@ export function progressText(i: number, c: Counters): string {
 export const paintName = (i: number): string => (PAINTS[i] ? td(`paint.${i}.name`) : '')
 /** What opens a scheme, in the player's language; empty for the one that is always open. */
 export const paintRule = (i: number): string => (PAINTS[i]?.rule ? td(`paint.${i}.rule`) : '')
+
+/** The three shelves of looks a player chooses from, by the word used for them in the setup message and the dictionary. */
+export const LOOKS = { paint: PAINTS, top: TOPS, gear: GEARS } as const
+export type LookKind = keyof typeof LOOKS
+
+/** A look's name, what opens it, and how far along it is, in the player's language. */
+export const lookName = (kind: LookKind, i: number): string => (LOOKS[kind][i] ? td(`${kind}.${i}.name`) : '')
+export const lookRule = (kind: LookKind, i: number): string => (LOOKS[kind][i]?.rule ? td(`${kind}.${i}.rule`) : '')
+export function lookProgress(kind: LookKind, i: number, c: Counters): string {
+  const p = LOOKS[kind][i]
+  if (!p) return ''
+  const k = (Object.keys(p.need) as (keyof Counters)[])[0]
+  return k ? t('paint.progress', { rule: lookRule(kind, i), have: Math.min(p.need[k]!, Number.isFinite(c[k]) ? c[k] : 0), need: p.need[k]! }) : lookRule(kind, i)
+}

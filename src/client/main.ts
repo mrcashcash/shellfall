@@ -11,7 +11,7 @@ import { EMOTES, type ServerMsg } from '../shared/protocol'
 import { audio } from './audio'
 import { h } from './dom'
 import { botText, nm, serverText, t, td } from './i18n'
-import { readCounters, unlocked } from './looks'
+import { LOOKS, readCounters, unlocked } from './looks'
 import { createGame } from './game'
 import { createInput } from './input'
 import { connect, type Link } from './net'
@@ -75,13 +75,16 @@ function wearSavedLook(): void {
   if (!v || !me || v.phase !== 'lobby' || lookSent) return
   lookSent = true
   try {
-    const look = JSON.parse(localStorage.getItem('shellfall.look') ?? 'null') as { color?: number; body?: number; paint?: number } | null
+    const look = JSON.parse(localStorage.getItem('shellfall.look') ?? 'null') as { color?: number; body?: number; paint?: number; top?: number; gear?: number } | null
     if (!look) return
     const colorFree = typeof look.color === 'number' && !v.players.some(p => p.id !== me.id && p.color === look.color)
     // a paint scheme is only put back on if it is still open on this device
     const paint = typeof look.paint === 'number' && unlocked(readCounters())[look.paint] ? look.paint : undefined
     const repaint = paint !== undefined && paint !== (me.paint ?? 0)
-    if ((colorFree && look.color !== me.color) || look.body !== me.body || repaint) link?.act({ a: 'setup', ...(colorFree ? { color: look.color } : {}), body: look.body, ...(repaint ? { paint } : {}) })
+    // the same for the two fittings: only what is still open here, and only when it differs
+    const fit = (kind: 'top' | 'gear') => { const n = look[kind]; return typeof n === 'number' && unlocked(readCounters(), LOOKS[kind])[n] && n !== (me[kind] ?? 0) ? { [kind]: n } : {} }
+    const refit = { ...fit('top'), ...fit('gear') }
+    if ((colorFree && look.color !== me.color) || look.body !== me.body || repaint || Object.keys(refit).length) link?.act({ a: 'setup', ...(colorFree ? { color: look.color } : {}), body: look.body, ...(repaint ? { paint } : {}), ...refit })
   } catch { /* a damaged note is ignored */ }
 }
 let lookSent = false
@@ -317,7 +320,7 @@ function render(): void {
   }
   homeEl = null
   const mine = store.me()
-  if (v.phase === 'lobby' && mine && lookSent) localStorage.setItem('shellfall.look', JSON.stringify({ color: mine.color, body: mine.body, paint: mine.paint ?? 0 }))
+  if (v.phase === 'lobby' && mine && lookSent) localStorage.setItem('shellfall.look', JSON.stringify({ color: mine.color, body: mine.body, paint: mine.paint ?? 0, top: mine.top ?? 0, gear: mine.gear ?? 0 }))
   if (inMatch) { screen.replaceChildren(); hud.update(); return }
   if (!link) return
   // keep the keyboard where it was when a panel is redrawn

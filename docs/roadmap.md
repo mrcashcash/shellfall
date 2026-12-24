@@ -349,6 +349,8 @@ Nothing here needs a deploy. It comes first because every later feature is judge
 - **Tests:** same week gives the same setup everywhere; the tamper tests of the daily repeated for the weekly.
 
 ### 8.3 Tank parts (M)
+- **Done (2026-12-24):** a turret fitting (stowage rack, sensor mast) and a hull fitting (armour skirts, cage armour),
+  shaped in `src/client/scene/parts.ts` to fit every body. Not carried into replays, which show bare tanks.
 - **Change:** turret and tread styles as separate choices beside body and paint, three of each, earned by play.
   Looks only: no effect on the rules.
 - **Where:** `src/client/game.ts` (models), `looks.ts`, `match.ts` (two more fields in setup, validated).

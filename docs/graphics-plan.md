@@ -201,3 +201,18 @@ Good pictures need good framing.
 
 New moods, the round opener sweep, mud build-up on hulls and small plants. The edge, the blast, grass and
 tank firing and damage are the parts that change how the game looks to a newcomer.
+
+## Where it stands (2026-12-24)
+
+All six stages are built. Four tanks with a Heavy Slug blast hold the display's cap of about 57 frames a second on the
+normal setting. The style leans realistic at the owner's request: greyed service paint, a ground glow only on the tank
+whose turn it is, and less sun glare.
+
+Still open, most visible first:
+- Trees can hide your own tank from the usual view.
+- The canyon map still shows a square block from far out.
+- Grass looks stringy at middle distance.
+- The low setting has plain water and a saw-toothed coast.
+- Not built: picture distortion and the exposure dip after a blast, trees shedding leaves, grass pressed down by
+  tracks, exhaust haze, turning wheels, drops on the camera, speed lines, an off switch for grain, snow and red dawn.
+- Not checked: reduced motion, phones, the map editor, lightning, the automatic step down to low.

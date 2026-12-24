@@ -109,7 +109,7 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
       h('input', { type: 'range', min: '0', max: '100', value: String(Math.round(audio.getVolume() * 100)), oninput: (e: Event) => audio.setVolume(Number((e.target as HTMLInputElement).value) / 100) })),
     h('label', { class: 'setting' }, t('help.graphics'),
       h('select', { onchange: (e: Event) => { localStorage.setItem('shellfall.quality', (e.target as HTMLSelectElement).value); location.reload() } },
-        (['auto', 'high', 'low'] as const).map(val => h('option', { value: val, selected: (localStorage.getItem('shellfall.quality') ?? 'auto') === val }, t(`help.graphics.${val}`))))),
+        (['auto', 'high', 'normal', 'low'] as const).map(val => h('option', { value: val, selected: (localStorage.getItem('shellfall.quality') ?? 'auto') === val }, t(`help.graphics.${val}`))))),
     h('p', { class: 'small' }, t('help.graphics.note')),
     h('div', { class: 'setting' }, h('span', null, t('help.shotcam')), cam),
     h('p', { class: 'small' }, t('help.shotcam.note')),

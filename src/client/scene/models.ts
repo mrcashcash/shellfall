@@ -3,6 +3,7 @@ import type { ShellKind } from '../../shared/types'
 import { Builder, box, rbox, rod, torus, type Mat } from './build'
 import { paintTextures, tileNoise } from './textures'
 import { VEHICLES } from './vehicles'
+import { gearPart, topPart, type Space } from './parts'
 import { damageStage, easeAngle, reverseOrForward, tossPath } from './wear'
 
 const DEG = Math.PI / 180
@@ -28,6 +29,9 @@ export interface TankModel {
   color: number
   /** paint scheme as asked for, 0..5; see `PAINTS` in ../looks */
   paint: number
+  /** what it carries on the turret and along the hull, 0..2 each; see `TOPS` and `GEARS` in ../looks */
+  top: number
+  gear: number
   /** heading in radians (0 = +x, toward +z), elevation in degrees; the turret eases there */
   setAim(heading: number, elevation: number): void
   setShield(on: boolean): void
@@ -76,11 +80,11 @@ let camoField: Float32Array | null = null
 /** How each scheme takes the light. Chrome is all metal; camouflage swallows the light; the rest lie between. */
 const FINISH = [
   { rough: 0.85, metal: 0.3, grime: 0.8, env: 0.95 },
-  { rough: 0.42, metal: 0.15, grime: 0.35, env: 1.1 }, // racing gloss
+  { rough: 0.7, metal: 0.15, grime: 0.6, env: 0.9 }, // faded recognition stripes
   { rough: 1, metal: 0, grime: 0.6, env: 0.55 },
-  { rough: 0.62, metal: 0.1, grime: 0.55, env: 0.9 },
-  { rough: 0.5, metal: 0.45, grime: 0.35, env: 1.1 }, // satin
-  { rough: 1, metal: 1, grime: 0.12, env: 1.25 },
+  { rough: 0.8, metal: 0.1, grime: 0.7, env: 0.85 },
+  { rough: 0.7, metal: 0.3, grime: 0.55, env: 0.9 },
+  { rough: 1, metal: 1, grime: 0.5, env: 1 }, // bare worn steel
 ] as const
 
 /**
@@ -96,8 +100,8 @@ function paintSkin(scheme: number, base: THREE.Color): { map: THREE.Texture; pbr
   const tx = paintTextures()
   const lum = (tx.map as THREE.DataTexture).image.data as unknown as Uint8Array, grit = (tx.rough as THREE.DataTexture).image.data as unknown as Uint8Array
   const mix = (to: number, t: number) => base.clone().lerp(new THREE.Color(to), t)
-  const cream = mix(0xe6dfcc, 0.8), light = mix(0xe6dfcc, 0.7), dark = new THREE.Color(0x16170f), deep = mix(0x16170f, 0.72)
-  const sand = mix(0x9a8f68, 0.6), yellow = new THREE.Color(0xf2b90f), silver = new THREE.Color(0xe6e9ee), tinted = mix(0xe6e9ee, 0.14)
+  const cream = mix(0xbdb7a2, 0.75), light = mix(0xa9a48f, 0.6), dark = new THREE.Color(0x16170f), deep = mix(0x16170f, 0.72)
+  const sand = mix(0x9a8f68, 0.6), yellow = new THREE.Color(0xb28f24), silver = new THREE.Color(0x9a9fa3), tinted = mix(0x74797c, 0.72)
   if (scheme === 2) camoField ??= tileNoise(SKIN, 41, [[3, 1], [6, 0.5], [12, 0.25]])
   const frac = (n: number) => n - Math.floor(n)
   const toByte = (c: number) => Math.round((c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055) * 255)
@@ -130,7 +134,7 @@ function paintSkin(scheme: number, base: THREE.Color): { map: THREE.Texture; pbr
       data[i * 4] = toByte(Math.min(1, c.r * k)); data[i * 4 + 1] = toByte(Math.min(1, c.g * k)); data[i * 4 + 2] = toByte(Math.min(1, c.b * k))
       data[i * 4 + 3] = 255
       if (pbr) {
-        pbr[i * 4 + 1] = trim ? 18 : 12 + Math.round(grit[i * 4] * 0.12)
+        pbr[i * 4 + 1] = trim ? 70 : 85 + Math.round(grit[i * 4] * 0.4)
         pbr[i * 4 + 2] = 255
         pbr[i * 4 + 3] = 255
       }
@@ -211,15 +215,18 @@ function wornPaint(mat: THREE.MeshStandardMaterial, dials: PaintDials): void {
 
 function kit(color: number, scheme: number, low: boolean): { mats: Record<Mat, THREE.Material>; dials: PaintDials } {
   const tx = paintTextures(), f = FINISH[scheme]
-  // the player's colour, knocked back a little so it reads as paint on armour rather than plastic
-  const base = new THREE.Color(color).lerp(new THREE.Color(0x34362a), scheme === 5 ? 0.05 : 0.47)
+  // the player's colour, knocked well back toward olive drab: service paint that has seen weather, still told apart by hue
+  // (mixing with a dark colour alone keeps the hue vivid, so the colour is first greyed and capped in brightness)
+  const hsl = { h: 0, s: 0, l: 0 }, base = new THREE.Color(color)
+  base.getHSL(hsl)
+  base.setHSL(hsl.h, hsl.s * (scheme === 5 ? 0.12 : 0.3), Math.min(hsl.l, 0.38)).lerp(new THREE.Color(0x3b3d2e), 0.45)
   // the scheme carries its colours in its own texture, so the material itself is left white and wrecking can darken it
   const skin = paintSkin(scheme, base)
   const paint = new THREE.MeshStandardMaterial({
     color: 0xffffff, map: skin.map, normalMap: tx.normal, normalScale: new THREE.Vector2(0.1, 0.1).multiplyScalar(scheme === 5 ? 0.15 : 1),
     roughnessMap: skin.pbr ?? tx.rough, metalnessMap: skin.pbr, roughness: f.rough, metalness: f.metal, envMapIntensity: f.env,
   })
-  const dials: PaintDials = { uWear: { value: scheme === 5 ? 0.1 : 0.45 }, uHurt: { value: 0 }, uMud: { value: 0.15 }, uHeat: { value: 0 }, uRim: { value: new THREE.Color(0) }, tWear: { value: wearNoise() } }
+  const dials: PaintDials = { uWear: { value: scheme === 5 ? 0.3 : 0.55 }, uHurt: { value: 0 }, uMud: { value: 0.15 }, uHeat: { value: 0 }, uRim: { value: new THREE.Color(0) }, tWear: { value: wearNoise() } }
   const duct = paint.clone()
   duct.side = THREE.DoubleSide
   if (!low) { wornPaint(paint, dials); wornPaint(duct, dials) }
@@ -353,7 +360,7 @@ const underShader = {
     varying float vR; varying float vFog;
     void main() {
       float shadow = smoothstep(0.62, 0.12, vR) * shade;
-      float halo = exp(-pow((vR - 0.5) / 0.2, 2.0)) * 0.1;
+      float halo = exp(-pow((vR - 0.5) / 0.2, 2.0)) * 0.1 * turn;
       float ring = exp(-pow((vR - 0.62 - 0.03 * sin(beat * 2.6)) / 0.022, 2.0)) * turn;
       float wave = exp(-pow((vR - mix(0.55, 1.0, fract(beat * 0.45))) / 0.05, 2.0)) * (1.0 - fract(beat * 0.45)) * turn * 0.6;
       float seen = exp(-haze * haze * vFog * vFog);
@@ -435,7 +442,7 @@ const RING_TOP = [1.285, 1.79, 1.2, 1.7]
 const UP = new THREE.Vector3(0, 1, 0)
 
 /** Builds one of the four vehicles in a player's colour and paint scheme. All geometry is made here; nothing is loaded. */
-export function buildTank(body: number, color: number, paintScheme = 0, world: TankWorld = {}): TankModel {
+export function buildTank(body: number, color: number, paintScheme = 0, world: TankWorld = {}, parts: { top?: number; gear?: number } = {}): TankModel {
   const scheme = Number.isInteger(paintScheme) && paintScheme >= 0 && paintScheme <= 5 ? paintScheme : 0
   const kind = body % 4, low = !!world.low, calm = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches
   const { mats, dials } = kit(color, scheme, low)
@@ -443,6 +450,12 @@ export function buildTank(body: number, color: number, paintScheme = 0, world: T
   const tint = new THREE.Color(color), group = new THREE.Group()
   const v = VEHICLES[kind]()
   const hull = v.hull.build(mats), turret = v.turret.build(mats), gun = v.gun.build(mats)
+  // the player's own fittings, measured against the bare hull and turret so they sit right on every body
+  const top = parts.top ?? 0, gear = parts.gear ?? 0
+  const space = (o: THREE.Object3D): Space => { const b = new THREE.Box3().setFromObject(o); return { min: b.min.toArray(), max: b.max.toArray() } }
+  const onTop = topPart(top, space(turret)), onHull = gearPart(gear, space(hull), v.legs.length > 0)
+  if (onTop) turret.add(...onTop.build(mats).children)
+  if (onHull) hull.add(...onHull.build(mats).children)
   // the gun is built around its own pivot, so it is marked as high up and stays out of the mud
   gun.traverse(o => { const e = (o as THREE.Mesh).geometry?.attributes.edge; if (e) for (let i = 0; i < e.count; i++) e.setX(i, e.getX(i) * 0.99 + 2) })
   const pivot = new THREE.Group()
@@ -591,7 +604,7 @@ export function buildTank(body: number, color: number, paintScheme = 0, world: T
   }
 
   const model: TankModel = {
-    group, body, color, paint: paintScheme,
+    group, body, color, paint: paintScheme, top, gear,
     setAim(heading, elevation) {
       if (wreck) return
       wantHead = heading; wantElev = elevation
@@ -809,7 +822,7 @@ export function buildTank(body: number, color: number, paintScheme = 0, world: T
       const fog = (group.parent as THREE.Scene | null)?.fog as THREE.FogExp2 | null | undefined
       underU.haze.value = fog?.density ?? 0
       const pulse = turnGoal ? 0.55 + 0.35 * Math.sin(time * 2.6) : 0
-      if (live) dials.uRim.value.copy(tint).multiplyScalar(hidden ? 0 : (night ? 0.2 : 0.22) + pulse * 0.6)
+      if (live) dials.uRim.value.copy(tint).multiplyScalar(hidden ? 0 : (night ? 0.1 : 0.05) + pulse * 0.5)
       else dials.uRim.value.setScalar(0)
       beacon.emissiveIntensity = hidden ? 1 : 4 + pulse * 4
       groundAge += dt
