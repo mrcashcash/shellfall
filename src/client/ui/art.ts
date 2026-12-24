@@ -10,3 +10,6 @@ export const art = (kind: ArtKind, id: string): string => `/art/${kind}/${id}.we
 export function picture(kind: ArtKind, id: string, cls = 'art'): HTMLImageElement {
   return h('img', { class: cls, src: art(kind, id), alt: '', loading: 'lazy', decoding: 'async', draggable: false })
 }
+
+/** the one wide picture behind the loading screen and the wait to join a room */
+export const KEY_ART = '/art/key.webp'

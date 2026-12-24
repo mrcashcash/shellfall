@@ -1,0 +1,4 @@
+/* The wait to join a room stands on the same picture as the loading screen. */
+.joining { position: relative; isolation: isolate; }
+.joining::after { content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(180deg, rgba(21, 18, 58, 0.55), rgba(21, 18, 58, 0.25) 45%, rgba(21, 18, 58, 0.9)), url(/art/key.webp) center / cover; }

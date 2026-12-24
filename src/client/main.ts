@@ -23,6 +23,7 @@ import { homeScreen } from './ui/home'
 import { createHud } from './ui/hud'
 import { lobbyScreen } from './ui/lobby'
 import { overScreen } from './ui/scoreboard'
+import './ui/joining.css'
 import { shopScreen } from './ui/shop'
 
 const canvas = document.getElementById('stage') as HTMLCanvasElement
