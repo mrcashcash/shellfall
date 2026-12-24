@@ -58,3 +58,22 @@ describe('the name shown for someone on a list', () => {
     expect(shownName('asking', 'bob', undefined)).toBe('A player')
   })
 })
+
+import { friendRooms } from '../src/shared/friends'
+
+describe('the rooms friends can be joined in', () => {
+  const room = (code: string, ids: string[], more: Partial<{ phase: string; players: number; closed: boolean }> = {}) => ({ code, phase: 'lobby', players: ids.length, ids, ...more })
+  it('names the room of each friend who is waiting in one with a seat to spare', () => {
+    expect(friendRooms(['a', 'b', 'c'], [room('AAAAA', ['a', 'x']), room('BBBBB', ['b'])], 8)).toEqual({ a: 'AAAAA', b: 'BBBBB' })
+  })
+  it('leaves out a room that is full, already playing, or not one a guest could be seated in', () => {
+    expect(friendRooms(['a'], [room('AAAAA', ['a'], { players: 8 })], 8)).toEqual({})
+    expect(friendRooms(['a'], [room('AAAAA', ['a'], { phase: 'playing' })], 8)).toEqual({})
+    expect(friendRooms(['a'], [room('AAAAA', ['a'], { closed: true })], 8)).toEqual({})
+  })
+  it('says nothing about people who are not friends, or about rooms that do not say who is in them', () => {
+    expect(friendRooms(['a'], [room('AAAAA', ['x', 'y'])], 8)).toEqual({})
+    expect(friendRooms(['a'], [{ code: 'AAAAA', phase: 'lobby', players: 1 }], 8)).toEqual({})
+    expect(friendRooms([], [room('AAAAA', ['a'])], 8)).toEqual({})
+  })
+})

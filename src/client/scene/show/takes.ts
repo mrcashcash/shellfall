@@ -149,6 +149,13 @@ export function sweepTake(centre: V, from: number, seconds: number): Take {
 }
 
 /** The end: low beside the winner, turning slowly, with whatever is burning behind it. `still` holds the picture steady. */
+/** A height that clears the ground around a spot as well as under it, and the grass on it: a lens on a slope otherwise sits in the bank beside it. */
+function above(solid: Solid, x: number, z: number): number {
+  let high = solid(x, z)
+  for (let i = 0; i < 8; i++) high = Math.max(high, solid(x + Math.cos(i * Math.PI / 4) * 2.5, z + Math.sin(i * Math.PI / 4) * 2.5))
+  return high + 2.4
+}
+
 export function heroTake(tank: V, wreck: V | null, solid: Solid, sun: V, still: boolean): Take {
   const FAR = 20
   const top = { x: tank.x, y: tank.y + 2.4, z: tank.z }
@@ -161,7 +168,7 @@ export function heroTake(tank: V, wreck: V | null, solid: Solid, sun: V, still: 
     // the whole of the arc it will swing through has to be clear, not only where it starts
     for (const d of [-0.3, 0, 0.3]) {
       const a = behind + turn + d, x = tank.x + Math.cos(a) * FAR, z = tank.z + Math.sin(a) * FAR
-      const p = { x, y: Math.max(solid(x, z) + 1.8, tank.y + 4), z }
+      const p = { x, y: Math.max(above(solid, x, z), tank.y + 4), z }
       bad += blocked(p, top, solid, 0.4) + Math.max(0, p.y - tank.y - 5) * 0.15
     }
     if (bad < least) { least = bad; start = behind + turn }
@@ -173,7 +180,7 @@ export function heroTake(tank: V, wreck: V | null, solid: Solid, sun: V, still: 
       age += dt
       const a = start + (still ? 0 : Math.sin(age * 0.16) * 0.3)
       const x = tank.x + Math.cos(a) * FAR, z = tank.z + Math.sin(a) * FAR
-      out.eye.set(x, Math.max(solid(x, z) + 1.8, tank.y + 4), z)
+      out.eye.set(x, Math.max(above(solid, x, z), tank.y + 4), z)
       out.look.set(top.x, top.y + 0.6, top.z)
       out.fov = 40
       return false

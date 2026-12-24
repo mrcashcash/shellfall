@@ -38,3 +38,16 @@ export function mayAdd(me: string, other: string, names: Record<string, string>,
 export function shownName(link: FriendLink, username: string, played: string | undefined): string {
   return link === 'friends' ? username : played || 'A player'
 }
+
+/** What a room says about itself, as far as finding a friend goes. */
+export interface Whereabouts { code: string; phase: string; players: number; /** the people in it now */ ids?: readonly string[]; /** not one a newcomer can be seated in: a set challenge, a duel, a one-player mode */ closed?: boolean }
+
+/** The room each friend is waiting in, where it can still be joined: between matches, with a seat to spare. */
+export function friendRooms(friends: readonly string[], rooms: readonly Whereabouts[], seats: number): Record<string, string> {
+  const out: Record<string, string> = {}, mine = new Set(friends)
+  for (const r of rooms) {
+    if (r.phase !== 'lobby' || r.closed || r.players >= seats) continue
+    for (const id of r.ids ?? []) if (mine.has(id) && !(id in out)) out[id] = r.code
+  }
+  return out
+}

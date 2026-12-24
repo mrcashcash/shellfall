@@ -123,6 +123,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   let shotsSeen = 0
   /** how far the picture is moved aside to make room for a panel, as a part of its width */
   let aside = 0
+  let lift = 0
   const endSweep = () => { if (sweep && rig.filming === sweep) rig.film(null); sweep = null }
   // on your own turn the gun turns with the view, so what you look at is what you aim at
   rig.onTurn = yaw => { if (game.canAct()) game.setAim({ heading: yaw + Math.PI }) }
@@ -1132,11 +1133,15 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     const wide = window.innerWidth >= 1100, side = document.documentElement.dir === 'rtl' ? -1 : 1
     const want = !wide ? 0 : menu ? 0.1 * side : portrait ? (store.view?.phase === 'over' ? -0.2 * side : 0.38) : 0
     const next = Math.abs(want - aside) < 0.0005 ? want : aside + (want - aside) * (1 - Math.exp(-dt * 3))
-    if (next === aside) return
-    aside = next
+    // an upright phone in a match: the aiming and shell panels fill the lower half, so the picture sits in what is left above them
+    const phase = store.view?.phase
+    const high = !menu && !portrait && window.innerWidth < 700 && window.innerHeight > window.innerWidth && (phase === 'playing' || phase === 'resolving') ? 0.2 : 0
+    const up = Math.abs(high - lift) < 0.0005 ? high : lift + (high - lift) * (1 - Math.exp(-dt * 3))
+    if (next === aside && up === lift) return
+    aside = next; lift = up
     const { aspect } = stage.camera
-    if (aside === 0) stage.camera.clearViewOffset()
-    else stage.camera.setViewOffset(aspect, 1, -aside * aspect, 0, aspect, 1)
+    if (aside === 0 && lift === 0) stage.camera.clearViewOffset()
+    else stage.camera.setViewOffset(aspect, 1, -aside * aspect, lift, aspect, 1)
   }
 
   store.subscribe(sync)

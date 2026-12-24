@@ -1,3 +1,4 @@
+import { roomLevel } from '../shared/quick'
 import { friendLists, mayAdd, shownName } from '../shared/friends'
 import { levelOf } from '../shared/level'
 import { MAP_CHARS, mapName } from '../shared/custommap'
@@ -251,9 +252,13 @@ export default {
     if (parts[0] === 'api' && parts[1] === 'quick' && req.method === 'POST') {
       if (!(await allowed(env, req, 'quick', 120))) return Response.json({ error: 'too many, try later' }, { status: 429 })
       if (!(await roomsOpen(env))) return shut()
-      const body = (await bodyOf(req)) as { skip?: unknown } | null
+      const body = (await bodyOf(req)) as { skip?: unknown; token?: unknown; session?: unknown } | null
       const skip = Array.isArray(body?.skip) ? body.skip.filter((c): c is string => typeof c === 'string' && CODE.test(c)).slice(0, 5) : []
-      const found = (await (await env.DIRECTORY.get(env.DIRECTORY.idFromName('main')).fetch(`https://dir/pick?skip=${skip.join(',')}`)).json()) as { code: string | null }
+      // where the one asking stands, so they are seated near their own rank; not knowing only means any room will do
+      const me = await whoIs(env, body).catch(() => null)
+      const mine = me ? await env.RECORDS.get(env.RECORDS.idFromName('main')).fetch(`https://records/ranks?ids=${me}`).then(async r => ((await r.json()) as { ranks: Record<string, { placed: boolean; points: number }> }).ranks).catch(() => null) : null
+      const points = me && mine ? roomLevel([me], mine) : undefined
+      const found = (await (await env.DIRECTORY.get(env.DIRECTORY.idFromName('main')).fetch(`https://dir/pick?skip=${skip.join(',')}${points === undefined ? '' : `&points=${points}`}`)).json()) as { code: string | null }
       if (found.code) return Response.json({ code: found.code, made: false })
       for (let attempt = 0; attempt < 5; attempt++) {
         const code = randomCode()
@@ -413,8 +418,12 @@ export default {
       const names = await accounts(env).usernames([...new Set([...sorted.friends, ...sorted.asked, ...sorted.asking, ...played.keys()])].slice(0, 200))
       // a login name is shown only between friends; until then it is the name they played under. An account that is gone drops off.
       const named = (ids: string[], link: 'friends' | 'asked' | 'asking') => ids.filter(k => k in names).map(k => ({ id: k, name: shownName(link, names[k], played.get(k)) }))
+      // a friend waiting in a room with a seat can be joined there; the list not answering only means nobody is shown as waiting
+      const rooms = sorted.friends.length
+        ? await env.DIRECTORY.get(env.DIRECTORY.idFromName('main')).fetch(`https://dir/where?ids=${sorted.friends.slice(0, 200).join(',')}`).then(async r => ((await r.json()) as { rooms: Record<string, string> }).rooms).catch((): Record<string, string> => ({}))
+        : {}
       return Response.json({
-        account: true, friends: named(sorted.friends, 'friends'), asked: named(sorted.asked, 'asked'), asking: named(sorted.asking, 'asking'),
+        account: true, friends: named(sorted.friends, 'friends').map(f => (rooms[f.id] ? { ...f, room: rooms[f.id] } : f)), asked: named(sorted.asked, 'asked'), asking: named(sorted.asking, 'asking'),
         // who among the people played with can still be asked: worked out here from the record books, never from a list the browser sends
         canAdd: [...played.keys()].filter(k => k in names && k !== id && !got.mine.includes(k)),
       })

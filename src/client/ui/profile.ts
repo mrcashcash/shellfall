@@ -28,7 +28,7 @@ export interface Me {
   shooting?: ShootingView
 }
 
-interface Friends { account: boolean; friends: { id: string; name: string }[]; asked: { id: string; name: string }[]; asking: { id: string; name: string }[]; canAdd: string[] }
+interface Friends { account: boolean; friends: { id: string; name: string; /** the room they are waiting in, when it can be joined */ room?: string }[]; asked: { id: string; name: string }[]; asking: { id: string; name: string }[]; canAdd: string[] }
 
 /** Asks the server who this player is to it: level, record and the people they have played with. Null when it cannot be reached. */
 export async function fetchMe(): Promise<Me | null> {
@@ -92,7 +92,9 @@ export function profileScreen(act: { back(): void; invite(): void }): HTMLElemen
       friends.replaceChildren(h('h2', null, t('profile.friends')),
         got.friends.length + got.asking.length + got.asked.length === 0 ? h('p', { class: 'note' }, t('profile.friends.none')) : h('ul', { class: 'met' },
           got.asking.map(f => h('li', null, h('bdi', null, t('profile.friends.asking', { name: nm(f.name) })), h('button', { type: 'button', class: 'primary', onclick: () => void ask({ add: f.id }) }, t('profile.friends.accept')))),
-          got.friends.map(f => row(f, h('button', { type: 'button', class: 'quiet', onclick: () => act.invite() }, t('profile.invite')),
+          got.friends.map(f => row(f,
+            !!f.room && /^[A-Z]{5}$/.test(f.room) && h('button', { type: 'button', class: 'primary', onclick: () => location.assign(`/r/${f.room}`) }, td('profile.friends.join')),
+            h('button', { type: 'button', class: 'quiet', onclick: () => act.invite() }, t('profile.invite')),
             h('button', { type: 'button', class: 'link', onclick: async () => { if (await confirmBox(t('profile.friends.remove.confirm', { name: f.name }), t('profile.friends.remove'), { danger: true })) void ask({ remove: f.id }) } }, t('profile.friends.remove')))),
           got.asked.map(f => row(f, h('small', null, t('profile.friends.asked')), h('button', { type: 'button', class: 'link', onclick: () => void ask({ remove: f.id }) }, t('profile.friends.remove'))))))
       drawMet()

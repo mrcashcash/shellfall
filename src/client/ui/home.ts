@@ -1,6 +1,7 @@
 import { art } from './art'
 import { accountBar } from './accountBar'
 import { fetchMe, medalGrid } from './profile'
+import { auth } from '../net'
 import { LEVELS } from '../../shared/campaign'
 import { MEDALS } from '../../shared/achievements'
 import { dayOf, twistOf, weekKey } from '../../shared/daily'
@@ -74,7 +75,7 @@ export function homeScreen(act: HomeActions, invited: string | null, notice: str
   const quickBtn: HTMLButtonElement = h('button', { type: 'button', class: 'primary', onclick: () => go(quickBtn, async () => {
     const skip: string[] = []
     for (let tries = 0; tries < 3; tries++) {
-      const r = (await (await fetch('/api/quick', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ skip }) })).json().catch(() => ({}))) as { code?: string; error?: string }
+      const r = (await (await fetch('/api/quick', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...auth(), skip }) })).json().catch(() => ({}))) as { code?: string; error?: string }
       if (r.error === 'closed for now') return t('net.shut')
       if (!r.code) break
       const problem = await act.seat(who(), r.code)

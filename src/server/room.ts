@@ -1,3 +1,4 @@
+import { roomLevel } from '../shared/quick'
 import { mayConnect, netKey } from '../shared/limit'
 import { DurableObject } from 'cloudflare:workers'
 import { CASH_CHOICES, SYSTEM, apply, createMatch } from '../shared/match'
@@ -38,7 +39,15 @@ export class Room extends DurableObject<Env> {
         setAlarm: at => { this.writes.push(at === null ? this.ctx.storage.deleteAlarm() : this.ctx.storage.setAlarm(at)) },
         list: entry => {
           const code = this.core?.match.code ?? entry?.code
-          if (code) this.writes.push(this.env.DIRECTORY.get(this.env.DIRECTORY.idFromName('main')).fetch('https://dir/set', { method: 'POST', body: JSON.stringify({ code, entry }) }).catch(() => undefined))
+          if (!code) return
+          // the level of the people in it goes on the list too, so quick match can seat players near their own rank;
+          // the books not answering only means the room is listed without one
+          const ids = entry ? (this.core?.match.players ?? []).filter(p => !p.bot && p.connected).map(p => p.id).slice(0, 8) : []
+          const level: Promise<number | undefined> = ids.length
+            ? this.env.RECORDS.get(this.env.RECORDS.idFromName('main')).fetch(`https://records/ranks?ids=${ids.join(',')}`)
+                .then(async r => roomLevel(ids, ((await r.json()) as { ranks: Record<string, { placed: boolean; points: number }> }).ranks)).catch(() => undefined)
+            : Promise.resolve(undefined)
+          this.writes.push(level.then(at => this.env.DIRECTORY.get(this.env.DIRECTORY.idFromName('main')).fetch('https://dir/set', { method: 'POST', body: JSON.stringify({ code, entry: entry && at !== undefined ? { ...entry, level: at } : entry }) })).catch(() => undefined))
         },
         save: state => {
           if (state) this.writes.push(this.ctx.storage.put(KEY, state))

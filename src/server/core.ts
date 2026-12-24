@@ -24,10 +24,10 @@ export interface Saved { match: Match; emptySince: number | null; /** the match 
 export interface Paid { id: string; at: string; net: Record<string, number> }
 
 /** What the operator is told about a room that is in use, open to the public or not. */
-export interface Live { code: string; phase: string; round: number; rounds: number; players: number; people: number; host: string; mode: string; open: boolean }
+export interface Live { code: string; phase: string; round: number; rounds: number; players: number; people: number; host: string; mode: string; open: boolean; /** the people in it now, so a friend can be found; never shown on a page */ ids?: string[]; /** not a room a newcomer can be seated in */ closed?: boolean }
 
 /** What the public list shows about an open room. */
-export interface Listing { code: string; host: string; players: number; seats: number; map: string; teams: boolean; /** connected people, bots left out */ people: number; mode: string; rounds: number; /** a host has changed the rules */ custom: boolean }
+export interface Listing { code: string; host: string; players: number; seats: number; map: string; teams: boolean; /** connected people, bots left out */ people: number; mode: string; rounds: number; /** a host has changed the rules */ custom: boolean; /** the average rank points of its people, added by the room when it can ask the books */ level?: number }
 
 // whole words only (after undoing the usual digit-for-letter swaps), so place names and surnames are left alone
 const RUDE = /\b(fuck\w*|shit\w*|cunt\w*|bitch\w*|asshole\w*|nigg\w*|fag\w*|rape\w*|nazi\w*|whore\w*|dick|cock|pussy|slut\w*)\b/
@@ -511,7 +511,7 @@ export class RoomCore {
       : null
     const key = JSON.stringify(entry)
     if (key !== this.lastListing) { this.lastListing = key; this.io.list?.(entry) }
-    const live: Live = { code: m.code, phase: m.phase, round: m.round, rounds: m.config.rounds, players: m.players.length, people: m.players.filter(p => !p.bot && p.connected).length, host: m.players.find(p => p.id === m.hostId)?.name ?? '', mode: m.config.mode ?? 'classic', open: !!m.config.open }
+    const live: Live = { code: m.code, phase: m.phase, round: m.round, rounds: m.config.rounds, players: m.players.length, people: m.players.filter(p => !p.bot && p.connected).length, host: m.players.find(p => p.id === m.hostId)?.name ?? '', mode: m.config.mode ?? 'classic', open: !!m.config.open, ids: m.players.filter(p => !p.bot && p.connected).map(p => p.id), closed }
     const liveKey = JSON.stringify(live)
     if (liveKey !== this.lastLive) { this.lastLive = liveKey; try { this.io.track?.(live) } catch { /* not listed */ } }
     if (anyone) this.emptySince = null
