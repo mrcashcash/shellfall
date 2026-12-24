@@ -326,8 +326,8 @@ const TABS = {
   },
 
   Export: async () => {
-    // a cell that a spreadsheet would run as a formula is made plain text
-    const cell = v => { let s = v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s }
+    // a cell that a spreadsheet would run as a formula is made plain text, wherever in it a spreadsheet might start a new cell; every cell is quoted
+    const cell = v => { if (typeof v === 'number') return String(v); let s = v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v); s = s.replace(/(^|[;,\t\r\n|])(\s*)(?=[=+\-@])/g, "$1$2'"); return '"' + s.replace(/"/g, '""') + '"' }
     const csv = (rows, cols) => [cols.join(','), ...rows.map(r => cols.map(c => cell(/^(at|created|lastLogin|savedAt|until|seen)$/.test(c) && r[c] ? new Date(r[c]).toISOString() : r[c])).join(','))].join('\r\n') + '\r\n'
     const SETS = {
       accounts: ['id', 'username', 'role', 'bank', 'disabled', 'banned', 'muted', 'sessions', 'created', 'lastLogin', 'savedAt'],

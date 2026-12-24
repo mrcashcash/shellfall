@@ -537,9 +537,16 @@ export class AccountBook {
     const text = (v: unknown, most: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, ' ').slice(0, most) : '')
     // one person can have only so many complaints waiting, so nobody fills the list alone
     if (this.reports.filter(k => !k.done && k.by === r.by).length >= 5) return
-    // a guest is whoever their browser says, so all guests together have one allowance, and a full list takes no more from them
-    const open = this.reports.filter(k => !k.done)
-    if (!this.accounts.has(r.by) && (open.filter(k => !this.accounts.has(k.by)).length >= 30 || open.length >= KEEP_REPORTS)) return
+    // A guest is whoever their browser says, so all guests together have one allowance. When it is full the oldest
+    // guest report still waiting makes room for the new one: a flood pushes out its own, never an account holder's.
+    if (!this.accounts.has(r.by)) {
+      const waiting = this.reports.filter(k => !k.done && !this.accounts.has(k.by))
+      if (waiting.length >= 30) {
+        const gone = waiting.reduce((a, b) => (b.at < a.at ? b : a))
+        this.reports.splice(this.reports.indexOf(gone), 1)
+        this.store.delete(`r:${gone.n}`)
+      }
+    }
     const n = this.reports.reduce((most, k) => Math.max(most, k.n), 0) + 1
     const kept: Report = { n, at: now, room: text(r.room, 8), by: text(r.by, 16), byName: text(r.byName, 24), target: text(r.target, 16), targetName: text(r.targetName, 24), reason: text(r.reason, 200), chat: (Array.isArray(r.chat) ? r.chat : []).slice(-30).map(l => text(l, 260)) }
     this.reports.push(kept)
