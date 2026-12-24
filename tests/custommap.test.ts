@@ -237,3 +237,22 @@ describe('community maps', () => {
     expect(mapName(42)).toBeNull()
   })
 })
+
+describe('looking after the shared maps', () => {
+  const map = (code: string, more = {}) => ({ code, owner: 'o', at: 1, name: 'N ' + code, ...more })
+  it('lists the reported maps, those already hidden first, then by reports', async () => {
+    const { reportedMaps } = await import('../src/shared/custommap')
+    const list = reportedMaps([map('QUIET', {}), map('ONCE', { reports: 1 }), map('LOVED', { reports: 4, likes: 40 }), map('GONE', { reports: 3 })])
+    expect(list.map(m => [m.code, m.hidden])).toEqual([['GONE', true], ['LOVED', false], ['ONCE', false]])
+    expect(JSON.stringify(list)).not.toContain('owner')
+  })
+  it('puts a cleared map back on the list, and only fresh reports can hide it again', async () => {
+    const { clearReports, publicMaps, reportedMaps } = await import('../src/shared/custommap')
+    const index = clearReports([map('GONE', { reports: 3 }), map('OTHER', { reports: 1 })], 'GONE')
+    expect(publicMaps(index, 'new').map(m => m.code)).toContain('GONE')
+    expect(reportedMaps(index).map(m => m.code)).toEqual(['OTHER'])
+    const more = (n: number) => index.map(m => (m.code === 'GONE' ? { ...m, reports: 3 + n } : m))
+    expect(publicMaps(more(2), 'new').map(m => m.code)).toContain('GONE')
+    expect(publicMaps(more(3), 'new').map(m => m.code)).not.toContain('GONE')
+  })
+})

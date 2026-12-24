@@ -37,6 +37,8 @@ export interface Tank {
   shield: number
   chutes: number
   fuel: number
+  /** the fuel it began the round with, in the modes that refill it turn by turn */
+  tankful?: number
   alive: boolean
   /** radians, 0 = +x, turning toward +z */
   heading: number
@@ -57,6 +59,9 @@ export interface Player {
   body: 0 | 1 | 2 | 3
   /** paint scheme, 0..5 (0 or missing = plain); looks only */
   paint?: number
+  /** what stands on the turret, 0..2, and what runs along the sides, 0..2 (0 or missing = standard); looks only */
+  top?: number
+  gear?: number
   /** 0 = human, 1..3 = bot skill */
   bot: 0 | 1 | 2 | 3
   connected: boolean

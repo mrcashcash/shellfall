@@ -98,6 +98,26 @@ describe('event sounds', () => {
     audio.prize('R:0', { x: -30, z: 22, holder: null }) // home: a fresh one far away
     expect(freqs()).toContain(698)
   })
+  it('thumps once when a crate lands, and not for those already there or picked up', () => {
+    const near = () => 20
+    audio.crates('R:1', [{ id: 1, x: 0, y: 0, z: 0 }], near) // a first look at the round
+    expect(made.length + noiseBursts).toBe(0)
+    audio.crates('R:1', [{ id: 1, x: 0, y: 0, z: 0 }, { id: 2, x: 9, y: 0, z: 0 }], near)
+    const once = [made.length, noiseBursts]
+    expect(once[0]).toBeGreaterThan(0)
+    expect(once[1]).toBeGreaterThan(0)
+    audio.crates('R:1', [{ id: 2, x: 9, y: 0, z: 0 }], near) // the first was picked up
+    audio.crates('R:2', [{ id: 7, x: 0, y: 0, z: 0 }], near) // a new round
+    expect([made.length, noiseBursts]).toEqual(once)
+  })
+  it('makes a falling building a long tumble of stone, longer than a plain hit', () => {
+    audio.hit(40)
+    const hit = noiseBursts
+    noiseBursts = 0
+    audio.collapse(40)
+    expect(noiseBursts).toBeGreaterThan(hit + 6)
+    expect(made.length).toBeGreaterThan(0)
+  })
   it('sounds when your tournament match is ready and when the draw moves on, per tournament', () => {
     const cup = (yourRoom: string | null, ...winners: ('a' | null)[]) => ({ yourRoom, rounds: [winners.map(winner => ({ winner }))] })
     audio.cup('AAAAA', cup(null, null, null))

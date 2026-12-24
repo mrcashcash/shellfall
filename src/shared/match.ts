@@ -182,7 +182,7 @@ export interface Match {
 
 export type Action =
   | { a: 'join'; id: string; name: string } | { a: 'leave'; id: string } | { a: 'connected'; id: string; on: boolean }
-  | { a: 'setup'; name?: string; color?: number; body?: number; team?: number; paint?: number }
+  | { a: 'setup'; name?: string; color?: number; body?: number; team?: number; paint?: number; top?: number; gear?: number }
   | { a: 'use'; item: GearId; x?: number; z?: number }
   | { a: 'map'; data: string | null }
   | { a: 'seed'; allow: string[]; tournament: { code: string; round: number; slot: number } }
@@ -511,6 +511,7 @@ function startRound(m: Match, now: number, fx: Effect[]): void {
   m.hill = undefined
   m.prize = undefined
   m.bases = undefined
+  if (m.config.mode === 'hill' || m.config.mode === 'flag') for (const t of tanks) t.tankful = t.fuel
   if (m.config.mode === 'flag') {
     m.bases = Object.fromEntries(m.world.tanks.map(t => [t.id, { x: t.pos.x, z: t.pos.z }]))
     placePrize(m)
@@ -712,6 +713,8 @@ function advance(m: Match, now: number, fx: Effect[]): void {
     setFields(m, (m.fields ?? []).filter(f => f.turnsLeft > 0))
     const tank = tankOf(m, m.order[found])!, player = playerOf(m, m.order[found])!
     if (!tank.alive) continue
+    // the hill and the prize are several turns' drive away, so each turn brings a fresh share of fuel
+    if (tank.tankful !== undefined) tank.fuel = Math.min(tank.tankful, tank.fuel + HILL_FUEL)
     touchPrize(m, tank.id, true)
     if (m.hill && Math.hypot(tank.pos.x - m.hill.x, tank.pos.z - m.hill.z) <= m.hill.r) {
       player.score += HILL_POINTS
@@ -880,6 +883,8 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       // Paint is looks only. Which schemes a player has earned is kept in their browser, so it cannot be
       // checked here and is not: anything that is not a whole number 0..5 is simply ignored.
       if (Number.isInteger(action.paint) && action.paint! >= 0 && action.paint! <= 5) me.paint = action.paint
+      if (Number.isInteger(action.top) && action.top! >= 0 && action.top! <= 2) me.top = action.top
+      if (Number.isInteger(action.gear) && action.gear! >= 0 && action.gear! <= 2) me.gear = action.gear
       fx.push({ e: 'state' })
       return null
     }

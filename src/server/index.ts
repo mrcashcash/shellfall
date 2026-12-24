@@ -1,6 +1,7 @@
 import { MAP_CHARS, mapName } from '../shared/custommap'
 import { publicName } from './core'
 import { netKey } from '../shared/limit'
+import { isKeeper } from './keeper'
 import { REPLAY_CODE, randomReplayCode } from '../shared/replay'
 import { Directory } from './directory'
 import { Records } from './records'
@@ -17,6 +18,8 @@ export interface Env {
   RECORDS: DurableObjectNamespace<Records>
   TOURNAMENT: DurableObjectNamespace<Tournament>
   ASSETS: Fetcher
+  /** the operator's secret, for the page that looks after reported maps; without it that page is shut */
+  KEEPER_KEY?: string
 }
 
 // no I or O, so a code read aloud is never ambiguous
@@ -154,6 +157,21 @@ export default {
       if (req.method !== 'GET' || parts.length !== 3 || !REPLAY_CODE.test(code)) return Response.json({ error: 'no such map' }, { status: 404 })
       const res = await store.fetch(`https://replays/getmap?code=${code}`)
       return res.ok ? res : Response.json({ error: 'no such map' }, { status: 404 })
+    }
+
+    // the operator's page (public/keeper.html): see what was reported, and keep it or take it down
+    if (parts[0] === 'api' && parts[1] === 'keeper') {
+      const none = () => Response.json({ error: 'not found' }, { status: 404 })
+      if (!env.KEEPER_KEY) return none()
+      if (!(await allowed(env, req, 'keeper', 300))) return Response.json({ error: 'too many, try later' }, { status: 429 })
+      if (!(await isKeeper(env.KEEPER_KEY, req.headers.get('authorization')))) return Response.json({ error: 'wrong key' }, { status: 401 })
+      const store = env.REPLAYS.get(env.REPLAYS.idFromName('main')), code = (parts[3] ?? '').toUpperCase()
+      if (req.method === 'GET' && parts.length === 3 && parts[2] === 'maps') return store.fetch('https://replays/reported')
+      if (req.method === 'POST' && parts.length === 5 && parts[2] === 'maps' && REPLAY_CODE.test(code) && (parts[4] === 'keep' || parts[4] === 'remove')) {
+        const res = await store.fetch(`https://replays/settle?code=${code}&verdict=${parts[4]}`, { method: 'POST' })
+        return res.ok ? Response.json({ ok: true }) : none()
+      }
+      return none()
     }
 
     // tournaments: make one, sign up, start it (the host), or look at the draw

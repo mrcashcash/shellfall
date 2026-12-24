@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { CAPTURE_POINTS, RANGE_SHOTS, RANGE_SHOT_BONUS, RANGE_TARGETS, RANGE_TARGET_POINTS, HILL_FUEL, HILL_POINTS, IDLE_TURN_SECS, SEAT_HOLD_MS, GRAVITY, KILL_BONUS, MAX_SPEED, SEA_RISE, START_MONEY, SUDDEN_DEATH_CYCLES, SURVIVE_BONUS, WATER_LEVEL, WIND_MAX } from '../src/shared/constants'
 import { botAim, botBanter, botDrive, botGear } from '../src/shared/bot'
 import { LEVELS, levelActions, stars } from '../src/shared/campaign'
-import { MAPS, SYSTEM, apply, createMatch, publicView, settlePicks, type Effect, type Match } from '../src/shared/match'
+import { currentPlayerId, MAPS, SYSTEM, apply, createMatch, publicView, settlePicks, type Effect, type Match } from '../src/shared/match'
 import { makeRng } from '../src/shared/rng'
 import { muzzle, resolveShot, type World } from '../src/shared/sim'
 import { flatTerrain, generateTerrain, heightAt } from '../src/shared/terrain'
@@ -1295,5 +1295,33 @@ describe('spectator predictions', () => {
     expect(list.length).toBeLessThanOrEqual(30)
     expect(list[0].name.length).toBeLessThanOrEqual(16)
     expect(list[0].name).not.toMatch(/[\u0000-\u001f]/)
+  })
+})
+
+describe('fuel in the modes that are about getting somewhere', () => {
+  const started = (mode: string) => {
+    const m = lobby('a', 'b')
+    apply(m, 'a', { a: 'config', config: { mode } as never }, T0)
+    m.players[0].items.fuel = 10
+    apply(m, 'a', { a: 'start' }, T0)
+    return m
+  }
+  /** passes turns until it is this player's again */
+  const round = (m: Match, id: string) => { do apply(m, SYSTEM, { a: 'timeout' }, T0); while (currentPlayerId(m) !== id) }
+  for (const mode of ['hill', 'flag']) {
+    it(`gives a fresh share of fuel every turn in ${mode} mode, up to what the round began with`, () => {
+      const m = started(mode), t = tank(m, 'a'), full = t.fuel
+      t.fuel = 3
+      round(m, 'a')
+      expect(t.fuel).toBe(3 + HILL_FUEL)
+      round(m, 'a')
+      expect(t.fuel).toBe(full)
+    })
+  }
+  it('leaves the other modes with one tank of fuel a round', () => {
+    const m = started('classic'), t = tank(m, 'a')
+    t.fuel = 3
+    round(m, 'a')
+    expect(t.fuel).toBe(3)
   })
 })

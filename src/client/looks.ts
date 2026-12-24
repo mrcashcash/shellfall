@@ -26,10 +26,24 @@ export const PAINTS: readonly Paint[] = [
   { name: 'Chrome', rule: 'Earn 15 campaign stars', need: { stars: 15 } },
 ]
 
-/** Which schemes are open for these counts, in the order of `PAINTS`. Counts that are not numbers are taken as none. */
-export function unlocked(c: Counters): boolean[] {
+/** What stands on the turret. Like paint, the position is the number sent to the server, so new ones go on the end. */
+export const TOPS: readonly Paint[] = [
+  { name: 'Standard', rule: '', need: {} },
+  { name: 'Rally fin', rule: 'Play 3 matches', need: { played: 3 } },
+  { name: "Crow's nest", rule: 'Win 5 matches', need: { won: 5 } },
+]
+
+/** What runs along the sides of the hull. */
+export const GEARS: readonly Paint[] = [
+  { name: 'Standard', rule: '', need: {} },
+  { name: 'Skirts', rule: 'Play 6 matches', need: { played: 6 } },
+  { name: 'Spikes', rule: 'Earn 10 campaign stars', need: { stars: 10 } },
+]
+
+/** Which looks of a list are open for these counts, in the list's order. Counts that are not numbers are taken as none. */
+export function unlocked(c: Counters, list: readonly Paint[] = PAINTS): boolean[] {
   const have = (n: number) => (Number.isFinite(n) ? n : 0)
-  return PAINTS.map(p => (Object.keys(p.need) as (keyof Counters)[]).every(k => have(c[k]) >= p.need[k]!))
+  return list.map(p => (Object.keys(p.need) as (keyof Counters)[]).every(k => have(c[k]) >= p.need[k]!))
 }
 
 /** The counts kept in this browser. */

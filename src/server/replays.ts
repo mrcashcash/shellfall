@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import { MAX_MATCH_REPLAYS, MAX_MATCH_REPLAY_CHARS, MAX_REPLAY_CHARS, REPLAY_CODE, admitReplay } from '../shared/replay'
-import { MAP_LIFE_MS, admitMap, decodeMap, mapName, publicMaps, vote, type SharedMap } from '../shared/custommap'
+import { MAP_LIFE_MS, admitMap, clearReports, decodeMap, mapName, publicMaps, reportedMaps, vote, type SharedMap } from '../shared/custommap'
 import { hit, prune } from '../shared/limit'
 import type { Env } from './index'
 
@@ -23,6 +23,10 @@ export class Replays extends DurableObject<Env> {
     // the maps their makers listed for everyone
     if (url.pathname === '/maps' && req.method === 'GET') {
       return Response.json({ maps: publicMaps((await this.ctx.storage.get<SharedMap[]>('mapindex')) ?? [], url.searchParams.get('sort') === 'liked' ? 'liked' : 'new') })
+    }
+    // for the operator's page only: the Worker checks the key before it asks
+    if (url.pathname === '/reported' && req.method === 'GET') {
+      return Response.json({ maps: reportedMaps((await this.ctx.storage.get<SharedMap[]>('mapindex')) ?? []) }, { headers: { 'cache-control': 'no-store' } })
     }
     // a counter others ask before letting the public make something: so many per key per hour. Kept in memory only
     if (url.pathname === '/allow') {
@@ -73,6 +77,19 @@ export class Replays extends DurableObject<Env> {
         await this.ctx.storage.put({ [key]: voters, mapindex: index })
       }
       return Response.json({ likes: map.likes ?? 0 })
+    }
+    // the operator's verdict on a reported map
+    if (url.pathname === '/settle' && req.method === 'POST') {
+      const index = (await this.ctx.storage.get<SharedMap[]>('mapindex')) ?? []
+      if (!index.some(m => m.code === code)) return new Response('no such map', { status: 404 })
+      if (url.searchParams.get('verdict') === 'keep') await this.ctx.storage.put({ mapindex: clearReports(index, code) })
+      else {
+        await this.ctx.storage.transaction(async txn => {
+          await txn.delete([`m:${code}`, `l:${code}`, `r:${code}`])
+          await txn.put({ mapindex: index.filter(m => m.code !== code) })
+        })
+      }
+      return new Response('ok')
     }
     if (url.pathname === '/getmap' && req.method === 'GET') {
       // only a map still on the books is served: one that lapsed is gone even if a stray copy were left behind

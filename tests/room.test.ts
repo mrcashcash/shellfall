@@ -234,6 +234,18 @@ describe('room', () => {
     say('w', { t: 'act', action: { a: 'pick', target: 'a', name: '\u0001'.repeat(30) + 'www.spam.example' } })
     expect(Object.values(core.match.watchers ?? {}).map(k => k.name)).toEqual(['A player'])
   })
+  it('keeps the dice as they are when a rematch is refused', () => {
+    twoInGame()
+    const m = core.match
+    const dice = () => [m.seed, m.rngState, m.crateRng]
+    const before = dice()
+    say(m.hostId, { t: 'act', action: { a: 'rematch' } }) // the match is still on
+    expect(dice()).toEqual(before)
+    m.phase = 'over'
+    say(m.players.find(p => p.id !== m.hostId)!.id, { t: 'act', action: { a: 'rematch' } }) // not the host
+    expect(m.phase).toBe('over')
+    expect(dice()).toEqual(before)
+  })
   it('gives a rematch fresh randomness, so a published replay of one match says nothing about the next', () => {
     twoInGame()
     const m = core.match

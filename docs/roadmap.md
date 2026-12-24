@@ -273,11 +273,20 @@ Nothing here needs a deploy. It comes first because every later feature is judge
   rounds are too long for people is not something this simulation can say.
 
 ### 6.2 Bots that play the mode (M)
+- **Done 2026-12-24:** medium and hard bots hide in smoke when hurt and set a magnet beside themselves; smoke and
+  magnets are never fired at anyone. Medium bots now try four barrel angles, not two: 16% of aims had no good
+  answer because a hill was in the way, now 5%. Medium and hard aim is a little tighter, easy is unchanged.
+  Over 480 simulated matches of medium bots: 34.2 turns a round before, 30.4 after; rounds reaching the rising
+  sea 90% before, 83% after. Still long: tighter aim shortens rounds further but makes medium as sharp as hard was.
 - **Change:** bots stand on the hill and return to it, carry the crate home and shoot the carrier, use magnets
   and smoke, and stop shooting team-mates. The skill level (easy, normal, hard) is shown in the lobby and chosen
   when adding a bot.
 - **Where:** `src/shared/bot.ts`, `src/client/ui/lobby.ts`, `match.ts` (`addBot` takes a level).
 - **Tests:** in a bot-only match of each mode, bots score mode points (hill seconds, captures) above a floor.
+
+- **Hill and prize modes fixed 2026-12-24.** A tank had 24 fuel for the whole round and the goal was about 84 away,
+  so nobody could get there. It now gets a fresh 24 every turn, up to what it began the round with. In 60
+  simulated matches a mode: turns begun on the hill 2% before, 33% after; prize being carried 1% before, 24% after.
 
 ### 6.3 Teams, finished (S)
 - **Change:** a friendly-fire setting (on, half, off) in custom rules; team totals in the score list; a team-only
@@ -376,6 +385,9 @@ Nothing here needs a deploy. It comes first because every later feature is judge
 ## Phase 10: Going live, then accounts (L, needs your word)
 
 ### 10.1 Before deploy (S)
+- **Reported maps, done 2026-12-24:** `/keeper` lists maps people reported; the operator keeps one (its reports so far
+  stop counting) or removes it for good. It is shut until a secret of at least 24 characters is set at deploy:
+  `npx wrangler secret put KEEPER_KEY`. For local use put `KEEPER_KEY=...` in `.dev.vars`, which git ignores.
 - One whole review of room admission and public uploads (four review rounds each found gaps in the last).
 - A privacy notice and a terms page; the "erase my records" route already exists.
 - Cloudflare's own rate limiting and bot protection in front of the public routes.

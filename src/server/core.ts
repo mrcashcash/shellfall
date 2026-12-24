@@ -297,7 +297,7 @@ export class RoomCore {
       const gear = botGear(m, bot, makeRng((m.rngState ^ (now + 7)) >>> 0))
       const used: Effect[] = gear ? this.apply(bot, gear, now).filter(e => e.e !== 'reject') : []
       // then a few steps uphill if the water is close
-      for (let i = 0; i < 6 && this.botToMove() === bot; i++) {
+      for (let i = 0; i < 12 && this.botToMove() === bot; i++) {
         const step = botDrive(m, bot)
         if (!step) break
         const moved = this.apply(bot, step, now)
