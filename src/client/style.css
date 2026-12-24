@@ -689,7 +689,7 @@ aside.side { border-radius: var(--r-l); }
 .lobby header button { white-space: nowrap; flex: none; }
 .lobby section + section { padding-top: 4px; border-top: 1px solid var(--line); }
 .lobby .rules { border-radius: var(--r-m); background: var(--well); }
-@media (min-width: 861px) and (min-height: 521px) { .coach { bottom: 252px; } }
+@media (min-width: 861px) and (min-height: 521px) { .coach { bottom: 282px; } }
 /* a phone held sideways has no height to spare: the name shrinks and the pitch steps aside, so the menu is in reach at once */
 @media (max-height: 520px) {
   .home { gap: 6px; }

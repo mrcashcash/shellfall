@@ -98,3 +98,37 @@ dialog.box { border-radius: var(--r-win); background: linear-gradient(180deg, #2
 @media (max-height: 520px) { .fire { min-height: 42px; } }
 @media (hover: none) { .fire kbd { display: none; } }
 @media (prefers-reduced-motion: reduce) { .fire .igniter { animation: none; } .fire, button.primary { transition: none; } }
+
+/* ---------- phones: what the pass over the new screens turned up ---------- */
+@media (max-width: 860px), (max-height: 520px) {
+  /* the chat button has a strip of its own above the supply stop and the results: the window starts clear of it */
+  body[data-phase='shop'] .panel.shop, body[data-phase='over'] .panel.over { margin-block: 56px 8px; max-height: calc(100% - 64px); }
+}
+@media (max-width: 700px) {
+  /* the supply stop: tab names stay on one line, and Ready gets a row of its own instead of three wrapped lines */
+  .shop .shop-tabs [role='tab'] { padding-inline: 6px; font-size: 13px; white-space: nowrap; }
+  .shop > footer { flex-wrap: wrap; gap: 8px 10px; }
+  .shop > footer .undo { flex: 1; min-width: 0; }
+  .shop > footer .primary { flex: 1 0 100%; order: 3; min-height: 46px; white-space: nowrap; }
+}
+@media (max-height: 520px) {
+  /* a phone on its side has no height to spare: the results keep one slim row of buttons so the podium can be seen */
+  .over > footer { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 6px 12px 8px; }
+  .over > footer > .primary, .over > footer > .waiting { flex: 1 1 200px; min-height: 40px; margin: 0; }
+  .over > footer .more { flex: 0 1 auto; }
+  .over .banner img { width: min(18%, 96px); }
+  .over .banner h2 { font-size: 26px; margin: 0; }
+}
+@media (max-height: 520px) {
+  /* the supply stop on a phone held sideways: slimmer header, tabs and footer, so the goods get the room */
+  .shop > header { padding: 6px 14px 4px; align-items: center; }
+  .shop > header h2 { font-size: 19px; margin: 0; }
+  .shop .wallet { padding: 2px 10px; }
+  .shop .wallet small { display: none; }
+  .shop .wallet .money { font-size: 20px; }
+  .shop .shop-tabs { margin-block: 4px; }
+  .shop .shop-tabs [role='tab'] { min-height: 30px; padding-block: 4px; font-size: 13px; }
+  .shop > footer { padding: 6px 14px 8px; }
+  .shop > footer .primary, .shop > footer .undo { min-height: 38px; padding-block: 6px; }
+  .shop .goods .shot { height: 44px; }
+}
