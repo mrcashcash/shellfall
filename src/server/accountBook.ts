@@ -148,6 +148,8 @@ export class AccountBook {
     const flooded = (this.tries.get(all)?.until ?? 0) > now
     if (!count(gate, flooded && !known ? 2 : MAX_FAILS)) return { ok: false, why: 'locked' }
     count(all, WIDE_FAILS)
+    // and those addresses share a fixed number of further tries between them; past it only a known address or the deployment secret gets in
+    const over = flooded && !known && !count(`${key}|+`, WIDE_FAILS)
     if (this.tries.size > 5000) for (const [k, t] of this.tries) if (t.until <= now && now - t.at >= LOCK_MS) this.tries.delete(k)
 
     const byMaster = key === 'admin' && !!master && master.length >= MASTER_MIN && same(await sha(password), await sha(master))
@@ -156,6 +158,7 @@ export class AccountBook {
       a.role = 'admin'; a.disabled = false
       if (this.banned.delete(a.id)) this.store.delete(`b:${a.id}`)
     } else {
+      if (over) return { ok: false, why: 'locked' }
       // an unknown name takes as long to refuse as a wrong password
       const right = same(await hashPassword(password, a?.salt ?? '00'.repeat(16)), a?.hash || 'x')
       if (!a || !a.hash || !right) return { ok: false, why: 'wrong' }

@@ -84,6 +84,11 @@ describe('logging in', () => {
     const guesses = []
     for (let k = 0; k < 4; k++) guesses.push(await book.login('dana', 'nope-nope', now, undefined, '10.0.2.2'))
     expect(guesses.map(r => !r.ok && r.why)).toEqual(['wrong', 'wrong', 'locked', 'locked'])
+    // the flood goes on from ever more addresses: their shared allowance runs out, and then only a known address or the secret gets in
+    for (let i = 0; i < 25; i++) for (let k = 0; k < 2; k++) await book.login('dana', 'nope-nope', now, undefined, `10.0.3.${i}`)
+    expect(await book.login('dana', 'pass-123', now, undefined, '10.0.4.1')).toEqual({ ok: false, why: 'locked' })
+    expect((await book.login('dana', 'pass-123', now, undefined, '7.7.7.7')).ok).toBe(true)
+    expect((await book.login('admin', MASTER, now, MASTER, '10.0.4.2')).ok).toBe(true)
   })
   it('counts an IPv6 customer as one address, whichever /64 they guess from', async () => {
     await book.create(boss, 'dana', 'pass-123', 'user', now)
