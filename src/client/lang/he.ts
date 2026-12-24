@@ -900,4 +900,10 @@ export const he: Record<keyof typeof en, string> = {
   "lobby.shells.count": "{on} מתוך {total} מותרים",
   "lobby.settings.summary": "המשחק הזה",
   "lobby.locked": "נעול",
+  "chat.title": "צ'אט החדר",
+  "chat.close": "סגור צ'אט",
+  "chat.empty": "עדיין אף אחד לא כתב. תגיד שלום.",
+  "chat.hint": "T פותח, Esc סוגר",
+  "chat.toggle.label": "פתח צ'אט",
+  "chat.unread": "{n} חדשות",
 }

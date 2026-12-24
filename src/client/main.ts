@@ -190,7 +190,7 @@ function onMessage(m: ServerMsg): void {
   if (m.t === 'chat') {
     // what a person typed is shown as typed; a bot's line is one of a few set phrases, sent in English
     const text = store.player(m.from)?.bot ? botText(m.text) : m.text
-    chat.add(m.name, text, m.from === store.you, m.team)
+    chat.add({ from: m.from, name: m.name, text, mine: m.from === store.you, team: m.team, color: store.player(m.from)?.color })
     // during a match the chat box is usually shut, so the line is also shown for a moment
     if (m.from !== store.you && !hud.el.hidden) hud.toast(`${nm(m.name)}: ${nm(text.slice(0, 60))}`)
   }

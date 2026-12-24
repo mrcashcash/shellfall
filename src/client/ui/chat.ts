@@ -1,62 +1,112 @@
-import { h } from '../dom'
+import { css, h } from '../dom'
 import { t } from '../i18n'
 import type { Link } from '../net'
 import { reportBox } from './report'
 import { EMOTES, EMOTE_GAP_MS, type EmoteId } from '../../shared/protocol'
+import { chatKey, sameSpeaker, type ChatMark } from '../../shared/chat'
+import './chat.css'
 
-export interface Chat { el: HTMLElement; add(name: string, text: string, mine: boolean, team?: boolean): void; setLink(l: Link | null): void; /** shows the team-only switch while I am on a team */ setTeams(on: boolean): void }
+/** One line as the room sent it. `from` is empty for a line from the people who run the game. */
+export interface ChatLine { from: string; name: string; text: string; mine: boolean; team?: boolean; color?: number }
+export interface Chat { el: HTMLElement; add(line: ChatLine): void; setLink(l: Link | null): void; /** shows the team-only switch while I am on a team */ setTeams(on: boolean): void }
+
+const BUBBLE = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9.5L5.6 17.3a.6.6 0 0 1-1-.5V14H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/></svg>'
 
 export function createChat(): Chat {
   let link: Link | null = null
   let unread = 0
-  const log = h('div', { class: 'log', 'aria-live': 'polite' })
-  const input = h('input', { maxLength: 200, placeholder: t('chat.placeholder'), 'aria-label': t('chat.label'), autocomplete: 'off' })
+  let last: ChatMark | null = null
+  const empty = h('p', { class: 'empty' }, t('chat.empty'))
+  const log = h('div', { class: 'log', 'aria-live': 'polite' }, empty)
+  const input: HTMLInputElement = h('input', { type: 'text', maxLength: 200, placeholder: t('chat.placeholder'), 'aria-label': t('chat.label'), autocomplete: 'off', enterKeyHint: 'send' })
   const badge = h('span', { class: 'badge', hidden: true })
-  const quick = h('div', { class: 'quick' }, [t('chat.quick.1'), t('chat.quick.2'), t('chat.quick.3'), t('chat.quick.4')].map(text =>
-    h('button', { type: 'button', class: 'quiet', onclick: () => link?.send({ t: 'chat', text }) }, text)))
-  // the server lets one emote through every EMOTE_GAP_MS, so the row rests for that long after a press
-  const emotes = h('div', { class: 'emotes', role: 'group', 'aria-label': t('chat.emotes') })
-  for (const id of Object.keys(EMOTES) as EmoteId[]) {
-    emotes.append(h('button', {
-      type: 'button', class: 'quiet', title: t(`emote.${id}`), 'aria-label': t('chat.emote.label', { name: t(`emote.${id}`) }),
-      onclick: () => {
-        if (!link?.send({ t: 'emote', emote: id })) return
-        for (const b of emotes.querySelectorAll('button')) b.disabled = true
-        setTimeout(() => { for (const b of emotes.querySelectorAll('button')) b.disabled = false }, EMOTE_GAP_MS)
-      },
-    }, EMOTES[id]))
-  }
-  const teamOnly: HTMLInputElement = h('input', { type: 'checkbox' })
-  const teamRow = h('label', { class: 'team-only', hidden: true }, teamOnly, ' ', t('chat.teamOnly'))
-  const box = h('div', { class: 'chatbox', hidden: true }, log, quick, emotes, h('form', {
-    onsubmit: (e: Event) => {
-      e.preventDefault()
-      const text = input.value.trim()
-      if (text) link?.send({ t: 'chat', text, ...(teamOnly.checked && !teamRow.hidden ? { team: true } : {}) })
-      input.value = ''
-    },
-  }, teamRow, input, h('button', { type: 'submit', class: 'quiet' }, t('chat.send'))),
-    h('button', { type: 'button', class: 'link report-open', onclick: () => { if (link) reportBox(link) } }, t('report.open')))
-  const toggle = h('button', {
-    type: 'button', class: 'quiet chat-toggle', 'aria-expanded': 'false',
+  // the server lets one emote through every EMOTE_GAP_MS, so the emotes rest for that long after a press
+  const emotes: HTMLButtonElement[] = (Object.keys(EMOTES) as EmoteId[]).map(id => h('button', {
+    type: 'button', class: 'quiet emote', title: t(`emote.${id}`), 'aria-label': t('chat.emote.label', { name: t(`emote.${id}`) }),
     onclick: () => {
-      box.hidden = !box.hidden
-      toggle.setAttribute('aria-expanded', String(!box.hidden))
+      if (!link?.send({ t: 'emote', emote: id })) return
+      for (const b of emotes) b.disabled = true
+      setTimeout(() => { for (const b of emotes) b.disabled = false }, EMOTE_GAP_MS)
+    },
+  }, EMOTES[id]))
+  // set phrases and emotes share one row that slides sideways, so the window stays short
+  const say = h('div', { class: 'say', role: 'group', 'aria-label': t('chat.emotes') },
+    [t('chat.quick.1'), t('chat.quick.2'), t('chat.quick.3'), t('chat.quick.4')].map(text => h('button', { type: 'button', class: 'quiet', onclick: () => link?.send({ t: 'chat', text }) }, text)),
+    h('span', { class: 'gap' }), emotes)
+  const teamOnly: HTMLInputElement = h('input', { type: 'checkbox' })
+  const teamRow = h('label', { class: 'team-only', hidden: true }, teamOnly, t('chat.teamOnly'))
+  const send: HTMLButtonElement = h('button', { type: 'submit', disabled: true }, t('chat.send'))
+  input.addEventListener('input', () => { send.disabled = !input.value.trim() })
+  const box = h('div', { class: 'chatbox', hidden: true, role: 'dialog', 'aria-label': t('chat.title') },
+    h('header', null, h('strong', null, t('chat.title')), h('small', null, t('chat.hint')),
+      h('button', { type: 'button', 'aria-label': t('chat.close'), title: t('chat.close'), onclick: () => show(false) }, '×')),
+    log, say,
+    h('form', {
+      onsubmit: (e: Event) => {
+        e.preventDefault()
+        const text = input.value.trim()
+        if (text) link?.send({ t: 'chat', text, ...(teamOnly.checked && !teamRow.hidden ? { team: true } : {}) })
+        input.value = ''
+        send.disabled = true
+        input.focus()
+      },
+    }, teamRow, input, send),
+    h('button', { type: 'button', class: 'link report-open', onclick: () => { if (link) reportBox(link) } }, t('report.open')))
+  const icon = h('span', { class: 'icon' })
+  icon.innerHTML = BUBBLE
+  const toggle: HTMLButtonElement = h('button', { type: 'button', class: 'chat-toggle', 'aria-expanded': 'false', 'aria-label': t('chat.toggle.label'), onclick: () => show(true) },
+    icon.firstElementChild!, t('chat.toggle'), h('kbd', null, 'T'), badge)
+  const el = h('div', { class: 'chat' }, box, toggle)
+
+  function show(open: boolean): void {
+    if (box.hidden === !open) return
+    box.hidden = !open
+    toggle.setAttribute('aria-expanded', String(open))
+    if (open) {
       unread = 0
       badge.hidden = true
-      if (!box.hidden) { input.focus(); log.scrollTop = log.scrollHeight }
-    },
-  }, t('chat.toggle'), badge)
-  return {
-    el: h('div', { class: 'chat' }, box, toggle),
-    setLink: l => { link = l; if (!l) { log.replaceChildren(); box.hidden = true } },
-    setTeams: on => { teamRow.hidden = !on; if (!on) teamOnly.checked = false },
-    add(name, text, mine, team) {
-      // names and lines are whatever people typed: each keeps its own direction
-      log.append(h('p', { class: (mine ? 'mine' : '') + (team ? ' team' : '') }, h('b', null, h('bdi', null, name)), team ? h('i', null, ' ' + t('chat.teamTag')) : null, ' ', h('bdi', null, text)))
-      while (log.childElementCount > 60) log.firstElementChild!.remove()
+      toggle.classList.remove('fresh')
       log.scrollTop = log.scrollHeight
-      if (box.hidden && !mine) { unread++; badge.textContent = String(unread); badge.hidden = false }
+      input.focus()
+    } else toggle.focus()
+  }
+  // T opens the chat from anywhere but a text box; Escape shuts it. Neither reaches the game's own keys.
+  window.addEventListener('keydown', e => {
+    if (el.hidden || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return
+    const at = e.target as HTMLElement | null
+    const typing = !!at && (at.tagName === 'INPUT' || at.tagName === 'TEXTAREA' || at.tagName === 'SELECT' || at.isContentEditable)
+    // another window on top (a dialog) keeps its own Escape
+    if (document.querySelector('dialog[open]')) return
+    const what = chatKey(e.key, { open: !box.hidden, typing })
+    if (!what) return
+    e.preventDefault()
+    e.stopPropagation()
+    show(what === 'open')
+  }, true)
+
+  return {
+    el,
+    setLink: l => { link = l; if (!l) { log.replaceChildren(empty); last = null; unread = 0; badge.hidden = true; toggle.classList.remove('fresh'); show(false) } },
+    setTeams: on => { teamRow.hidden = !on; if (!on) teamOnly.checked = false },
+    add(line) {
+      empty.remove()
+      const staff = line.from === '', side = line.mine ? ' mine' : '', mark: ChatMark = { from: line.from, at: Date.now(), team: line.team }
+      // a run of lines from one person sits under a single name
+      if (!sameSpeaker(last, mark)) log.append(h('div', { class: 'who' + side + (staff ? ' staff' : '') },
+        line.color !== undefined && !staff ? h('i', { style: `background:${css(line.color)}` }) : null,
+        // names and lines are whatever people typed: each keeps its own direction
+        h('bdi', null, line.name), line.team ? h('em', null, t('chat.teamTag')) : null))
+      last = mark
+      log.append(h('p', { class: side + (line.team ? ' team' : '') + (staff ? ' staff' : '') }, h('bdi', null, line.text)))
+      while (log.childElementCount > 120) log.firstElementChild!.remove()
+      log.scrollTop = log.scrollHeight
+      if (box.hidden && !line.mine) {
+        unread++
+        badge.textContent = String(unread)
+        badge.setAttribute('aria-label', t('chat.unread', { n: unread }))
+        badge.hidden = false
+        toggle.classList.add('fresh')
+      }
     },
   }
 }

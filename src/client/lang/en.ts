@@ -751,4 +751,10 @@ export const en = {
   "lobby.shells.count": "{on} of {total} allowed",
   "lobby.settings.summary": "This match",
   "lobby.locked": "Locked",
+  "chat.title": "Room chat",
+  "chat.close": "Close chat",
+  "chat.empty": "Nobody has said anything yet. Say hello.",
+  "chat.hint": "T opens, Esc closes",
+  "chat.toggle.label": "Open chat",
+  "chat.unread": "{n} new",
 }
