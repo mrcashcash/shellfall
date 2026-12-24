@@ -3,10 +3,17 @@ import { Sky } from 'three/addons/objects/Sky.js'
 import { Water } from 'three/addons/objects/Water.js'
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
+import { FXAAPass } from 'three/addons/postprocessing/FXAAPass.js'
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
-import { normalTexture, tileNoise } from './textures'
+import { hazeHorizon, installLowMist, type Horizon } from './sky/air'
+import { AirPass, type AirLook } from './sky/airPass'
+import { createFarLand } from './sky/farLand'
+import { createNightSky } from './sky/night'
+import { frameReader, levelFor, startLevel } from './sky/quality'
+import { createRain } from './sky/rain'
+import { grayTexture, normalTexture, tileNoise } from './textures'
 
 export interface Stage {
   renderer: THREE.WebGLRenderer
@@ -36,14 +43,29 @@ export interface Stage {
 /** Height of the sea. Anything dug below it floods. */
 export const WATER_Y = 2.6
 
-interface Mood { rain?: boolean; night?: boolean; lightElev?: number; name: string; elev: number; azim: number; sun: number; power: number; fog: number; haze: number; sky: number; clouds: number; thick: number; rayleigh: number; exposure: number; env: number }
+interface Mood { rain?: boolean; night?: boolean; lightElev?: number; name: string; elev: number; azim: number; sun: number; power: number; fog: number; haze: number; sky: number; clouds: number; thick: number; rayleigh: number; exposure: number; env: number
+  /** the colour of the sea over the shallows, and how much of it shows */
+  shoal: number; shoalAmount: number
+  /** brightness of the foam */
+  foam: number
+  /** how far the haze climbs the sky: amount, and how fast it thins */
+  horizon: [number, number]
+  /** a light from behind whatever the camera looks at: colour and power */
+  rim: [number, number]
+  air: AirLook }
 export const MOODS: Mood[] = [
-  { name: 'Golden hour', elev: 15, azim: 228, sun: 0xffd3a6, power: 3.0, fog: 0xc9a98f, haze: 0.00115, sky: 0.35, clouds: 0.3, thick: 0.55, rayleigh: 1.6, exposure: 0.72, env: 1.5 },
-  { name: 'Midday', elev: 50, azim: 205, sun: 0xfff3dc, power: 3.3, fog: 0xb4cde0, haze: 0.0009, sky: 0.45, clouds: 0.22, thick: 0.5, rayleigh: 1.1, exposure: 0.62, env: 1.3 },
-  { name: 'Dusk', elev: 5, azim: 252, sun: 0xff9460, power: 2.5, fog: 0xcf8f78, haze: 0.0014, sky: 0.3, clouds: 0.45, thick: 0.6, rayleigh: 2.6, exposure: 0.82, env: 1.7 },
-  { name: 'Storm', rain: true, elev: 34, azim: 140, sun: 0xc3cad6, power: 1.2, fog: 0x7f8892, haze: 0.0026, sky: 0.7, clouds: 0.92, thick: 0.95, rayleigh: 1.0, exposure: 0.78, env: 1.5 },
-  { name: 'Night', night: true, elev: -7, lightElev: 38, azim: 30, sun: 0xa9bcff, power: 1.7, fog: 0x0e1626, haze: 0.0014, sky: 0.55, clouds: 0.18, thick: 0.5, rayleigh: 0.6, exposure: 1.05, env: 2.6 },
-  { name: 'Fog', elev: 32, azim: 200, sun: 0xdfe3e6, power: 1.5, fog: 0xb4bbc0, haze: 0.0075, sky: 0.6, clouds: 0.85, thick: 0.9, rayleigh: 1.0, exposure: 0.7, env: 1.4 },
+  { name: 'Golden hour', elev: 15, azim: 228, sun: 0xffd3a6, power: 4.0, fog: 0xd8a983, haze: 0.00095, sky: 0.35, clouds: 0.3, thick: 0.55, rayleigh: 1.6, exposure: 0.72, env: 1.05,
+    shoal: 0x33c7b2, shoalAmount: 0.7, foam: 1, horizon: [0.85, 11], rim: [0xffc890, 0.35], air: { shafts: 0.26, clouds: 0.25, wet: 0, contact: 1, glare: 0.22 } },
+  { name: 'Midday', elev: 50, azim: 205, sun: 0xfff3dc, power: 5.2, fog: 0xb4cde0, haze: 0.0009, sky: 0.45, clouds: 0.22, thick: 0.5, rayleigh: 1.1, exposure: 0.62, env: 0.75,
+    shoal: 0x33c7b2, shoalAmount: 0.75, foam: 1, horizon: [0.8, 12], rim: [0xffffff, 0], air: { shafts: 0.1, clouds: 0.65, wet: 0, contact: 1, glare: 0.05 } },
+  { name: 'Dusk', elev: 5, azim: 252, sun: 0xff9460, power: 3.2, fog: 0xcf8f78, haze: 0.0014, sky: 0.6, clouds: 0.45, thick: 0.6, rayleigh: 2.6, exposure: 0.9, env: 2.4,
+    shoal: 0x5a9c96, shoalAmount: 0.6, foam: 0.8, horizon: [0.8, 9], rim: [0xff9a70, 0.5], air: { shafts: 0.55, clouds: 0, wet: 0, contact: 1, glare: 0.3 } },
+  { name: 'Storm', rain: true, elev: 34, azim: 140, sun: 0xc3cad6, power: 1.2, fog: 0x7f8892, haze: 0.0026, sky: 0.7, clouds: 0.92, thick: 0.95, rayleigh: 1.0, exposure: 0.78, env: 1.25,
+    shoal: 0x6d8f8c, shoalAmount: 0.55, foam: 0.8, horizon: [1, 6], rim: [0xffffff, 0], air: { shafts: 0.7, clouds: 0.45, wet: 1, contact: 1, glare: 0.05 } },
+  { name: 'Night', night: true, elev: -7, lightElev: 15, azim: 30, sun: 0xa9bcff, power: 3.4, fog: 0x141f36, haze: 0.0014, sky: 1.0, clouds: 0.18, thick: 0.5, rayleigh: 0.6, exposure: 1.1, env: 3.2,
+    shoal: 0x2f6f86, shoalAmount: 0.4, foam: 0.45, horizon: [0.9, 9], rim: [0x9db8ff, 0.9], air: { shafts: 0.22, clouds: 0, wet: 0, contact: 1, glare: 0.015 } },
+  { name: 'Fog', elev: 32, azim: 200, sun: 0xdfe3e6, power: 1.5, fog: 0xb4bbc0, haze: 0.005, sky: 0.6, clouds: 0.85, thick: 0.9, rayleigh: 1.0, exposure: 0.7, env: 1.4,
+    shoal: 0x8fa9a6, shoalAmount: 0.5, foam: 0.8, horizon: [1, 2.5], rim: [0xffffff, 0], air: { shafts: 0.3, clouds: 0.2, wet: 0.35, contact: 1, glare: 0 } },
 ]
 
 const Grade = {
@@ -64,16 +86,19 @@ const Grade = {
     }`,
 }
 
-/** Renderer, physically based sky with clouds, sun, reflections, sea and the post-processing chain. */
 /** half the width of the square of ground the sea can see beneath itself */
 const GROUND_SPAN = 620
 
+/** Renderer, physically based sky with clouds, sun, reflections, sea, weather and the post-processing chain. */
 export function createStage(canvas: HTMLCanvasElement): Stage {
   // the player's own choice wins; otherwise phones and small windows get the lighter picture
-  const wish = localStorage.getItem('shellfall.quality')
-  const low = wish === 'low' || (wish !== 'high' && (matchMedia('(pointer: coarse)').matches || Math.min(window.innerWidth, window.innerHeight) < 600))
+  // `?quality=low|normal|high|auto` on the address shows one without touching the stored choice
+  const wish = new URLSearchParams(location.search).get('quality') ?? localStorage.getItem('shellfall.quality')
+  const small = matchMedia('(pointer: coarse)').matches || Math.min(window.innerWidth, window.innerHeight) < 600
+  const level = startLevel(wish, localStorage.getItem('shellfall.measured'), small), low = level === 'low'
+  installLowMist(WATER_Y)
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' })
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, low ? 1.5 : 2))
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, low ? 1.5 : level === 'high' ? 2 : 1.5))
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFShadowMap
   renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -88,6 +113,8 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   const dim = (m: THREE.ShaderMaterial, gain: number) => { m.fragmentShader = m.fragmentShader.replace('gl_FragColor = vec4( texColor, 1.0 );', `gl_FragColor = vec4( min( texColor * ${gain.toFixed(3)}, vec3( 4.0 ) ), 1.0 );`) }
   const sky = new Sky()
   dim(sky.material, 0.3)
+  const horizon: Horizon = { color: { value: new THREE.Color() }, amount: { value: 0.8 }, reach: { value: 10 } }
+  hazeHorizon(sky.material, horizon)
   sky.scale.setScalar(5000)
   const su = sky.material.uniforms
   su.mieCoefficient.value = 0.012
@@ -121,50 +148,28 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   const skylight = new THREE.HemisphereLight(0xbfd4ff, 0x4a3a2a, 0.35)
   scene.add(skylight)
 
-  // rain: streaks in a box that travels with the camera
-  const DROPS = low ? 1200 : 3200, RAIN_BOX = 110
-  const seeds = new Float32Array(DROPS * 6), ends = new Float32Array(DROPS * 2)
-  for (let i = 0; i < DROPS; i++) {
-    const x = Math.random(), y = Math.random(), z = Math.random()
-    seeds.set([x, y, z, x, y, z], i * 6)
-    ends.set([0, 1], i * 2)
-  }
-  const rainGeo = new THREE.BufferGeometry()
-  rainGeo.setAttribute('position', new THREE.BufferAttribute(seeds, 3))
-  rainGeo.setAttribute('tail', new THREE.BufferAttribute(ends, 1))
-  const rainMat = new THREE.ShaderMaterial({
-    uniforms: { uTime: { value: 0 }, uCam: { value: new THREE.Vector3() }, uBox: { value: RAIN_BOX } },
-    vertexShader: /* glsl */ `
-      uniform float uTime; uniform vec3 uCam; uniform float uBox; attribute float tail; varying float vA;
-      void main() {
-        vec3 fall = vec3(9.0, -78.0, 5.0);
-        vec3 p = mod(position * uBox + fall * uTime - uCam, uBox) - uBox * 0.5 + uCam;
-        p -= normalize(fall) * tail * 2.2;
-        vA = 1.0 - tail;
-        gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
-      }`,
-    fragmentShader: /* glsl */ `varying float vA; void main() { gl_FragColor = vec4(vec3(1.4, 1.5, 1.7), 0.10 + 0.22 * vA); }`,
-    transparent: true, depthWrite: false,
-  })
-  const rain = new THREE.LineSegments(rainGeo, rainMat)
-  rain.frustumCulled = false
-  rain.visible = false
-  rain.renderOrder = 4
-  scene.add(rain)
+  // edges lit from behind, so shapes stand out against the dark; it turns with the camera
+  const rim = new THREE.DirectionalLight(0xffffff, 0)
+  if (!low) scene.add(rim, rim.target)
 
-  const starPos = new Float32Array(1400 * 3)
-  for (let i = 0; i < 1400; i++) {
-    const a = Math.random() * Math.PI * 2, y = Math.random() * 0.95 + 0.05, r = Math.sqrt(1 - y * y)
-    starPos.set([Math.cos(a) * r * 4200, y * 4200, Math.sin(a) * r * 4200], i * 3)
-  }
-  const stars = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(starPos, 3)),
-    new THREE.PointsMaterial({ color: new THREE.Color(2.2, 2.3, 2.8), size: 2.2, sizeAttenuation: false, fog: false, transparent: true, opacity: 0.9, depthWrite: false }))
-  stars.frustumCulled = false
-  stars.visible = false
-  scene.add(stars)
+  const soft = grayTexture(tileNoise(256, 41, [[4, 1], [8, 0.6], [16, 0.35], [32, 0.2]]), 256, 0, 1)
+  // a picture of the land's heights seen from straight above, for the sea, the rain and the wet ground to read
+  const groundMap = new THREE.WebGLRenderTarget(low ? 4 : 768, low ? 4 : 768, { type: THREE.HalfFloatType, depthBuffer: true })
+  const seaY = { value: WATER_Y }
+  const rain = createRain(low, groundMap.texture, GROUND_SPAN, seaY)
+  scene.add(...rain.parts)
+  const nightSky = createNightSky(low)
+  scene.add(nightSky.group)
+  const farLand = createFarLand(WATER_Y, low)
+  scene.add(farLand.mesh)
+  // the sea's mirror only sees layer 0
+  camera.layers.enable(1)
+  for (const o of [...rain.parts, nightSky.stars, farLand.mesh]) o.layers.set(1)
 
   let baseSun = 3, bolt = 0, nextBolt = 6
   let mood = -1
+  const look: AirLook = { shafts: 0, clouds: 0, wet: 0, contact: 1, glare: 0 }
+  const shoal = { value: new THREE.Color() }, shoalAmount = { value: 0.7 }, foamLight = { value: 1 }
   let seaSun: { dir: THREE.Vector3; color: THREE.Color } | null = null
   const setMood = (index: number) => {
     const i = ((index % MOODS.length) + MOODS.length) % MOODS.length
@@ -192,23 +197,32 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     sun.position.setFromSphericalCoords(420, THREE.MathUtils.degToRad(90 - (m.lightElev ?? m.elev)), THREE.MathUtils.degToRad(m.azim))
     baseSun = m.power
     skylight.intensity = m.sky
-    rain.visible = !!m.rain
-    stars.visible = !!m.night
+    rain.show(!!m.rain)
+    nightSky.group.visible = !!m.night
+    nightSky.aim(sun.position.clone().normalize())
+    farLand.light(sun.position.clone().normalize(), sun.color.clone().multiplyScalar(m.power / Math.PI), new THREE.Color(m.fog).multiplyScalar(0.55))
+    horizon.color.value.set(m.fog)
+    horizon.amount.value = m.horizon[0]
+    horizon.reach.value = m.horizon[1]
+    rim.color.set(m.rim[0])
+    rim.intensity = m.rim[1]
+    shoal.value.set(m.shoal)
+    shoalAmount.value = m.shoalAmount
+    foamLight.value = m.foam
+    Object.assign(look, m.air)
     renderer.toneMappingExposure = m.exposure
     if (seaSun) { seaSun.dir.copy(sun.position).normalize(); seaSun.color.set(m.sun) }
   }
 
-  // a picture of the land's heights seen from straight above, for the sea to read
-  const groundMap = new THREE.WebGLRenderTarget(low ? 4 : 768, low ? 4 : 768, { type: THREE.HalfFloatType, depthBuffer: true })
   const groundCam = new THREE.OrthographicCamera(-GROUND_SPAN, GROUND_SPAN, GROUND_SPAN, -GROUND_SPAN, 1, 2000)
   groundCam.position.set(0, 900, 0)
   groundCam.up.set(0, 0, -1)
   groundCam.lookAt(0, 0, 0)
+  groundCam.layers.enable(1)
   const heightMat = new THREE.ShaderMaterial({
     vertexShader: 'varying float h; void main() { vec4 w = modelMatrix * vec4( position, 1.0 ); h = w.y; gl_Position = projectionMatrix * viewMatrix * w; }',
     fragmentShader: 'varying float h; void main() { gl_FragColor = vec4( ( h + 40.0 ) / 100.0, 0.0, 0.0, 1.0 ); }',
   })
-  const seaY = { value: WATER_Y }
   const ripples = normalTexture(tileNoise(256, 5, [[4, 1], [8, 0.7], [16, 0.5], [32, 0.3]]), 256, 3)
   let water: THREE.Mesh
   let waterTime: { value: number } | null = null
@@ -230,20 +244,27 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     // The sea knows the ground beneath it from a picture of the land's heights taken from above:
     // pale and green over the shallows, deep further out, and a line of foam breathing along the shore.
     w.material.uniforms.tGround = { value: groundMap.texture }
-    w.material.uniforms.seaY = seaY
+    Object.assign(w.material.uniforms, { seaY, shoal, shoalAmount, foamLight, tSoft: { value: soft } })
     w.material.fragmentShader = w.material.fragmentShader
-      .replace('uniform float alpha;', 'uniform float alpha; uniform sampler2D tGround; uniform float seaY;')
+      .replace('uniform float alpha;', 'uniform float alpha; uniform sampler2D tGround; uniform float seaY; uniform vec3 shoal; uniform float shoalAmount; uniform float foamLight; uniform sampler2D tSoft;')
       .replace('gl_FragColor = vec4( outgoingLight, alpha );', `
         vec2 guv = vec2( worldPosition.x, - worldPosition.z ) / ${(GROUND_SPAN * 2).toFixed(1)} + 0.5;
         float onMap = step( 0.0, guv.x ) * step( guv.x, 1.0 ) * step( 0.0, guv.y ) * step( guv.y, 1.0 );
         float depth = mix( 40.0, seaY - ( texture2D( tGround, guv ).r * 100.0 - 40.0 ), onMap );
         float shallow = 1.0 - smoothstep( 0.0, 9.0, depth );
         float lum = dot( outgoingLight, vec3( 0.3, 0.55, 0.15 ) );
-        vec3 sea = mix( outgoingLight, mix( outgoingLight, vec3( 0.2, 0.78, 0.7 ) * ( 0.35 + lum * 1.6 ), 0.75 ), shallow );
+        vec3 sea = mix( outgoingLight, mix( outgoingLight, shoal * ( 0.3 * foamLight + lum * 1.6 ), shoalAmount ), shallow );
         float chop = getNoise( worldPosition.xz * size * 9.0 ).x;
+        // foam breaks up into patches and wanders off the line of equal depth, or it would read as a road round the island
+        float rag = texture2D( tSoft, worldPosition.xz * 0.011 + time * 0.004 ).r, lace = texture2D( tSoft, worldPosition.xz * 0.065 - time * 0.01 ).r;
+        depth += ( rag - 0.5 ) * 2.4 * smoothstep( 0.3, 1.6, depth );
+        // over nearly level sand a band of depths is very wide: stretch it by the slope, so the surf keeps its width instead of whitening whole lagoons
+        vec2 st = vec2( 0.005, 0.0 );
+        float slope = length( vec2( texture2D( tGround, guv + st.xy ).r - texture2D( tGround, guv - st.xy ).r, texture2D( tGround, guv + st.yx ).r - texture2D( tGround, guv - st.yx ).r ) ) * ${(100 / (GROUND_SPAN * 2 * 0.01)).toFixed(3)};
+        depth *= max( 1.0, 0.25 / max( slope, 0.02 ) );
         float swell = sin( depth * 2.6 - time * 1.4 + chop * 3.0 ) * 0.5 + 0.5;
-        float foam = ( 1.0 - smoothstep( 0.0, 0.45 + chop * 0.25, depth ) ) + ( 1.0 - smoothstep( 0.4, 2.6, depth ) ) * smoothstep( 0.72, 0.96, swell ) * 0.65;
-        sea = mix( sea, vec3( 0.92, 0.96, 0.97 ) * ( 0.45 + lum * 1.2 ), clamp( foam, 0.0, 1.0 ) * 0.85 * onMap );
+        float foam = ( 1.0 - smoothstep( 0.3, 1.1 + chop * 0.4, depth ) ) + ( 1.0 - smoothstep( 0.6, 3.4, depth ) ) * smoothstep( 0.62, 0.95, swell ) * smoothstep( 0.42, 0.62, rag * 0.45 + lace * 0.55 );
+        sea = mix( sea, vec3( 0.92, 0.96, 0.97 ) * ( 0.5 * foamLight + lum * 1.2 ), clamp( foam, 0.0, 1.0 ) * 0.92 * onMap );
         gl_FragColor = vec4( sea, alpha );`)
   }
   setMood(0)
@@ -252,12 +273,17 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   scene.add(water)
 
   const size = new THREE.Vector2(1, 1)
-  const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: low ? 2 : 4 })
+  // the air pass does its own smoothing of edges, so on fuller settings the chain itself needs no samples
+  const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: low ? 2 : 0 })
   const composer = new EffectComposer(renderer, target)
-  composer.addPass(new RenderPass(scene, camera))
+  const air = low ? null : new AirPass({ scene, camera, sun, fog, noise: soft, ground: groundMap.texture, span: GROUND_SPAN, seaY, fine: level === 'high' })
+  if (air) air.look = look
+  composer.addPass(air ?? new RenderPass(scene, camera))
   const bloom = new UnrealBloomPass(size, 0.4, 0.6, 2.6)
   if (!low) composer.addPass(bloom)
   composer.addPass(new OutputPass())
+  // a last look for stair-steps, before the grain goes on
+  if (!low) composer.addPass(new FXAAPass())
   const grade = new ShaderPass(Grade)
   composer.addPass(grade)
 
@@ -280,20 +306,37 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   window.addEventListener('resize', resize)
   resize()
 
+  // left to itself, the picture is fitted to the machine: two seconds of frames decide this visit's extras and the next visit's level
+  const reader = wish === null || wish === 'auto' ? frameReader() : null
+  const measure = (seconds: number) => {
+    const fps = document.hidden ? null : reader?.(seconds)
+    if (!fps || low) return
+    const next = levelFor(level, fps)
+    localStorage.setItem('shellfall.measured', next)
+    if (next === 'low' && air) { air.full = false; renderer.setPixelRatio(1); resize() }
+  }
+
+  const ahead = new THREE.Vector3()
   const loop = (now: number) => {
     if (!alive) return
     raf = requestAnimationFrame(loop)
+    measure((now - last) / 1000)
     const dt = Math.min(0.05, (now - last) / 1000)
     last = now
     time += dt
     for (const fn of frames) fn(dt, time)
     sky.position.copy(camera.position)
-    stars.position.copy(camera.position)
+    if (nightSky.group.visible) nightSky.update(time, camera)
+    if (rim.intensity > 0) {
+      camera.getWorldDirection(ahead).setY(0).normalize()
+      rim.target.position.copy(camera.position)
+      rim.position.copy(camera.position).addScaledVector(ahead, 100).setY(camera.position.y + 22)
+    }
+    if (air) air.time = time
     water.position.y += (seaLevel - water.position.y) * (1 - Math.exp(-dt * 0.9))
     seaY.value = water.position.y
-    if (rain.visible) {
-      rainMat.uniforms.uTime.value = time
-      rainMat.uniforms.uCam.value.copy(camera.position)
+    if (MOODS[Math.max(0, mood)].rain) {
+      rain.update(time, camera)
       nextBolt -= dt
       if (nextBolt <= 0) {
         nextBolt = 5 + Math.random() * 11
@@ -329,7 +372,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       // drawn alone, in a scene of its own, with every surface painted by its height
       const only = new THREE.Scene()
       only.overrideMaterial = heightMat
-      only.add(ground)
+      only.add(ground, farLand.mesh)
       renderer.setRenderTarget(groundMap)
       renderer.setClearColor(0x000000, 1)
       renderer.clear()
@@ -337,10 +380,11 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       renderer.setRenderTarget(was)
       renderer.setClearColor(clear, alpha)
       if (parent) parent.add(ground)
+      scene.add(farLand.mesh)
     },
     night: () => !!MOODS[Math.max(0, mood)].night,
     onLightning: null,
-    dispose: () => { alive = false; cancelAnimationFrame(raf); window.removeEventListener('resize', resize); renderer.dispose() },
+    dispose: () => { alive = false; cancelAnimationFrame(raf); window.removeEventListener('resize', resize); air?.dispose(); renderer.dispose() },
   }
   return stage
 }

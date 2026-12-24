@@ -3,9 +3,24 @@ import type { ShellKind } from '../../shared/types'
 import { Builder, box, rbox, rod, torus, type Mat } from './build'
 import { paintTextures, tileNoise } from './textures'
 import { VEHICLES } from './vehicles'
+import { damageStage, easeAngle, reverseOrForward, tossPath } from './wear'
 
 const DEG = Math.PI / 180
 export const BODY_NAMES = ['Wedge', 'Crawler', 'Hover', 'Walker'] as const
+/** drawn a little larger than the simulated tank so it reads from across the map */
+const SCALE = 1.35
+
+/** What a tank may know of the world around it. All of it is optional: without it the tank stands on a flat floor by day. */
+export interface TankWorld {
+  ground?: (x: number, z: number) => number
+  /** phones: plain paint, no beams, fewer sparks */
+  low?: boolean
+  /** lamps on */
+  dim?: () => boolean
+  /** dark enough for lamps to light the ground */
+  night?: () => boolean
+  wind?: () => { x: number; z: number }
+}
 
 export interface TankModel {
   group: THREE.Group
@@ -13,33 +28,36 @@ export interface TankModel {
   color: number
   /** paint scheme as asked for, 0..5; see `PAINTS` in ../looks */
   paint: number
-  /** heading in radians (0 = +x, toward +z), elevation in degrees */
+  /** heading in radians (0 = +x, toward +z), elevation in degrees; the turret eases there */
   setAim(heading: number, elevation: number): void
   setShield(on: boolean): void
   setChute(on: boolean): void
   setLabel(name: string, hp: number, shield: number, active: boolean): void
-  /** in smoke: the name and hull bar are not shown */
+  /** in smoke: the name and hull bar are not shown, nor any light that would give it away */
   setHidden(on: boolean): void
   /** kick the gun back as it fires */
   recoil(): void
-  /** 0 = fresh, 1 = nearly destroyed; scorches the paint */
+  /** struck from a point in the world: the hull is knocked away from it, or the shield ripples there */
+  hit(from: { x: number; y: number; z: number }, dmg: number, shielded: boolean): void
+  /** 0 = fresh, 1 = nearly destroyed; scorches the paint, then smokes, then sparks and lists */
   setDamage(level: number): void
-  /** burnt out: blackened, slumped, gun down, no label */
-  setWreck(on: boolean): void
+  /** burnt out: blackened, slumped, no label. `blown` throws the turret off now; without it, it already lies there */
+  setWreck(on: boolean, blown?: boolean): void
+  /** a place that is smoking just now, or null; call it once a frame */
+  smoke(dt: number): { x: number; y: number; z: number; flame: boolean } | null
   update(dt: number, time: number): void
   dispose(): void
 }
 
-let common: Record<Exclude<Mat, 'paint' | 'beacon' | 'duct'>, THREE.Material> | null = null
+let common: Record<Exclude<Mat, 'paint' | 'beacon' | 'duct' | 'lamp'>, THREE.Material> | null = null
 function commonMats() {
   if (common) return common
   const tx = paintTextures()
   common = {
-    steel: new THREE.MeshStandardMaterial({ color: 0x34373a, roughness: 0.62, metalness: 0.75, normalMap: tx.normal, normalScale: new THREE.Vector2(0.1, 0.1), roughnessMap: tx.rough }),
+    steel: new THREE.MeshStandardMaterial({ color: 0x3a3d40, roughness: 0.62, metalness: 0.75, normalMap: tx.normal, normalScale: new THREE.Vector2(0.1, 0.1), roughnessMap: tx.rough }),
     bright: new THREE.MeshStandardMaterial({ color: 0xc4c8cc, roughness: 0.22, metalness: 1 }),
-    rubber: new THREE.MeshStandardMaterial({ color: 0x121212, roughness: 0.92, metalness: 0 }),
+    rubber: new THREE.MeshStandardMaterial({ color: 0x141413, roughness: 0.92, metalness: 0 }),
     glass: new THREE.MeshStandardMaterial({ color: 0x0a1a22, roughness: 0.04, metalness: 0.95, envMapIntensity: 1.6 }),
-    lamp: new THREE.MeshStandardMaterial({ color: 0x33302a, emissive: 0xffe9bf, emissiveIntensity: 6 }),
     canvas: new THREE.MeshStandardMaterial({ color: 0x6a6046, roughness: 1, metalness: 0, normalMap: tx.normal, normalScale: new THREE.Vector2(0.3, 0.3) }),
     red: new THREE.MeshStandardMaterial({ color: 0x7a1a12, roughness: 0.5, metalness: 0.2, emissive: 0x3a0603 }),
     green: new THREE.MeshStandardMaterial({ color: 0x2c3f26, roughness: 0.7, metalness: 0.3 }),
@@ -47,15 +65,29 @@ function commonMats() {
   return common
 }
 
+let burntMat: THREE.MeshStandardMaterial | null = null
+/** everything that is not painted armour, once it has burnt */
+const burnt = () => (burntMat ??= new THREE.MeshStandardMaterial({ color: 0x1a1613, roughness: 0.95, metalness: 0.25, normalMap: paintTextures().normal, normalScale: new THREE.Vector2(0.4, 0.4) }))
+
 const SKIN = 256
 const skins = new Map<string, { map: THREE.Texture; pbr: THREE.Texture | null }>()
 let camoField: Float32Array | null = null
+
+/** How each scheme takes the light. Chrome is all metal; camouflage swallows the light; the rest lie between. */
+const FINISH = [
+  { rough: 0.85, metal: 0.3, grime: 0.8, env: 0.95 },
+  { rough: 0.42, metal: 0.15, grime: 0.35, env: 1.1 }, // racing gloss
+  { rough: 1, metal: 0, grime: 0.6, env: 0.55 },
+  { rough: 0.62, metal: 0.1, grime: 0.55, env: 0.9 },
+  { rough: 0.5, metal: 0.45, grime: 0.35, env: 1.1 }, // satin
+  { rough: 1, metal: 1, grime: 0.12, env: 1.25 },
+] as const
 
 /**
  * The colour texture for one paint scheme over one colour, made once and shared by every tank that wears it.
  * Vehicle parts are mapped by box projection at 0.3 per unit, so one tile is about 3.3 units: `v` runs up the
  * sides and across the deck, which is why bands in `v` come out as lines along the length of the tank.
- * Chrome also gets a roughness (green) and metalness (blue) texture so only the trim shines.
+ * Chrome also gets a roughness (green) and metalness (blue) texture so the coloured metal and the trim differ.
  */
 function paintSkin(scheme: number, base: THREE.Color): { map: THREE.Texture; pbr: THREE.Texture | null } {
   const key = `${scheme}|${base.getHex()}`
@@ -65,11 +97,12 @@ function paintSkin(scheme: number, base: THREE.Color): { map: THREE.Texture; pbr
   const lum = (tx.map as THREE.DataTexture).image.data as unknown as Uint8Array, grit = (tx.rough as THREE.DataTexture).image.data as unknown as Uint8Array
   const mix = (to: number, t: number) => base.clone().lerp(new THREE.Color(to), t)
   const cream = mix(0xe6dfcc, 0.8), light = mix(0xe6dfcc, 0.7), dark = new THREE.Color(0x16170f), deep = mix(0x16170f, 0.72)
-  const sand = mix(0x9a8f68, 0.6), yellow = new THREE.Color(0xf2b90f), silver = new THREE.Color(0xd9dde2)
+  const sand = mix(0x9a8f68, 0.6), yellow = new THREE.Color(0xf2b90f), silver = new THREE.Color(0xe6e9ee), tinted = mix(0xe6e9ee, 0.14)
   if (scheme === 2) camoField ??= tileNoise(SKIN, 41, [[3, 1], [6, 0.5], [12, 0.25]])
   const frac = (n: number) => n - Math.floor(n)
   const toByte = (c: number) => Math.round((c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055) * 255)
   const data = new Uint8Array(SKIN * SKIN * 4), pbr = scheme === 5 ? new Uint8Array(SKIN * SKIN * 4) : null
+  const grime = FINISH[scheme].grime
   for (let y = 0; y < SKIN; y++) {
     for (let x = 0; x < SKIN; x++) {
       const i = y * SKIN + x, u = x / SKIN, v = y / SKIN
@@ -90,15 +123,15 @@ function paintSkin(scheme: number, base: THREE.Color): { map: THREE.Texture; pbr
         c = Math.abs(s - 0.5) < 0.012 || s < 0.012 || s > 0.988 ? dark : s >= 0.5 ? light : base
       } else if (scheme === 5) {
         trim = frac(v * 3) < 0.12
-        if (trim) c = silver
+        c = trim ? silver : tinted
       }
       // the shared grime and chipping, softened so the pattern stays readable
-      const k = trim ? 1 : 0.45 + 0.55 * (lum[i * 4] / 255)
+      const k = 1 - grime + grime * (lum[i * 4] / 255)
       data[i * 4] = toByte(Math.min(1, c.r * k)); data[i * 4 + 1] = toByte(Math.min(1, c.g * k)); data[i * 4 + 2] = toByte(Math.min(1, c.b * k))
       data[i * 4 + 3] = 255
       if (pbr) {
-        pbr[i * 4 + 1] = trim ? 30 : Math.round(grit[i * 4] * 0.6)
-        pbr[i * 4 + 2] = trim ? 255 : 190
+        pbr[i * 4 + 1] = trim ? 18 : 12 + Math.round(grit[i * 4] * 0.12)
+        pbr[i * 4 + 2] = 255
         pbr[i * 4 + 3] = 255
       }
     }
@@ -119,24 +152,84 @@ function paintSkin(scheme: number, base: THREE.Color): { map: THREE.Texture; pbr
   return made
 }
 
-function kit(color: number, scheme = 0): Record<Mat, THREE.Material> {
-  const tx = paintTextures()
+let wearTex: THREE.DataTexture | null = null
+/** three unrelated noises in one texture, for wear, scorching and mud */
+function wearNoise(): THREE.DataTexture {
+  if (wearTex) return wearTex
+  const S = 128, a = tileNoise(S, 301, [[6, 1], [12, 0.6], [24, 0.4], [48, 0.3]]), b = tileNoise(S, 302, [[3, 1], [6, 0.7], [12, 0.4]]), c = tileNoise(S, 303, [[16, 1], [32, 0.8], [64, 0.6]])
+  const d = new Uint8Array(S * S * 4)
+  // spread out to use the whole range
+  const w = (v: number) => Math.round(Math.min(1, Math.max(0, (v - 0.5) * 1.9 + 0.5)) * 255)
+  for (let i = 0; i < S * S; i++) d.set([w(a[i]), w(b[i]), w(c[i]), 255], i * 4)
+  wearTex = new THREE.DataTexture(d, S, S, THREE.RGBAFormat)
+  wearTex.wrapS = wearTex.wrapT = THREE.RepeatWrapping
+  wearTex.generateMipmaps = true
+  wearTex.minFilter = THREE.LinearMipmapLinearFilter
+  wearTex.magFilter = THREE.LinearFilter
+  wearTex.needsUpdate = true
+  return wearTex
+}
+
+interface PaintDials { uWear: { value: number }; uHurt: { value: number }; uMud: { value: number }; uHeat: { value: number }; uRim: { value: THREE.Color }; tWear: { value: THREE.Texture } }
+
+/** Paint that chips at the edges, scorches in patches, gathers mud below and catches a rim of the player's colour. */
+function wornPaint(mat: THREE.MeshStandardMaterial, dials: PaintDials): void {
+  mat.customProgramCacheKey = () => 'shellfall-paint'
+  mat.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, dials)
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float edge; varying float vEdge; varying float vHigh;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvEdge = mod( edge, 2.0 ); vHigh = position.y + step( 1.5, edge ) * 9.0;')
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying float vEdge; varying float vHigh;
+        uniform float uWear; uniform float uHurt; uniform float uMud; uniform float uHeat; uniform vec3 uRim; uniform sampler2D tWear;`)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        vec3 coarse = texture2D( tWear, vMapUv * 0.9 ).rgb, fine = texture2D( tWear, vMapUv * 3.7 + 0.31 ).rgb;
+        float chip = smoothstep( 0.62 - uWear * 0.5, 0.78 - uWear * 0.5, vEdge * ( 0.25 + coarse.r * 0.55 + fine.b * 0.35 ) );
+        // soot spreads out from a few places as the hull goes, with bare metal at its border
+        float burnt = coarse.g * 0.72 + fine.r * 0.28, line = 0.86 - uHurt * 0.6;
+        float soot = smoothstep( line, line + 0.12, burnt );
+        float bare = max( chip, smoothstep( line - 0.07, line - 0.03, burnt ) * ( 1.0 - smoothstep( line, line + 0.05, burnt ) ) * step( 0.02, uHurt ) );
+        bare *= 1.0 - 0.75 * step( 1.1, uHurt );
+        diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.36, 0.35, 0.34 ), bare * 0.85 );
+        diffuseColor.rgb = mix( diffuseColor.rgb, mix( vec3( 0.018, 0.015, 0.013 ), mix( vec3( 0.075, 0.034, 0.018 ), vec3( 0.13, 0.12, 0.115 ), smoothstep( 0.55, 0.75, coarse.r ) ), step( 1.1, uHurt ) * smoothstep( 0.35, 0.7, fine.b * 0.5 + coarse.r * 0.5 ) ), soot * 0.94 );
+        float mud = smoothstep( 1.5, 0.35, vHigh + ( coarse.r - 0.5 ) * 0.9 ) * smoothstep( 0.8 - uMud * 0.8, 1.15 - uMud * 0.6, fine.b * 0.3 + coarse.r * 0.2 + 0.5 );
+        diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.075, 0.052, 0.031 ) * ( 0.7 + fine.r * 0.5 ), mud * 0.85 );`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = mix( mix( roughnessFactor, 0.34, bare ), 0.97, max( soot, mud ) );`)
+      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+        metalnessFactor = mix( mix( metalnessFactor, 0.9, bare ), 0.0, max( soot, mud ) );`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        float glance = pow( 1.0 - clamp( dot( normal, normalize( vViewPosition ) ), 0.0, 1.0 ), 2.6 );
+        totalEmissiveRadiance += uRim * glance;
+        // a fresh wreck still glows along its seams
+        float seam = smoothstep( 0.09, 0.0, abs( coarse.r - 0.5 ) ) * smoothstep( 0.4, 0.85, fine.g ) * smoothstep( 0.35, 0.7, coarse.g );
+        totalEmissiveRadiance += vec3( 3.4, 0.62, 0.05 ) * seam * uHeat * uHeat;`)
+  }
+}
+
+function kit(color: number, scheme: number, low: boolean): { mats: Record<Mat, THREE.Material>; dials: PaintDials } {
+  const tx = paintTextures(), f = FINISH[scheme]
   // the player's colour, knocked back a little so it reads as paint on armour rather than plastic
-  const base = new THREE.Color(color).lerp(new THREE.Color(0x34362a), 0.5)
-  // a scheme carries its colours in its own texture, so the material itself is left white; scorching and
-  // wrecking darken the material colour and so work the same on every scheme
-  const skin = scheme > 0 ? paintSkin(scheme, base) : null
-  const paint = !skin
-    ? new THREE.MeshStandardMaterial({ color: base, map: tx.map, normalMap: tx.normal, normalScale: new THREE.Vector2(0.12, 0.12), roughnessMap: tx.rough, roughness: 0.9, metalness: 0.5 })
-    : new THREE.MeshStandardMaterial({
-        color: 0xffffff, map: skin.map, normalMap: tx.normal, normalScale: new THREE.Vector2(0.12, 0.12),
-        roughnessMap: skin.pbr ?? tx.rough, metalnessMap: skin.pbr, roughness: skin.pbr ? 1 : 0.9, metalness: skin.pbr ? 1 : 0.5,
-      })
+  const base = new THREE.Color(color).lerp(new THREE.Color(0x34362a), scheme === 5 ? 0.05 : 0.47)
+  // the scheme carries its colours in its own texture, so the material itself is left white and wrecking can darken it
+  const skin = paintSkin(scheme, base)
+  const paint = new THREE.MeshStandardMaterial({
+    color: 0xffffff, map: skin.map, normalMap: tx.normal, normalScale: new THREE.Vector2(0.1, 0.1).multiplyScalar(scheme === 5 ? 0.15 : 1),
+    roughnessMap: skin.pbr ?? tx.rough, metalnessMap: skin.pbr, roughness: f.rough, metalness: f.metal, envMapIntensity: f.env,
+  })
+  const dials: PaintDials = { uWear: { value: scheme === 5 ? 0.1 : 0.45 }, uHurt: { value: 0 }, uMud: { value: 0.15 }, uHeat: { value: 0 }, uRim: { value: new THREE.Color(0) }, tWear: { value: wearNoise() } }
   const duct = paint.clone()
   duct.side = THREE.DoubleSide
+  if (!low) { wornPaint(paint, dials); wornPaint(duct, dials) }
   return {
-    ...commonMats(), paint, duct,
-    beacon: new THREE.MeshStandardMaterial({ color: 0x111111, emissive: color, emissiveIntensity: 5, roughness: 0.4 }),
+    dials,
+    mats: {
+      ...commonMats(), paint, duct,
+      lamp: new THREE.MeshStandardMaterial({ color: 0x4a463c, emissive: 0xffe9bf, emissiveIntensity: 0.8, roughness: 0.3 }),
+      beacon: new THREE.MeshStandardMaterial({ color: 0x111111, emissive: color, emissiveIntensity: 5, roughness: 0.4 }),
+    },
   }
 }
 
@@ -178,43 +271,180 @@ function labelSprite(): { sprite: THREE.Sprite; draw(name: string, hp: number, s
   }
 }
 
+let hexGeo: THREE.BufferGeometry | null = null
+/**
+ * A sphere whose triangles each know their three corners. A corner of a finely split icosahedron is the middle of
+ * a hexagon, so the nearest corner tells a pixel which cell it is in, with no pinching at the poles.
+ */
+function hexSphere(): THREE.BufferGeometry {
+  if (hexGeo) return hexGeo
+  const g = new THREE.IcosahedronGeometry(1, 6), p = g.attributes.position, n = p.count
+  const bary = new Float32Array(n * 3), corners = [0, 1, 2].map(() => new Float32Array(n * 3))
+  for (let i = 0; i < n; i++) {
+    bary[i * 3 + (i % 3)] = 1
+    const t = i - (i % 3)
+    for (let k = 0; k < 3; k++) corners[k].set([p.getX(t + k), p.getY(t + k), p.getZ(t + k)], i * 3)
+  }
+  g.setAttribute('bary', new THREE.BufferAttribute(bary, 3))
+  corners.forEach((c, k) => g.setAttribute(`corner${k}`, new THREE.BufferAttribute(c, 3)))
+  return (hexGeo = g)
+}
+
 const shieldShader = {
   vertexShader: /* glsl */ `
-    varying vec3 vN; varying vec3 vV; varying vec3 vP;
+    attribute vec3 bary; attribute vec3 corner0; attribute vec3 corner1; attribute vec3 corner2;
+    varying vec3 vN; varying vec3 vV; varying vec3 vP; varying vec3 vB; varying vec3 vA0; varying vec3 vA1; varying vec3 vA2;
     void main() {
-      vP = position;
+      vP = position; vB = bary; vA0 = corner0; vA1 = corner1; vA2 = corner2;
       vec4 mv = modelViewMatrix * vec4(position, 1.0);
-      vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz);
+      vN = normalize(normalMatrix * position); vV = normalize(-mv.xyz);
       gl_Position = projectionMatrix * mv;
     }`,
   fragmentShader: /* glsl */ `
-    uniform float time; uniform float hit;
-    varying vec3 vN; varying vec3 vV; varying vec3 vP;
-    float hex(vec2 p) {
-      p.x *= 1.1547; p.y += mod(floor(p.x), 2.0) * 0.5;
-      p = abs(fract(p) - 0.5);
-      return abs(max(p.x * 1.5 + p.y, p.y * 2.0) - 1.0);
-    }
+    uniform float time; uniform float since; uniform float gone; uniform vec3 strike;
+    varying vec3 vN; varying vec3 vV; varying vec3 vP; varying vec3 vB; varying vec3 vA0; varying vec3 vA1; varying vec3 vA2;
     void main() {
-      float rim = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.4);
-      vec3 d = normalize(vP);
-      vec2 uv = vec2(atan(d.z, d.x) * 3.2, d.y * 5.0);
-      float cell = smoothstep(0.1, 0.0, hex(uv * 2.0));
-      float sweep = 0.5 + 0.5 * sin(d.y * 9.0 - time * 2.5);
-      float a = rim * 0.85 + cell * (0.1 + 0.25 * sweep + hit) + hit * 0.25;
-      gl_FragColor = vec4(mix(vec3(0.25, 0.95, 0.75), vec3(0.8, 1.0, 0.95), rim + hit) * a * 1.5, a);
+      vec3 b = vB;
+      float hi = max(b.x, max(b.y, b.z)), lo = min(b.x, min(b.y, b.z)), mid = b.x + b.y + b.z - hi - lo;
+      vec3 cell = normalize(b.x == hi ? vA0 : b.y == hi ? vA1 : vA2);
+      float px = fwidth(hi - mid);
+      float border = 1.0 - smoothstep(0.04, 0.07 + px * 1.5, hi - mid);
+      border *= clamp(0.35 / max(px, 0.35 * 0.25), 0.25, 1.0);
+      float luck = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+      // when it fails the cells go out one at a time
+      if (gone > luck * 0.8 + 0.15) discard;
+      float rim = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.6);
+      float far = acos(clamp(dot(cell, strike), -1.0, 1.0));
+      // the wave leaves the point that was struck, cell by cell, and weakens as it goes round
+      float wave = exp(-pow((far - since * 3.6) * 4.2, 2.0)) * exp(-since * 1.5) * step(since, 3.0);
+      float core = exp(-far * far * 9.0) * exp(-since * 4.0);
+      float sweep = pow(0.5 + 0.5 * sin(cell.y * 5.0 - time * 1.3 + luck * 1.2), 6.0);
+      float a = rim * 0.42 + border * (0.035 + rim * 0.3 + 0.08 * sweep) + wave * (0.32 + border * 0.7) + core * 0.9 + gone * 0.5;
+      // thin where it meets the ground
+      a *= smoothstep(-0.55, -0.1, vP.y);
+      vec3 c = mix(vec3(0.16, 0.8, 0.68), vec3(0.75, 1.0, 0.95), clamp(rim * 0.4 + wave + core, 0.0, 1.0));
+      gl_FragColor = vec4(c * (1.1 + wave * 1.6 + core * 4.0), clamp(a, 0.0, 1.0));
     }`,
 }
 
+let beamMat: THREE.ShaderMaterial | null = null
+let beamGeo: THREE.BufferGeometry | null = null
+const beamLevel = { value: 0 }
+/** the light of a lamp in the air: a cone along +x that fades with distance and toward its edge */
+function beam(): THREE.Mesh {
+  beamGeo ??= new THREE.CylinderGeometry(1.7, 0.1, 9, 20, 1, true).rotateZ(-Math.PI / 2).translate(4.5, 0, 0)
+  beamMat ??= new THREE.ShaderMaterial({
+    uniforms: { uLevel: beamLevel }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    vertexShader: 'varying float vX; varying vec3 vN; varying vec3 vV; void main() { vX = position.x / 9.0; vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
+    fragmentShader: 'uniform float uLevel; varying float vX; varying vec3 vN; varying vec3 vV; void main() { float f = pow(abs(dot(normalize(vN), normalize(vV))), 1.6); gl_FragColor = vec4(vec3(1.0, 0.88, 0.66), uLevel * f * pow(1.0 - vX, 1.8)); }',
+  })
+  const m = new THREE.Mesh(beamGeo, beamMat)
+  m.renderOrder = 3
+  return m
+}
+
+/** What lies on the ground under a tank: its soft shadow, a faint light in the player's colour, and a pulse on its turn. */
+const underShader = {
+  vertexShader: /* glsl */ `
+    attribute float reach; varying float vR; varying float vFog;
+    void main() { vR = reach; vec4 mv = modelViewMatrix * vec4(position, 1.0); vFog = -mv.z; gl_Position = projectionMatrix * mv; }`,
+  fragmentShader: /* glsl */ `
+    uniform vec3 tint; uniform float turn; uniform float beat; uniform float shade; uniform float glow; uniform float haze;
+    varying float vR; varying float vFog;
+    void main() {
+      float shadow = smoothstep(0.62, 0.12, vR) * shade;
+      float halo = exp(-pow((vR - 0.5) / 0.2, 2.0)) * 0.1;
+      float ring = exp(-pow((vR - 0.62 - 0.03 * sin(beat * 2.6)) / 0.022, 2.0)) * turn;
+      float wave = exp(-pow((vR - mix(0.55, 1.0, fract(beat * 0.45))) / 0.05, 2.0)) * (1.0 - fract(beat * 0.45)) * turn * 0.6;
+      float seen = exp(-haze * haze * vFog * vFog);
+      vec3 light = tint * ((halo * (1.0 + turn * (1.4 + 0.6 * sin(beat * 2.6))) + ring * 0.6 + wave) * glow * smoothstep(1.0, 0.85, vR));
+      gl_FragColor = vec4(light * seen, shadow * seen);
+    }`,
+}
+const UNDER_R = 6.4, UNDER_SPOKES = 28, UNDER_RINGS = 7
+function underGeometry(): THREE.BufferGeometry {
+  const pos: number[] = [0, 0, 0], reach: number[] = [0], index: number[] = []
+  for (let r = 1; r <= UNDER_RINGS; r++) for (let s = 0; s < UNDER_SPOKES; s++) {
+    const a = (s / UNDER_SPOKES) * Math.PI * 2, k = r / UNDER_RINGS
+    pos.push(Math.cos(a) * k * UNDER_R, 0, Math.sin(a) * k * UNDER_R); reach.push(k)
+    const at = (rr: number, ss: number) => (rr === 0 ? 0 : 1 + (rr - 1) * UNDER_SPOKES + (ss % UNDER_SPOKES))
+    if (r === 1) index.push(0, at(1, s + 1), at(1, s))
+    else index.push(at(r - 1, s), at(r - 1, s + 1), at(r, s), at(r, s), at(r - 1, s + 1), at(r, s + 1))
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  g.setAttribute('reach', new THREE.Float32BufferAttribute(reach, 1))
+  g.setIndex(index)
+  return g
+}
+
+/** Hot flecks thrown from the hull: a ring buffer of points whose flight is worked out on the graphics card. */
+function sparkPool(count: number): { points: THREE.Points; emit(p: THREE.Vector3, dir: THREE.Vector3, n: number, speed: number): void; tick(time: number): void; dispose(): void } {
+  const g = new THREE.BufferGeometry(), pos = new Float32Array(count * 3), vel = new Float32Array(count * 3), born = new Float32Array(count * 2).fill(-99)
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('vel', new THREE.BufferAttribute(vel, 3)); g.setAttribute('born', new THREE.BufferAttribute(born, 2))
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { now: { value: 0 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: /* glsl */ `attribute vec3 vel; attribute vec2 born; uniform float now; varying float k;
+      void main() { float t = now - born.x; k = 1.0 - t / born.y; vec3 p = position + vel * t * (1.0 - 0.25 * t) - vec3(0.0, 11.0, 0.0) * t * t;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0); gl_Position = k > 0.0 ? projectionMatrix * mv : vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = max(1.5, 95.0 / -mv.z) * (0.5 + k); }`,
+    fragmentShader: 'varying float k; void main() { float d = length(gl_PointCoord - 0.5); if (d > 0.5) discard; gl_FragColor = vec4(mix(vec3(3.0, 0.5, 0.05), vec3(6.0, 4.2, 2.0), k) , (1.0 - d * 2.0) * min(1.0, k * 2.0)); }',
+  })
+  const points = new THREE.Points(g, mat)
+  points.frustumCulled = false
+  points.renderOrder = 5
+  points.visible = false
+  let next = 0, now = 0, until = 0
+  return {
+    points,
+    emit(p, dir, n, speed) {
+      for (let i = 0; i < Math.min(n, count); i++) {
+        const j = next++ % count, r = () => Math.random() - 0.5
+        pos.set([p.x, p.y, p.z], j * 3)
+        const s = speed * (0.4 + Math.random())
+        vel.set([(dir.x + r() * 1.5) * s, (dir.y + 0.35 + r() * 1.2) * s, (dir.z + r() * 1.5) * s], j * 3)
+        born.set([now, 0.35 + Math.random() * 0.6], j * 2)
+      }
+      until = now + 1.1
+      for (const a of ['position', 'vel', 'born']) g.attributes[a].needsUpdate = true
+    },
+    tick(time) { now = time; mat.uniforms.now.value = time; points.visible = time < until },
+    dispose() { g.dispose(); mat.dispose() },
+  }
+}
+
+let embersTex: THREE.CanvasTexture | null = null
+/** what is left inside a burnt hull, seen from above: black with a few beds of coals */
+function embersTexture(): THREE.CanvasTexture {
+  if (embersTex) return embersTex
+  const c = document.createElement('canvas'), S = 64
+  c.width = c.height = S
+  const g = c.getContext('2d')!
+  g.fillStyle = '#000'; g.fillRect(0, 0, S, S)
+  for (let i = 0; i < 46; i++) {
+    const a = i * 2.4, r = Math.sqrt(i / 46) * 23, x = 32 + Math.cos(a) * r, y = 32 + Math.sin(a) * r, s = 1.5 + ((i * 7) % 5)
+    const q = g.createRadialGradient(x, y, 0, x, y, s)
+    q.addColorStop(0, `rgba(255,${120 + ((i * 53) % 100)},70,${0.25 + ((i * 31) % 10) / 14})`); q.addColorStop(1, 'rgba(120,20,0,0)')
+    g.fillStyle = q; g.fillRect(x - s, y - s, s * 2, s * 2)
+  }
+  embersTex = new THREE.CanvasTexture(c)
+  embersTex.colorSpace = THREE.SRGBColorSpace
+  return embersTex
+}
+
+const RING_TOP = [1.285, 1.79, 1.2, 1.7]
+const UP = new THREE.Vector3(0, 1, 0)
+
 /** Builds one of the four vehicles in a player's colour and paint scheme. All geometry is made here; nothing is loaded. */
-export function buildTank(body: number, color: number, paintScheme = 0): TankModel {
+export function buildTank(body: number, color: number, paintScheme = 0, world: TankWorld = {}): TankModel {
   const scheme = Number.isInteger(paintScheme) && paintScheme >= 0 && paintScheme <= 5 ? paintScheme : 0
-  const mats = kit(color, scheme)
-  const paint = mats.paint as THREE.MeshStandardMaterial
-  const fresh = paint.color.clone()
-  const group = new THREE.Group()
-  const v = VEHICLES[body % 4]()
+  const kind = body % 4, low = !!world.low, calm = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches
+  const { mats, dials } = kit(color, scheme, low)
+  const paint = mats.paint as THREE.MeshStandardMaterial, duct = mats.duct as THREE.MeshStandardMaterial, lampMat = mats.lamp as THREE.MeshStandardMaterial, beacon = mats.beacon as THREE.MeshStandardMaterial
+  const tint = new THREE.Color(color), group = new THREE.Group()
+  const v = VEHICLES[kind]()
   const hull = v.hull.build(mats), turret = v.turret.build(mats), gun = v.gun.build(mats)
+  // the gun is built around its own pivot, so it is marked as high up and stays out of the mud
+  gun.traverse(o => { const e = (o as THREE.Mesh).geometry?.attributes.edge; if (e) for (let i = 0; i < e.count; i++) e.setX(i, e.getX(i) * 0.99 + 2) })
   const pivot = new THREE.Group()
   pivot.position.y = 1.8
   pivot.add(gun)
@@ -225,29 +455,84 @@ export function buildTank(body: number, color: number, paintScheme = 0): TankMod
     hull.add(m)
     return m
   })
-  // drawn a little larger than the simulated tank so it reads from across the map
-  const rigid = new THREE.Group()
-  rigid.add(hull, turret)
-  rigid.scale.setScalar(1.35)
-  group.add(rigid)
+  const legs = v.legs.map((l, i) => {
+    const mesh = l.b.build(mats), at = new THREE.Group(), dx = l.foot[0] - l.hip[0], dz = l.foot[2] - l.hip[2], reach = Math.hypot(dx, dz)
+    mesh.position.set(-l.hip[0], -l.hip[1], -l.hip[2])
+    at.position.set(...l.hip)
+    at.add(mesh)
+    hull.add(at)
+    // turning about this axis lifts the foot
+    return { at, foot: l.foot, reach, axis: new THREE.Vector3(-dz / reach, 0, dx / reach), phase: i % 4 === 0 || i % 4 === 3 ? 0 : Math.PI, lift: 0 }
+  })
+  /*
+   * group: where the rules say the tank is
+   *   shift: trails behind a sudden move, so driving is smooth
+   *     frame: turned and tilted to the ground
+   *       rock: suspension, recoil, knocks and engine shake
+   *         hull, turret
+   */
+  const shift = new THREE.Group(), frame = new THREE.Group(), rock = new THREE.Group()
+  frame.scale.setScalar(SCALE)
+  rock.add(hull, turret)
+  frame.add(rock)
+  shift.add(frame)
+  group.add(shift)
 
-  const shieldMat = new THREE.ShaderMaterial({ ...shieldShader, uniforms: { time: { value: 0 }, hit: { value: 0 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide })
-  const shield = new THREE.Mesh(new THREE.SphereGeometry(5.3, 40, 24), shieldMat)
+  // antenna rods bend, so each is a small tube whose rings are moved every frame
+  const RINGS = 6, SIDES = 5, beadGeo = new THREE.SphereGeometry(0.06, 10, 8)
+  const whips = ([[v.hull, hull], [v.turret, turret]] as const).flatMap(([b, on]) => b.whips.map(w => {
+    const g = new THREE.CylinderGeometry(0.012, 0.024, w.h, SIDES, RINGS, true), mesh = new THREE.Mesh(g, mats.steel), bead = new THREE.Mesh(beadGeo, beacon)
+    mesh.position.set(...w.at)
+    mesh.castShadow = true
+    mesh.frustumCulled = false
+    mesh.add(bead)
+    on.add(mesh)
+    return { ...w, on, mesh, bead, rest: (g.attributes.position.array as Float32Array).slice(), x: 0, z: 0, vx: 0, vz: 0 }
+  }))
+  const flick = (x: number, z: number) => { for (const w of whips) { const a = -w.on.rotation.y, c = Math.cos(a), s = Math.sin(a); w.vx += x * c + z * s; w.vz += z * c - x * s } }
+
+  // the lamps' beams, and at night a real light in front
+  const front = v.hull.lights.filter(l => l[1] < 1.5).slice(0, 2)
+  const beams = low ? [] : front.map(l => { const m = beam(); m.position.set(...l); m.rotation.z = -0.1; hull.add(m); return m })
+  let spot: THREE.SpotLight | null = null
+
+  const under = new THREE.Mesh(underGeometry(), new THREE.ShaderMaterial({
+    ...underShader, uniforms: { tint: { value: tint }, turn: { value: 0 }, beat: { value: 0 }, shade: { value: 0.55 }, glow: { value: 1 }, haze: { value: 0 } },
+    transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, side: THREE.DoubleSide,
+  }))
+  under.renderOrder = 1
+  under.frustumCulled = false
+  const underU = under.material.uniforms
+  shift.add(under)
+
+  const shieldMat = new THREE.ShaderMaterial({ ...shieldShader, uniforms: { time: { value: 0 }, since: { value: 9 }, gone: { value: 0 }, strike: { value: new THREE.Vector3(1, 0, 0) } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide })
+  const shield = new THREE.Mesh(hexSphere(), shieldMat)
+  shield.scale.setScalar(5.3)
   shield.position.y = 1.8
   shield.visible = false
   shield.renderOrder = 3
-  group.add(shield)
+  shift.add(shield)
+
+  const sparks = sparkPool(low ? 16 : 56)
+  shift.add(sparks.points)
+
+  // the hole the turret leaves, still hot
+  const pit = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.72, 0.1, 20), new THREE.MeshStandardMaterial({ color: 0x050404, roughness: 1, emissive: 0xff6a1c, emissiveIntensity: 0, emissiveMap: embersTexture() }))
+  pit.position.y = RING_TOP[kind]
+  pit.visible = false
+  hull.add(pit)
 
   // parachute: a gored canopy in the player's colour and white, with rigging
   const chute = new THREE.Group()
   const canopyGeo = new THREE.SphereGeometry(3.4, 24, 8, 0, Math.PI * 2, 0, Math.PI / 2.3)
-  const cp = canopyGeo.attributes.position, cc = new Float32Array(cp.count * 3), pc = new THREE.Color(color)
+  const cp = canopyGeo.attributes.position, cc = new Float32Array(cp.count * 3)
   for (let i = 0; i < cp.count; i++) {
     const a = Math.atan2(cp.getZ(i), cp.getX(i)) + Math.PI, gore = Math.floor((a / (Math.PI * 2)) * 12 - 1e-4) % 2
     // scallop the hem between the lines
     const edge = Math.max(0, 1 - cp.getY(i) / 3.4)
     cp.setY(i, cp.getY(i) + Math.abs(Math.sin(a * 6)) * 0.3 * edge * edge)
-    cc.set(gore ? [pc.r, pc.g, pc.b] : [0.9, 0.87, 0.8], i * 3)
+    cc.set(gore ? [tint.r, tint.g, tint.b] : [0.9, 0.87, 0.8], i * 3)
   }
   canopyGeo.setAttribute('color', new THREE.BufferAttribute(cc, 3))
   canopyGeo.computeVertexNormals()
@@ -264,79 +549,321 @@ export function buildTank(body: number, color: number, paintScheme = 0): TankMod
   lg.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3))
   chute.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0xd8d2c0, transparent: true, opacity: 0.8 })))
   chute.visible = false
-  group.add(chute)
+  shift.add(chute)
 
   const label = labelSprite()
-  group.add(label.sprite)
-  let kick = 0, seed = (color % 97) / 10, wreck = false
+  shift.add(label.sprite)
 
-  return {
+  const seed = (color % 97) / 10
+  let wreck = false, hidden = false, active = false, shieldOn = false, damage = 0
+  // aim: what is asked for, and where the turret has got to
+  let wantHead = 0, wantElev = 45, head = 0, elev = 45, aimed = false
+  // the hull's own direction, which follows the way it drives
+  let nose = 0, wantNose = 0, pace = 0, stride = 0
+  let kick = 0, slide = 0, rx = 0, rz = 0, vrx = 0, vrz = 0, clock = seed, wreckAge = 99, groundAge = 9
+  let puffIn = 0, sparkIn = 2
+  const last = new THREE.Vector3(NaN), underAt = new THREE.Vector3(NaN)
+  const tilt = new THREE.Quaternion(), goal = new THREE.Quaternion(), q = new THREE.Quaternion(), a3 = new THREE.Vector3(), b3 = new THREE.Vector3(), aim3 = new THREE.Vector3()
+  const ground = world.ground ?? null
+  /** height of the land near the tank, measured from the tank's own height */
+  const rise = (x: number, z: number) => (ground ? ground(group.position.x + shift.position.x + x, group.position.z + shift.position.z + z) - group.position.y : 0)
+  const swap = (from: THREE.Object3D, on: boolean) => from.traverse(o => {
+    const m = o as THREE.Mesh, key = m.userData.mat as Mat | undefined
+    if (key && key !== 'paint' && key !== 'duct') m.material = on ? burnt() : mats[key]
+  })
+
+  // a turret that has been blown off flies in a frame of its own, about its middle
+  const loose = new THREE.Group()
+  loose.scale.setScalar(SCALE)
+  const MID = 1.85, tossWay = seed * 2.3 + 0.6, tossFar = 5 + (seed % 1) * 1.6
+  let toss = -1
+  const spinAxis = new THREE.Vector3(-Math.sin(tossWay), 0, Math.cos(tossWay)), restTurn = new THREE.Quaternion()
+  function placeLoose(): void {
+    const x = Math.cos(tossWay) * tossFar, z = Math.sin(tossWay) * tossFar, floor = rise(x, z) + 0.62
+    const p = tossPath(toss, 1.85 * SCALE, floor)
+    loose.position.set(x * p.along, p.y, z * p.along)
+    // two turns in the air, then it settles leaning on its gun, at the slope of the ground
+    const e = 0.8, n = a3.set(rise(x - e, z) - rise(x + e, z), e * 2, rise(x, z - e) - rise(x, z + e)).normalize()
+    restTurn.setFromUnitVectors(UP, n).multiply(q.setFromAxisAngle(spinAxis, 0.42)).multiply(goal.setFromAxisAngle(UP, -tossWay * 1.7))
+    const left = Math.max(0, 1 - toss / 1.72)
+    loose.quaternion.setFromAxisAngle(spinAxis, -left * left * 13).multiply(restTurn)
+    if (p.done) toss = 99
+  }
+
+  const model: TankModel = {
     group, body, color, paint: paintScheme,
     setAim(heading, elevation) {
       if (wreck) return
-      turret.rotation.y = -heading
-      pivot.rotation.z = elevation * DEG
+      wantHead = heading; wantElev = elevation
+      if (!aimed) { aimed = true; head = nose = wantNose = heading; elev = elevation }
     },
     setShield(on) {
-      if (on && shield.visible) shieldMat.uniforms.hit.value = 1
-      shield.visible = on
+      if (on === shieldOn) return
+      shieldOn = on
+      if (on) { shieldMat.uniforms.gone.value = 0; shieldMat.uniforms.since.value = 9; shield.visible = !wreck }
     },
     setChute(on) { chute.visible = on },
-    setLabel(name, hp, sh, active) { label.draw(name, hp, sh, color, active) },
-    setHidden(on) { label.sprite.visible = !on && !wreck },
-    recoil() { kick = 1 },
-    setDamage(level) { if (!wreck) paint.color.copy(fresh).lerp(new THREE.Color(0x1c1814), Math.min(0.75, level * 0.8)) },
-    setWreck(on) {
+    setLabel(name, hp, sh, on) { active = on; label.draw(name, hp, sh, color, on) },
+    setHidden(on) { hidden = on; label.sprite.visible = !on && !wreck },
+    recoil() {
+      kick = 1
+      // the shell has already left along the true aim, so the gun is brought there at once
+      head = wantHead; elev = wantElev
+      const c = Math.cos(turret.rotation.y), s = Math.sin(turret.rotation.y), k = calm ? 0.35 : 1
+      vrz += c * 1.35 * k; vrx += s * 1.35 * k
+      slide = 0.26 * k
+      flick(-3.5, 0)
+    },
+    hit(from, dmg, shielded) {
+      const p = group.position
+      a3.set(from.x - p.x, from.y - p.y - 1.8, from.z - p.z)
+      if (a3.lengthSq() < 0.01) a3.set(0, 1, 0)
+      a3.normalize()
+      if (shield.visible || shielded) {
+        ;(shieldMat.uniforms.strike.value as THREE.Vector3).copy(a3)
+        shieldMat.uniforms.since.value = 0
+      }
+      const hard = Math.min(1, 0.25 + dmg / 45) * (shielded ? 0.4 : 1) * (calm ? 0.3 : 1)
+      // pushed away from the blast: the top leans over and the springs bring it back
+      b3.copy(a3).setY(0).applyQuaternion(q.copy(frame.quaternion).invert())
+      vrz += b3.x * 2.4 * hard; vrx -= b3.z * 2.4 * hard
+      flick(-b3.x * 5 * hard, -b3.z * 5 * hard)
+      if (!shielded) sparks.emit(b3.copy(a3).multiplyScalar(1.9).setY(Math.max(0.8, a3.y * 2 + 2)), a3, 10 + dmg, 7)
+    },
+    setDamage(level) {
+      if (wreck) return
+      damage = Number.isFinite(level) ? Math.min(1, Math.max(0, level)) : 0
+      dials.uHurt.value = damage
+      dials.uWear.value = Math.max(dials.uWear.value, (scheme === 5 ? 0.1 : 0.45) + damage * 0.5)
+      if (low) paint.color.setScalar(1).lerp(b3Color, damage * 0.7)
+    },
+    setWreck(on, blown = false) {
       if (on === wreck) return
       wreck = on
-      label.sprite.visible = !on
+      label.sprite.visible = !on && !hidden
       shield.visible = false
+      shieldOn = false
       chute.visible = false
+      pit.visible = on
+      swap(hull, on); swap(turret, on)
+      for (const w of whips) { w.mesh.material = on ? burnt() : mats.steel; w.bead.visible = !on }
       if (on) {
-        paint.color.set(0x15120f)
-        pivot.rotation.z = -0.12
-        turret.rotation.y += 0.7
-        turret.rotation.z = 0.09
-        rigid.rotation.set(0.07, 0, -0.1)
-        rigid.position.y = -0.25
+        dials.uHurt.value = 1.25
+        dials.uHeat.value = blown ? 1 : 0.2
+        paint.color.setHex(low ? 0x1c1714 : 0xb8aea6); duct.color.copy(paint.color)
+        wreckAge = blown ? 0 : 99
+        toss = blown ? 0 : 99
+        pivot.rotation.z = -0.1
+        turret.rotation.set(0, 0, 0)
+        turret.position.set(0, -MID, 0)
+        loose.add(turret)
+        shift.add(loose)
+        placeLoose()
+        // hatches and springs: whatever is left of the ammunition goes up through the hole
+        if (blown) sparks.emit(b3.set(0, 2.6, 0), UP, 56, 13)
       } else {
-        paint.color.copy(fresh)
-        turret.rotation.z = 0
-        rigid.rotation.set(0, 0, 0)
-        rigid.position.y = 0
+        dials.uHurt.value = 0; dials.uHeat.value = 0
+        paint.color.set(0xffffff); duct.color.copy(paint.color)
+        turret.position.set(0, 0, 0)
+        turret.rotation.set(0, 0, 0)
+        rock.add(turret)
+        shift.remove(loose)
+        rx = rz = vrx = vrz = 0
+        damage = 0
       }
     },
+    smoke(dt) {
+      if (!group.visible || (hidden && !wreck)) return null
+      const stage = damageStage(damage), early = wreck && wreckAge < 6
+      const rate = wreck ? (early ? 9 : 3.2) : stage === 3 ? 4.5 : stage === 2 ? 1.8 : 0
+      puffIn -= dt * rate
+      if (puffIn > 0 || rate === 0) return null
+      puffIn = 0.6 + Math.random() * 0.8
+      const at = v.vents[wreck ? 2 : Math.floor(Math.random() * (stage === 3 ? 2 : 1))]
+      if (wreck) a3.set((Math.random() - 0.5) * 1.3, RING_TOP[kind], (Math.random() - 0.5) * 1.3)
+      else a3.set(...at)
+      rock.localToWorld(a3)
+      return { x: a3.x, y: a3.y, z: a3.z, flame: Math.random() < (wreck ? (early ? 0.8 : 0.35) : stage === 3 ? 0.4 : 0) }
+    },
     update(dt, time) {
-      if (wreck) return
-      kick *= Math.exp(-dt * 5)
-      gun.position.x = -kick * 0.55
-      // the whole machine rocks back on its suspension, then settles
-      const c = Math.cos(turret.rotation.y), s = Math.sin(turret.rotation.y), rock = kick * Math.sin(kick * 9) * 0.035
-      hull.rotation.z = rock * c
-      hull.rotation.x = rock * s
-      if (v.hover) {
-        hull.position.y = turret.position.y = 0.25 + Math.sin(time * 2.2 + seed) * 0.1
-        hull.rotation.z += Math.sin(time * 1.3 + seed) * 0.012
-        for (const f of fans) f.rotation.x = time * 30
-      } else if (body % 4 === 3) {
-        hull.position.y = turret.position.y = Math.sin(time * 1.6 + seed) * 0.03
+      clock += dt
+      const p = group.position, live = !wreck
+      // ---- a sudden step is a drive: let the picture catch up with it
+      if (!(Math.abs(p.x - last.x) + Math.abs(p.z - last.z) < 60)) { shift.position.set(0, 0, 0); groundAge = 9 }
+      else {
+        const dx = p.x - last.x, dy = p.y - last.y, dz = p.z - last.z, far = Math.hypot(dx, dz)
+        if (far > 0.01 && far < 4 && Math.abs(dy) < 4 && live) {
+          shift.position.x -= dx; shift.position.y -= dy; shift.position.z -= dz
+          wantNose = reverseOrForward(nose, Math.atan2(dz, dx))
+          dials.uMud.value = Math.min(1, dials.uMud.value + far * 0.012)
+          flick(-dx * 1.2, -dz * 1.2)
+        } else if (far >= 4) { shift.position.set(0, 0, 0); groundAge = 9 }
       }
+      last.copy(p)
+      const before = shift.position.length(), ease = Math.exp(-dt * 6.5)
+      shift.position.multiplyScalar(ease)
+      const moved = before - shift.position.length()
+      pace += ((dt > 0 ? moved / dt : 0) - pace) * (1 - Math.exp(-dt * 8))
+      stride += moved
+      const rolling = Math.min(1, pace / 5)
+      nose = easeAngle(nose, wantNose, 1 - Math.exp(-dt * (1.5 + rolling * 6)))
+
+      // ---- stand on the ground
+      const c = Math.cos(nose), s = Math.sin(nose), L = 2.7, W = 1.9
+      const f = rise(c * L, s * L), b = rise(-c * L, -s * L), r = rise(-s * W, c * W), l = rise(s * W, -c * W), mid = rise(0, 0)
+      const aloft = mid + shift.position.y < -1.2 || chute.visible
+      const lean = aloft ? 0 : kind === 3 ? 0.4 : kind === 2 ? 0.75 : 1
+      // the slope along the hull and across it, no steeper than it could stand
+      const along = THREE.MathUtils.clamp((f - b) / (2 * L), -0.75, 0.75) * lean, across = THREE.MathUtils.clamp((r - l) / (2 * W), -0.6, 0.6) * lean
+      a3.set(-c * along + s * across, 1, -s * along - c * across).normalize()
+      const list = live && damageStage(damage) === 3 ? 0.085 : wreck ? 0.11 : 0
+      goal.setFromUnitVectors(UP, a3).multiply(q.setFromAxisAngle(UP, -nose)).multiply(q.setFromAxisAngle(b3.set(1, 0, 0), list))
+      if (wreck) goal.multiply(q.setFromAxisAngle(b3.set(0, 0, 1), 0.06))
+      if (groundAge > 8) tilt.copy(goal); else tilt.slerp(goal, 1 - Math.exp(-dt * 9))
+      frame.quaternion.copy(tilt)
+      const sit = aloft ? 0 : THREE.MathUtils.clamp((f + b + r + l) / 4 - mid, -0.5, 0.5)
+      const y = sit - (wreck ? (kind === 3 ? 0.85 : kind === 2 ? 0.45 : 0.22) : 0)
+      frame.position.y += (y - frame.position.y) * (groundAge > 8 ? 1 : 1 - Math.exp(-dt * 9))
+
+      // ---- springs: recoil, knocks, engine
+      const steps = dt > 0.02 ? 2 : 1, h = dt / steps
+      for (let i = 0; i < steps; i++) {
+        vrx += (-95 * rx - 7.5 * vrx) * h; vrz += (-95 * rz - 7.5 * vrz) * h
+        rx += vrx * h; rz += vrz * h
+      }
+      kick *= Math.exp(-dt * 3.4)
+      slide *= Math.exp(-dt * 5)
+      const hum = live && !calm && kind !== 2 ? 0.0035 + rolling * 0.007 : 0
+      rock.rotation.set(THREE.MathUtils.clamp(rx, -0.3, 0.3) + Math.sin(clock * 61) * hum, 0, THREE.MathUtils.clamp(rz, -0.3, 0.3) + Math.sin(clock * 47 + 1) * hum * 0.8 + rolling * 0.02)
+      rock.position.set(-Math.cos(turret.rotation.y) * slide, Math.sin(clock * 53) * hum * 1.4, Math.sin(turret.rotation.y) * slide)
+      if (live && kind === 2) {
+        rock.position.y += 0.25 + Math.sin(time * 2.2 + seed) * 0.1
+        rock.rotation.z += Math.sin(time * 1.3 + seed) * 0.012
+        for (const fan of fans) fan.rotation.x = time * 30
+      } else if (live && kind === 3) rock.position.y += Math.sin(time * 1.6 + seed) * 0.03 + Math.abs(Math.sin(stride * 1.5)) * 0.08 * rolling
+
+      // ---- a walker puts each foot where the ground is
+      for (const g of legs) {
+        a3.set(g.foot[0], 0, g.foot[2]).multiplyScalar(SCALE).applyQuaternion(frame.quaternion)
+        const want = aloft ? -0.4 : THREE.MathUtils.clamp((rise(a3.x, a3.z) - a3.y - frame.position.y) / SCALE - rock.position.y, -0.75, 0.9)
+        const swing = stride * 1.5 + g.phase, up = Math.max(0, Math.sin(swing)) * 0.5 * rolling
+        g.lift += (want - g.lift) * (1 - Math.exp(-dt * 12))
+        g.at.quaternion.setFromAxisAngle(g.axis, Math.asin(THREE.MathUtils.clamp((g.lift + up) / g.reach, -0.8, 0.8))).multiply(q.setFromAxisAngle(UP, Math.cos(swing) * 0.22 * rolling))
+      }
+
+      // ---- turret and gun ease to the aim, which is a direction in the world however the hull stands
+      if (live) {
+        head = easeAngle(head, wantHead, 1 - Math.exp(-dt * 11))
+        elev += (wantElev - elev) * (1 - Math.exp(-dt * 10))
+        const ce = Math.cos(elev * DEG)
+        aim3.set(Math.cos(head) * ce, Math.sin(elev * DEG), Math.sin(head) * ce).applyQuaternion(q.copy(frame.quaternion).invert())
+        turret.rotation.y = -Math.atan2(aim3.z, aim3.x)
+        pivot.rotation.z = Math.asin(THREE.MathUtils.clamp(aim3.y, -1, 1))
+      } else if (toss >= 0) {
+        if (toss < 99) toss += dt
+        placeLoose()
+      }
+      gun.position.x = -Math.min(1, kick * 1.15) * (kind === 3 ? 0.3 : 0.75)
+
+      // ---- antennas
+      const wind = world.wind?.() ?? { x: 2, z: 1 }
+      for (const w of whips) {
+        const turn = nose - (w.on === turret && live ? turret.rotation.y : 0), tc = Math.cos(turn), ts = Math.sin(turn), gust = 0.012 * w.h * (1 + 0.6 * Math.sin(time * 1.7 + w.at[2] * 5))
+        const wx = (wind.x * tc + wind.z * ts) * gust, wz = (wind.z * tc - wind.x * ts) * gust
+        for (let i = 0; i < steps; i++) {
+          w.vx += (-120 * (w.x - wx) - 3.2 * w.vx + (calm ? 0 : Math.sin(clock * 29 + w.h) * rolling * 14)) * h
+          w.vz += (-120 * (w.z - wz) - 3.2 * w.vz + (calm ? 0 : Math.cos(clock * 23) * rolling * 14)) * h
+          w.x = THREE.MathUtils.clamp(w.x + w.vx * h, -w.h * 0.6, w.h * 0.6); w.z = THREE.MathUtils.clamp(w.z + w.vz * h, -w.h * 0.6, w.h * 0.6)
+        }
+        const at = w.mesh.geometry.attributes.position
+        const slack = wreck ? 0.5 : 0
+        for (let i = 0; i < at.count; i++) {
+          const u = w.rest[i * 3 + 1] / w.h + 0.5, uu = u * u
+          at.setXYZ(i, w.rest[i * 3] - w.lean * w.h * u + (w.x + slack) * uu, u * w.h - (Math.abs(w.x) + Math.abs(w.z) + slack) * 0.3 * uu, w.rest[i * 3 + 2] + (w.z + slack * 0.5) * uu)
+        }
+        at.needsUpdate = true
+        w.bead.position.set(-w.lean * w.h + w.x, w.h, w.z)
+      }
+
+      // ---- lamps
+      const night = !!world.night?.(), on = live && !hidden && (night || !!world.dim?.())
+      const lampGoal = on ? 9 : live ? 0.7 : 0
+      lampMat.emissiveIntensity += (lampGoal - lampMat.emissiveIntensity) * Math.min(1, dt * 4)
+      if (on) beamLevel.value = night ? 0.2 : 0.1
+      for (const m of beams) m.visible = on
+      if (night && !low && !spot) {
+        spot = new THREE.SpotLight(0xfff0cf, 0, 70, 0.5, 0.85, 1.3)
+        spot.position.set(3.1, 1.3, 0)
+        spot.target.position.set(14, 0.2, 0)
+        frame.add(spot, spot.target)
+      } else if (!night && spot) { frame.remove(spot, spot.target); spot.dispose(); spot = null }
+      // dimmed rather than taken away: a change in the number of lights would make every surface compile again
+      if (spot) spot.intensity = live ? 380 : 0
+
+      // ---- presence: a rim in the player's colour and a light on the ground, stronger on its turn
+      const turnGoal = active && live && !hidden ? 1 : 0
+      underU.turn.value += (turnGoal - underU.turn.value) * Math.min(1, dt * 5)
+      underU.beat.value = time
+      underU.glow.value = live && !hidden ? (night ? 0.55 : 1) : 0
+      underU.shade.value = aloft || kind === 2 ? 0.3 : 0.55
+      const fog = (group.parent as THREE.Scene | null)?.fog as THREE.FogExp2 | null | undefined
+      underU.haze.value = fog?.density ?? 0
+      const pulse = turnGoal ? 0.55 + 0.35 * Math.sin(time * 2.6) : 0
+      if (live) dials.uRim.value.copy(tint).multiplyScalar(hidden ? 0 : (night ? 0.2 : 0.22) + pulse * 0.6)
+      else dials.uRim.value.setScalar(0)
+      beacon.emissiveIntensity = hidden ? 1 : 4 + pulse * 4
+      groundAge += dt
+      a3.copy(p).add(shift.position)
+      if (groundAge > 0.5 || !(a3.distanceToSquared(underAt) < 0.003)) {
+        groundAge = 0
+        underAt.copy(a3)
+        const at = under.geometry.attributes.position
+        for (let i = 0; i < at.count; i++) at.setY(i, rise(at.getX(i), at.getZ(i)) - shift.position.y + 0.1)
+        at.needsUpdate = true
+      }
+      under.visible = !(aloft && mid + shift.position.y < -25)
+
+      // ---- shield
       if (shield.visible) {
-        shieldMat.uniforms.time.value = time
-        shieldMat.uniforms.hit.value *= Math.exp(-dt * 4)
+        const u = shieldMat.uniforms
+        u.time.value = time
+        u.since.value += dt
+        if (!shieldOn) { u.gone.value += dt * 1.9; if (u.gone.value >= 1) shield.visible = false }
+      }
+
+      // ---- damage
+      sparks.tick(clock)
+      if (live && !hidden && damageStage(damage) === 3) {
+        sparkIn -= dt
+        if (sparkIn <= 0) {
+          sparkIn = 0.35 + Math.random() * 1.6
+          const at = v.vents[Math.floor(Math.random() * 3)]
+          a3.set(...at); shift.worldToLocal(rock.localToWorld(a3))
+          sparks.emit(a3, b3.set(Math.random() - 0.5, 0.6, Math.random() - 0.5), 4 + Math.random() * 7, 5)
+        }
+      }
+      if (wreck) {
+        const was = wreckAge
+        wreckAge += dt
+        // two more blasts from inside, then it only smoulders
+        for (const [when, n] of [[0.75, 40], [1.9, 28]]) if (was < when && wreckAge >= when) sparks.emit(b3.set(0, 2.4, 0), UP, n, 10)
+        dials.uHeat.value = Math.max(0.2 + 0.05 * Math.sin(time * 5 + seed), dials.uHeat.value * Math.exp(-dt * 0.3))
+        ;(pit.material as THREE.MeshStandardMaterial).emissiveIntensity = (0.25 + dials.uHeat.value * 3) * (0.8 + 0.2 * Math.sin(time * 13))
       }
       if (chute.visible) chute.rotation.z = Math.sin(time * 3) * 0.08
     },
     dispose() {
-      group.traverse(o => (o as THREE.Mesh).geometry?.dispose())
-      mats.paint.dispose(); mats.duct.dispose(); mats.beacon.dispose()
-      shieldMat.dispose()
-      ;(canopy.material as THREE.Material).dispose()
+      group.traverse(o => { const g = (o as THREE.Mesh).geometry; if (g && g !== hexGeo && g !== beamGeo) g.dispose() })
+      for (const m of [mats.paint, mats.duct, mats.beacon, mats.lamp, under.material, shieldMat, pit.material as THREE.Material, canopy.material as THREE.Material]) m.dispose()
+      sparks.dispose()
+      spot?.dispose()
       label.sprite.material.map?.dispose()
       label.sprite.material.dispose()
     },
   }
+  return model
 }
+const b3Color = new THREE.Color(0x1c1814)
 
 export const SHELL_COLOR: Record<ShellKind, number> = {
   slug: 0xffc857, heavy: 0xff9a4a, scatter: 0xffe08a, frag: 0xffe08a, burrower: 0xc9a27a, mud: 0xa9855a, skipper: 0x7df0c4,

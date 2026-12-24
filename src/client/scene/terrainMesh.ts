@@ -3,7 +3,9 @@ import { HALF } from '../../shared/constants'
 import type { Patch } from '../../shared/terrain'
 import type { Terrain } from '../../shared/types'
 import { WATER_Y } from './stage'
-import { surfaceTexture, worldFbm } from './textures'
+import { FIELD_PAD, groundField, type FieldPoint } from './ground/field'
+import { groundMaterial } from './ground/surfaces'
+import { worldFbm } from './textures'
 
 export interface TerrainMesh {
   group: THREE.Group
@@ -15,74 +17,7 @@ export interface TerrainMesh {
   shore(): { x: number; y: number; z: number }[]
 }
 
-const SURFACES = ['grass', 'rock', 'dirt', 'sand', 'snow', 'char'] as const
 const sstep = (a: number, b: number, v: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t) }
-
-let shared: { mat: THREE.MeshStandardMaterial } | null = null
-
-/**
- * One material for all ground: six photographed surfaces blended per vertex, rock projected from
- * three sides so cliffs do not smear, a second large-scale sample to hide tiling, and relief
- * derived from the blended brightness so the surface catches the low sun.
- */
-function groundMaterial(): THREE.MeshStandardMaterial {
-  if (shared) return shared.mat
-  const uniforms: Record<string, { value: THREE.Texture }> = {}
-  const loader = new THREE.TextureLoader()
-  for (const name of SURFACES) {
-    uniforms[name] = { value: surfaceTexture(name) }
-    // a photographed surface replaces the generated one when the project ships it
-    loader.load(`/textures/${name}.jpg`, tex => {
-      tex.wrapS = tex.wrapT = THREE.RepeatWrapping
-      tex.colorSpace = THREE.SRGBColorSpace
-      tex.anisotropy = 8
-      uniforms[name].value = tex
-    }, undefined, () => {})
-  }
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0 })
-  mat.onBeforeCompile = shader => {
-    for (const name of SURFACES) shader.uniforms['t_' + name] = uniforms[name]
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>
-        attribute vec4 wA; attribute vec2 wB;
-        varying vec4 vWA; varying vec2 vWB; varying vec3 vWorldP; varying vec3 vWorldN;`)
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
-        vWA = wA; vWB = wB;
-        vWorldP = (modelMatrix * vec4(transformed, 1.0)).xyz;
-        vWorldN = normalize(mat3(modelMatrix) * objectNormal);`)
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>
-        uniform sampler2D t_grass; uniform sampler2D t_rock; uniform sampler2D t_dirt; uniform sampler2D t_sand; uniform sampler2D t_snow; uniform sampler2D t_char;
-        varying vec4 vWA; varying vec2 vWB; varying vec3 vWorldP; varying vec3 vWorldN;
-        float terrainRelief = 0.5;
-        vec3 twoScale(sampler2D t, vec2 uv) {
-          vec3 near = texture2D(t, uv).rgb;
-          vec3 far = texture2D(t, uv * 0.137 + 0.31).rgb;
-          return near * (0.55 + 0.9 * dot(far, vec3(0.333)) / max(0.08, dot(near + far, vec3(0.1667))));
-        }
-        vec3 perturbByHeight(vec3 pos, vec3 n, vec2 dH) {
-          vec3 sx = dFdx(pos), sy = dFdy(pos);
-          vec3 r1 = cross(sy, n), r2 = cross(n, sx);
-          float det = dot(sx, r1);
-          return normalize(abs(det) * n - sign(det) * (dH.x * r1 + dH.y * r2));
-        }`)
-      .replace('#include <map_fragment>', `
-        vec2 uv = vWorldP.xz * 0.085;
-        vec3 an = abs(normalize(vWorldN));
-        an = pow(an, vec3(4.0)); an /= (an.x + an.y + an.z);
-        vec3 rock = twoScale(t_rock, vWorldP.zy * 0.07) * an.x + twoScale(t_rock, uv * 0.82) * an.y + twoScale(t_rock, vWorldP.xy * 0.07) * an.z;
-        vec3 ground = twoScale(t_grass, uv * 2.3) * vWA.x + rock * vWA.y + twoScale(t_dirt, uv * 1.1) * vWA.z
-          + twoScale(t_sand, uv * 0.9) * vWA.w + twoScale(t_snow, uv * 0.7) * vWB.x + texture2D(t_char, uv * 1.2).rgb * vWB.y;
-        terrainRelief = dot(ground, vec3(0.299, 0.587, 0.114));
-        diffuseColor.rgb *= ground;`)
-      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        normal = perturbByHeight(-vViewPosition, normal, vec2(dFdx(terrainRelief), dFdy(terrainRelief)) * (0.5 + 0.5 * vWA.y));`)
-      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        roughnessFactor = clamp(0.95 - 0.32 * vWB.x - 0.12 * vWA.y, 0.3, 1.0);`)
-  }
-  shared = { mat }
-  return mat
-}
 
 /** The ground: smooth-shaded, textured by height and slope, scorched where dug, with a shore that runs out under the sea. */
 export function createTerrainMesh(initial: Terrain): TerrainMesh {
@@ -107,7 +42,8 @@ export function createTerrainMesh(initial: Terrain): TerrainMesh {
   geo.setAttribute('wB', new THREE.BufferAttribute(wB, 2))
   geo.setIndex(index)
   geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 40, 0), 320)
-  const mesh = new THREE.Mesh(geo, groundMaterial())
+  const material = groundMaterial()
+  const mesh = new THREE.Mesh(geo, material)
   mesh.receiveShadow = true
   mesh.castShadow = true
 
@@ -142,18 +78,35 @@ export function createTerrainMesh(initial: Terrain): TerrainMesh {
   sGeo.setAttribute('wB', new THREE.BufferAttribute(sWB, 2))
   sGeo.setIndex(sIndex)
   sGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 600)
-  const shore = new THREE.Mesh(sGeo, groundMaterial())
+  const shore = new THREE.Mesh(sGeo, material)
   shore.receiveShadow = true
 
   const H = (x: number, z: number) => t.h[Math.min(n - 1, Math.max(0, z)) * n + Math.min(n - 1, Math.max(0, x))]
 
-  const paint = (x0: number, z0: number, x1: number, z1: number) => {
+  /** Notes what was dug or heaped since the last look, and singes a ring around every fresh hole. */
+  const wear = (x0: number, z0: number, x1: number, z1: number) => {
+    const dug: number[] = []
+    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
+      const i = z * n + x, y = t.h[i]
+      if (y < shown[i] - 0.05) { scorch[i] = Math.min(1, scorch[i] + 0.4 + (shown[i] - y) * 0.09); dug.push(i) }
+      else if (y > shown[i] + 0.05) scorch[i] = Math.min(scorch[i], 0.35) + 0.3
+      shown[i] = y
+    }
+    for (const i of dug) {
+      const cx = i % n, cz = (i - cx) / n
+      for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
+        const x = cx + dx, z = cz + dz
+        if (x < 0 || z < 0 || x >= n || z >= n || dx * dx + dz * dz > 5) continue
+        const heat = dx * dx + dz * dz > 2 ? 0.14 : 0.26
+        scorch[z * n + x] = Math.max(scorch[z * n + x], heat)
+      }
+    }
+  }
+
+  const paint = (x0: number, z0: number, x1: number, z1: number, coast = x0 === 0 || z0 === 0 || x1 === n - 1 || z1 === n - 1) => {
     for (let z = z0; z <= z1; z++) {
       for (let x = x0; x <= x1; x++) {
         const i = z * n + x, y = t.h[i]
-        if (y < shown[i] - 0.05) scorch[i] = Math.min(1, scorch[i] + 0.4 + (shown[i] - y) * 0.09)
-        else if (y > shown[i] + 0.05) scorch[i] = Math.min(scorch[i], 0.35) + 0.3
-        shown[i] = y
         const wx = -HALF + x * t.cell, wz = -HALF + z * t.cell
         pos[i * 3] = wx; pos[i * 3 + 1] = y; pos[i * 3 + 2] = wz
         const dx = H(x + 1, z) - H(x - 1, z), dz = H(x, z + 1) - H(x, z - 1)
@@ -165,7 +118,12 @@ export function createTerrainMesh(initial: Terrain): TerrainMesh {
         let grass = 1, rock = 0, dirt = 0, sand = 0, snow = 0, char = 0
         dirt = sstep(0.56, 0.7, n1) * 0.85
         sand = sstep(WATER_Y + 3.4, WATER_Y + 1.0, y + (n2 - 0.5) * 2)
-        rock = sstep(0.1, 0.24, slope + (n2 - 0.5) * 0.07)
+        // turf climbs some faces and slides off others, in tongues wider than a tank; more so where the hills break off at the rim
+        const rim = sstep(0.62, 0.8, Math.max(Math.abs(wx), Math.abs(wz)) / HALF)
+        const hold = worldFbm(wx * 0.045 + 31, wz * 0.045 - 12, 41) - 0.5
+        rock = sstep(0.13, 0.26, slope + (n2 - 0.5) * 0.09 - hold * (0.12 + rim * 1.9) - rim * 0.07)
+        // but nothing grows on a near-vertical face, where the grass picture would only be stretched into strings
+        rock = Math.max(rock, sstep(0.45, 0.68, slope + (n2 - 0.5) * 0.3))
         snow = sstep(50, 60, y + (n1 - 0.5) * 16) * sstep(0.42, 0.2, slope)
         const s = scorch[i]
         char = sstep(0.5, 1, s) * 0.92
@@ -191,12 +149,21 @@ export function createTerrainMesh(initial: Terrain): TerrainMesh {
         col[i * 3] = tone * (1.02 + (n2 - 0.5) * 0.14) * (1 - wet * 0.55)
         col[i * 3 + 1] = tone * (1 - wet * 0.38)
         col[i * 3 + 2] = tone * (0.96 - (n2 - 0.5) * 0.1) * (1 - wet * 0.3)
+        groundField.set(FIELD_PAD + x, FIELD_PAD + z, y, wA[i * 4], s, tone)
       }
     }
     for (const a of ['position', 'normal', 'color', 'wA', 'wB']) geo.attributes[a].needsUpdate = true
+    groundField.texture.needsUpdate = true
+    // the land beyond the square hangs from its edge, so it only moves when the edge does
+    if (!coast) return
 
     for (let k = 0; k < E; k++) {
       const e = edge[k], i = e.i, ey = pos[i * 3 + 1]
+      // where the hills inside stand high over their own edge, the land outside banks up against them in spurs
+      const cx = i % n, cz = (i - cx) / n
+      let high = ey
+      for (let q = 5; q <= 17; q += 3) high = Math.max(high, H(cx - Math.sign(e.dx) * q, cz - Math.sign(e.dz) * q))
+      const spur = Math.min(17, (high - ey) * 0.42) * sstep(0.38, 0.62, worldFbm(pos[i * 3] * 0.034 + 3, pos[i * 3 + 2] * 0.034 - 9, 57))
       for (let r = 0; r < R; r++) {
         const j = k * R + r
         // The land carries on past the playable square as a hillside falling to the sea: the higher the edge, the longer the slope,
@@ -212,7 +179,7 @@ export function createTerrainMesh(initial: Terrain): TerrainMesh {
         const px = ex + e.dx * reach, pz = ez + e.dz * reach
         // down the slope on an easy curve, with humps and ledges that fade out at both ends so the seams stay closed
         const g = Math.min(1, f), ease = g * g * (3 - 2 * g)
-        const lump = ((worldFbm(px * 0.06, pz * 0.06, 31) - 0.5) * 3 + Math.max(0, worldFbm(px * 0.018, pz * 0.018, 77) - 0.42) * 26) * Math.sin(Math.PI * g)
+        const lump = ((worldFbm(px * 0.06, pz * 0.06, 31) - 0.5) * 3 + Math.max(0, worldFbm(px * 0.018, pz * 0.018, 77) - 0.42) * 26) * Math.sin(Math.PI * g) + Math.min(spur, length * 0.19) * sstep(0, 0.24, g) * sstep(0.85, 0.24, g)
         const y = r === 0 ? ey : f <= 1 ? ey + (WATER_Y - 0.2 - ey) * ease + lump : WATER_Y - 0.2 + SEA[r]
         sPos[j * 3] = px; sPos[j * 3 + 1] = y; sPos[j * 3 + 2] = pz
         const under = Math.min(1, Math.max(0, (WATER_Y + 0.4 - y) / 2.5))
@@ -222,7 +189,8 @@ export function createTerrainMesh(initial: Terrain): TerrainMesh {
           sCol.set(col.subarray(i * 3, i * 3 + 3), j * 3)
         } else {
           // rock where the hillside is steep, grass on the gentler upper part, sand along the water
-          const steep = above / Math.max(8, length)
+          const b = j - 1, local = Math.abs(sPos[b * 3 + 1] - y) / Math.max(1, Math.hypot(sPos[b * 3] - px, sPos[b * 3 + 2] - pz))
+          const steep = Math.max(above / Math.max(8, length), local * 0.85)
           const sand = sstep(WATER_Y + 3.2, WATER_Y + 0.8, y + (fine - 0.5) * 2)
           const rock = sstep(0.42, 0.7, steep + (fine - 0.5) * 0.25) * (1 - sand)
           const grass = (1 - sand) * (1 - rock)
@@ -235,6 +203,10 @@ export function createTerrainMesh(initial: Terrain): TerrainMesh {
     }
     for (const a of ['position', 'color', 'wA', 'wB']) sGeo.attributes[a].needsUpdate = true
     sGeo.computeVertexNormals()
+
+    groundField.clearMargin()
+    const point = (j: number): FieldPoint => ({ x: sPos[j * 3], y: sPos[j * 3 + 1], z: sPos[j * 3 + 2], grass: sWA[j * 4] })
+    for (let i = 0; i < sIndex.length; i += 3) groundField.triangle(point(sIndex[i]), point(sIndex[i + 1]), point(sIndex[i + 2]))
   }
 
   const all = () => {
@@ -244,22 +216,37 @@ export function createTerrainMesh(initial: Terrain): TerrainMesh {
   }
   all()
 
+  const shorePoints = () => {
+    const out: { x: number; y: number; z: number }[] = []
+    for (let k = 0; k < E; k++) for (let r = 1; r < R; r++) {
+      const j = (k * R + r) * 3
+      if (RUN[r] <= 1 && sPos[j + 1] > WATER_Y - 0.6) out.push({ x: sPos[j], y: sPos[j + 1], z: sPos[j + 2] })
+    }
+    return out
+  }
+  groundField.shore = shorePoints
+  groundField.singe = cells => {
+    let x0 = n, z0 = n, x1 = -1, z1 = -1
+    for (const c of cells) {
+      const x = c % n, z = (c - x) / n
+      if (scorch[c] >= 0.42) continue
+      scorch[c] = 0.42
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z)
+    }
+    if (x1 >= 0) paint(x0, z0, x1, z1, false)
+  }
+
   const group = new THREE.Group()
   group.add(mesh, shore)
   return {
     group,
     sync: p => {
-      if (!p) return paint(0, 0, n - 1, n - 1)
-      paint(Math.max(0, p.x0 - 2), Math.max(0, p.z0 - 2), Math.min(n - 1, p.x0 + p.w + 1), Math.min(n - 1, p.z0 + p.d + 1))
+      const x0 = p ? Math.max(0, p.x0 - 3) : 0, z0 = p ? Math.max(0, p.z0 - 3) : 0
+      const x1 = p ? Math.min(n - 1, p.x0 + p.w + 2) : n - 1, z1 = p ? Math.min(n - 1, p.z0 + p.d + 2) : n - 1
+      wear(x0, z0, x1, z1)
+      paint(x0, z0, x1, z1)
     },
     rebuild: next => { t = next; all() },
-    shore: () => {
-      const out: { x: number; y: number; z: number }[] = []
-      for (let k = 0; k < E; k++) for (let r = 2; r < R; r++) {
-        const j = (k * R + r) * 3
-        if (RUN[r] < 0.95 && sPos[j + 1] > WATER_Y + 1.1) out.push({ x: sPos[j], y: sPos[j + 1], z: sPos[j + 2] })
-      }
-      return out
-    },
+    shore: shorePoints,
   }
 }

@@ -1,8 +1,8 @@
 import * as THREE from 'three'
 import { antenna, barrel, boltRow, box, Builder, grille, hatch, headlight, machineGun, plan, rbox, rod, slab, smokeBank, torus, trackSet, wheel } from './build'
 
-export interface Vehicle { hull: Builder; turret: Builder; gun: Builder; fans: { b: Builder; at: [number, number, number] }[]; hover: boolean }
-const fresh = (): Vehicle => ({ hull: new Builder(), turret: new Builder(), gun: new Builder(), fans: [], hover: false })
+export interface Vehicle { hull: Builder; turret: Builder; gun: Builder; fans: { b: Builder; at: [number, number, number] }[]; hover: boolean; /** a walker's legs, each turning about its hip */ legs: { b: Builder; hip: [number, number, number]; foot: [number, number, number] }[]; /** where smoke comes out when the hull is holed, and the usual exhausts */ vents: [number, number, number][] }
+const fresh = (): Vehicle => ({ hull: new Builder(), turret: new Builder(), gun: new Builder(), fans: [], hover: false, legs: [], vents: [] })
 
 /** Rows of small armour bricks on a face. */
 function bricks(b: Builder, x: number, y: number, z: number, cols: number, rows: number, along: 'x' | 'z', ry = 0): void {
@@ -40,6 +40,7 @@ function shovel(b: Builder, x: number, y: number, z: number): void {
 
 export function wedge(): Vehicle {
   const v = fresh(), h = v.hull, t = v.turret, g = v.gun
+  v.vents = [[-1.45, 1.35, 0.52], [-1.6, 1.35, -0.5], [0.4, 2.0, 0.3]]
   for (const s of [-1, 1]) {
     trackSet(h, s * 1.32, s, -2.15, 2.2, 6)
     // fender with front and rear mudguards
@@ -138,6 +139,7 @@ export function wedge(): Vehicle {
 export function crawler(): Vehicle {
   const v = fresh(), h = v.hull, t = v.turret, g = v.gun
   const xs = [-1.75, -0.6, 0.65, 1.8]
+  v.vents = [[-2.0, 1.9, 0.1], [2.2, 1.85, 0], [-0.3, 2.6, 0.2]]
   for (const s of [-1, 1]) {
     for (const x of xs) {
       wheel(h, x, 0.56, s * 1.42, 0.56, 0.5, true, s)
@@ -246,6 +248,7 @@ export function crawler(): Vehicle {
 export function hover(): Vehicle {
   const v = fresh(), h = v.hull, t = v.turret, g = v.gun
   v.hover = true
+  v.vents = [[-0.1, 1.35, 1.0], [-0.1, 1.35, -1.0], [-1.0, 1.3, 0]]
   const outline = (rx: number, rz: number, n = 28): [number, number][] => {
     const pts: [number, number][] = []
     for (let i = 0; i < n; i++) {
@@ -332,6 +335,7 @@ export function hover(): Vehicle {
 
 export function walker(): Vehicle {
   const v = fresh(), h = v.hull, t = v.turret, g = v.gun
+  v.vents = [[-1.45, 2.2, 0.4], [-1.45, 2.2, -0.4], [0.3, 1.8, 0.4]]
   // body: an armoured pod slung between the hips
   h.add(slab([[-1.5, 1.0], [-1.2, 0.8], [1.2, 0.8], [1.75, 1.15], [1.6, 1.45], [1.1, 1.68], [-1.5, 1.68]], 1.7, 0.07), 'paint')
   h.add(rbox(1.9, 0.14, 1.3, 0.04), 'steel', -0.1, 0.76, 0)
@@ -364,26 +368,28 @@ export function walker(): Vehicle {
       h.add(rod(0.3, 0.3, 0.36, 'z', 18), 'steel', hip[0], hip[1], hip[2])
       h.add(rod(0.19, 0.19, 0.42, 'z', 14), 'paint', hip[0], hip[1], hip[2])
       for (let i = 0; i < 6; i++) h.add(rod(0.025, 0.025, 0.04, 'z', 6), 'bright', hip[0] + Math.cos(i) * 0.24, hip[1] + Math.sin(i) * 0.24, hip[2] + s * 0.19)
-      h.limb(hip, knee, 0.3, 0.26, 'paint')
-      h.limb([hip[0], hip[1] + 0.12, hip[2]], [knee[0], knee[1] + 0.12, knee[2]], 0.12, 0.3, 'steel')
-      h.add(new THREE.SphereGeometry(0.24, 14, 10), 'steel', knee[0], knee[1], knee[2])
-      h.add(rbox(0.3, 0.34, 0.3, 0.05), 'paint', knee[0] + f * 0.08, knee[1] + 0.1, knee[2] + s * 0.08)
-      h.limb(knee, ankle, 0.22, 0.2, 'paint')
+      const leg = new Builder()
+      v.legs.push({ b: leg, hip, foot: ankle })
+      leg.limb(hip, knee, 0.3, 0.26, 'paint')
+      leg.limb([hip[0], hip[1] + 0.12, hip[2]], [knee[0], knee[1] + 0.12, knee[2]], 0.12, 0.3, 'steel')
+      leg.add(new THREE.SphereGeometry(0.24, 14, 10), 'steel', knee[0], knee[1], knee[2])
+      leg.add(rbox(0.3, 0.34, 0.3, 0.05), 'paint', knee[0] + f * 0.08, knee[1] + 0.1, knee[2] + s * 0.08)
+      leg.limb(knee, ankle, 0.22, 0.2, 'paint')
       // hydraulic ram from thigh to shin
       const a: [number, number, number] = [hip[0] + (knee[0] - hip[0]) * 0.45, hip[1] + (knee[1] - hip[1]) * 0.45 - 0.2, hip[2] + (knee[2] - hip[2]) * 0.45]
       const c: [number, number, number] = [knee[0] + (ankle[0] - knee[0]) * 0.45, knee[1] + (ankle[1] - knee[1]) * 0.45, knee[2] + (ankle[2] - knee[2]) * 0.45 - s * 0.1]
       const mid: [number, number, number] = [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2, (a[2] + c[2]) / 2]
-      h.limb(a, mid, 0.12, 0.12, 'steel', false)
-      h.limb(mid, c, 0.06, 0.06, 'bright', false)
+      leg.limb(a, mid, 0.12, 0.12, 'steel', false)
+      leg.limb(mid, c, 0.06, 0.06, 'bright', false)
       // cable along the shin
-      h.limb([knee[0], knee[1] - 0.2, knee[2] + s * 0.14], [ankle[0], ankle[1] + 0.2, ankle[2] + s * 0.12], 0.035, 0.035, 'rubber', false)
-      h.add(new THREE.SphereGeometry(0.17, 12, 8), 'steel', ankle[0], ankle[1], ankle[2])
-      h.add(rod(0.34, 0.42, 0.16, 'y', 14), 'steel', ankle[0], 0.08, ankle[2])
-      h.add(rod(0.2, 0.3, 0.14, 'y', 12), 'paint', ankle[0], 0.2, ankle[2])
+      leg.limb([knee[0], knee[1] - 0.2, knee[2] + s * 0.14], [ankle[0], ankle[1] + 0.2, ankle[2] + s * 0.12], 0.035, 0.035, 'rubber', false)
+      leg.add(new THREE.SphereGeometry(0.17, 12, 8), 'steel', ankle[0], ankle[1], ankle[2])
+      leg.add(rod(0.34, 0.42, 0.16, 'y', 14), 'steel', ankle[0], 0.08, ankle[2])
+      leg.add(rod(0.2, 0.3, 0.14, 'y', 12), 'paint', ankle[0], 0.2, ankle[2])
       for (let i = 0; i < 3; i++) {
         const d = Math.atan2(s, f) + (i - 1) * 0.8
-        h.add(rbox(0.5, 0.12, 0.2, 0.03), 'steel', ankle[0] + Math.cos(d) * 0.45, 0.07, ankle[2] + Math.sin(d) * 0.45, 0, -d, 0)
-        h.add(rbox(0.12, 0.16, 0.16, 0.02), 'rubber', ankle[0] + Math.cos(d) * 0.72, 0.06, ankle[2] + Math.sin(d) * 0.72, 0, -d, 0)
+        leg.add(rbox(0.5, 0.12, 0.2, 0.03), 'steel', ankle[0] + Math.cos(d) * 0.45, 0.07, ankle[2] + Math.sin(d) * 0.45, 0, -d, 0)
+        leg.add(rbox(0.12, 0.16, 0.16, 0.02), 'rubber', ankle[0] + Math.cos(d) * 0.72, 0.06, ankle[2] + Math.sin(d) * 0.72, 0, -d, 0)
       }
     }
   }

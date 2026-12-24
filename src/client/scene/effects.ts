@@ -2,113 +2,20 @@ import * as THREE from 'three'
 import { HALF } from '../../shared/constants'
 import type { ShellKind, Terrain, Vec3 } from '../../shared/types'
 import { buildDebris, glowTexture, SHELL_COLOR } from './models'
+import { blastWith, rnd, soil, type BlastKit } from './effects/blast'
+import { Clods, Embers } from './effects/grit'
+import { Marks } from './effects/marks'
+import { air, Puffs } from './effects/puffs'
 import { WATER_Y, type Stage } from './stage'
-import { puffTexture } from './textures'
 
-const vertex = /* glsl */ `
-  attribute vec4 misc; attribute vec3 tint;
-  uniform float scale;
-  varying float vAlpha; varying vec3 vTint; varying float vRot; varying float vLife;
-  void main() {
-    vAlpha = misc.y; vTint = tint; vRot = misc.z; vLife = misc.w;
-    vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    gl_PointSize = min(1024.0, misc.x * scale / max(1.0, -mv.z));
-    gl_Position = projectionMatrix * mv;
-  }`
-const fragment = /* glsl */ `
-  uniform sampler2D map; uniform float fire; uniform vec3 sunTint; uniform vec3 shadeTint;
-  varying float vAlpha; varying vec3 vTint; varying float vRot; varying float vLife;
-  void main() {
-    vec2 p = gl_PointCoord - 0.5;
-    float c = cos(vRot), s = sin(vRot);
-    vec4 t = texture2D(map, vec2(c * p.x - s * p.y, s * p.x + c * p.y) + 0.5);
-    float a = t.a * vAlpha;
-    if (a < 0.004) discard;
-    if (fire > 0.5) {
-      // white-hot core cooling through yellow and orange to a dull red
-      vec3 ramp = mix(vec3(0.35, 0.03, 0.0), vec3(1.0, 0.3, 0.04), smoothstep(0.0, 0.45, vLife));
-      ramp = mix(ramp, vec3(1.6, 1.0, 0.45), smoothstep(0.5, 1.0, vLife));
-      gl_FragColor = vec4(ramp * vTint * t.rgb * a * 1.15, a);
-    } else {
-      // lit from above by the sun, shaded underneath, so smoke reads as a volume
-      float lit = clamp(0.5 - p.y * 1.3 + (t.r - 0.8) * 1.2, 0.0, 1.0);
-      gl_FragColor = vec4(vTint * mix(shadeTint, sunTint, lit), a);
-    }
-  }`
-
-/** A fixed pool of textured billboards; old particles are overwritten when it is full. */
-class Particles {
-  points: THREE.Points
-  mat: THREE.ShaderMaterial
-  private pos: Float32Array; private tint: Float32Array; private misc: Float32Array
-  private vel: Float32Array; private life: Float32Array; private span: Float32Array
-  private s0: Float32Array; private s1: Float32Array; private grav: Float32Array; private peak: Float32Array; private spin: Float32Array; private drag: Float32Array
-  private next = 0
-  wind = { x: 0, z: 0 }
-
-  constructor(private max: number, fire: boolean) {
-    const f = (n: number) => new Float32Array(max * n)
-    this.pos = f(3); this.tint = f(3); this.vel = f(3); this.misc = f(4)
-    this.life = f(1); this.span = f(1); this.s0 = f(1); this.s1 = f(1); this.grav = f(1); this.peak = f(1); this.spin = f(1); this.drag = f(1)
-    const g = new THREE.BufferGeometry()
-    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3))
-    g.setAttribute('tint', new THREE.BufferAttribute(this.tint, 3))
-    g.setAttribute('misc', new THREE.BufferAttribute(this.misc, 4))
-    this.mat = new THREE.ShaderMaterial({
-      vertexShader: vertex, fragmentShader: fragment, transparent: true, depthWrite: false,
-      uniforms: { map: { value: puffTexture() }, scale: { value: 800 }, fire: { value: fire ? 1 : 0 }, sunTint: { value: new THREE.Color(1.25, 1.02, 0.8) }, shadeTint: { value: new THREE.Color(0.34, 0.36, 0.46) } },
-      blending: fire ? THREE.CustomBlending : THREE.NormalBlending,
-      blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendEquation: THREE.AddEquation,
-    })
-    this.points = new THREE.Points(g, this.mat)
-    this.points.frustumCulled = false
-    this.points.renderOrder = fire ? 5 : 4
-  }
-
-  /** size grows from s0 to s1 over the particle's life; `air` is how strongly it slows and follows the wind */
-  spawn(x: number, y: number, z: number, vx: number, vy: number, vz: number, c: THREE.Color, s0: number, s1: number, life: number, grav: number, opacity = 1, air = 1.4): void {
-    const i = this.next
-    this.next = (i + 1) % this.max
-    this.pos.set([x, y, z], i * 3)
-    this.vel.set([vx, vy, vz], i * 3)
-    this.tint.set([c.r, c.g, c.b], i * 3)
-    this.s0[i] = s0; this.s1[i] = s1; this.life[i] = life; this.span[i] = life; this.grav[i] = grav; this.peak[i] = opacity; this.drag[i] = air
-    this.spin[i] = (Math.random() - 0.5) * 1.6
-    this.misc.set([s0, 0, Math.random() * 6.283, 1], i * 4)
-  }
-
-  update(dt: number): void {
-    const { pos, vel, misc, life, span } = this
-    for (let i = 0; i < this.max; i++) {
-      if (life[i] <= 0) continue
-      life[i] -= dt
-      const m = i * 4
-      if (life[i] <= 0) { misc[m] = 0; misc[m + 1] = 0; continue }
-      const j = i * 3, air = this.drag[i], d = Math.exp(-dt * air), follow = (1 - d) * Math.min(1, air)
-      vel[j] = vel[j] * d + this.wind.x * follow
-      vel[j + 2] = vel[j + 2] * d + this.wind.z * follow
-      vel[j + 1] = vel[j + 1] * d - this.grav[i] * dt
-      pos[j] += vel[j] * dt; pos[j + 1] += vel[j + 1] * dt; pos[j + 2] += vel[j + 2] * dt
-      const k = life[i] / span[i], age = 1 - k
-      misc[m] = this.s0[i] + (this.s1[i] - this.s0[i]) * (1 - (1 - age) * (1 - age))
-      misc[m + 1] = Math.min(1, age * 12, k * 2.2) * this.peak[i]
-      misc[m + 2] += this.spin[i] * dt
-      misc[m + 3] = k
-    }
-    const a = this.points.geometry.attributes
-    a.position.needsUpdate = a.tint.needsUpdate = a.misc.needsUpdate = true
-  }
-
-  reset(): void { this.life.fill(0); this.misc.fill(0) }
-}
-
-interface Ring { mesh: THREE.Mesh; age: number; span: number; r: number }
-interface Glow { sprite: THREE.Sprite; age: number; span: number; r: number }
+interface Glow { sprite: THREE.Sprite; age: number; span: number; r: number; soft: boolean }
+interface Beam { mesh: THREE.Mesh; age: number }
 interface Chunk { mesh: THREE.Mesh; vel: THREE.Vector3; spin: THREE.Vector3; age: number; smoke: number }
 interface Floater { sprite: THREE.Sprite; age: number }
 interface Bubble { sprite: THREE.Sprite; anchor: THREE.Object3D; age: number }
 const BUBBLE_SECS = 3
-interface Vent { x: number; y: number; z: number; r: number; left: number; total: number }
+interface Vent { x: number; z: number; r: number; left: number; total: number; dark: number; next: number }
+interface Fire { x: number; y: number; z: number; from: number }
 
 export interface Effects {
   blast(pos: Vec3, r: number, kind: ShellKind): void
@@ -133,22 +40,68 @@ export interface Effects {
   clear(): void
 }
 
-const rnd = (a: number, b: number) => a + Math.random() * (b - a)
 const col = new THREE.Color()
 const WHITE = new THREE.Color(1, 1, 1)
 
+let starTex: THREE.Texture | null = null
+/** A hot point with a few uneven rays: the first instant of a blast. */
+function starTexture(): THREE.Texture {
+  if (starTex) return starTex
+  const size = 256, c = document.createElement('canvas')
+  c.width = c.height = size
+  const g = c.getContext('2d')!, m = size / 2
+  g.globalCompositeOperation = 'lighter'
+  g.translate(m, m)
+  for (let i = 0; i < 22; i++) {
+    const a = (i / 22) * Math.PI * 2 + Math.sin(i * 7.3) * 0.14, len = m * (0.42 + 0.55 * Math.abs(Math.sin(i * 12.9 + 1.7))), w = 0.028 + 0.035 * Math.abs(Math.sin(i * 4.1))
+    const grad = g.createRadialGradient(0, 0, 0, 0, 0, len)
+    grad.addColorStop(0, 'rgba(255,255,255,.75)')
+    grad.addColorStop(1, 'rgba(255,255,255,0)')
+    g.fillStyle = grad
+    g.beginPath()
+    g.moveTo(0, 0)
+    g.lineTo(Math.cos(a - w) * len, Math.sin(a - w) * len)
+    g.lineTo(Math.cos(a + w) * len, Math.sin(a + w) * len)
+    g.fill()
+  }
+  const core = g.createRadialGradient(0, 0, 0, 0, 0, m * 0.5)
+  core.addColorStop(0, 'rgba(255,255,255,1)')
+  core.addColorStop(0.45, 'rgba(255,255,255,.85)')
+  core.addColorStop(1, 'rgba(255,255,255,0)')
+  g.fillStyle = core
+  g.fillRect(-m, -m, size, size)
+  starTex = new THREE.CanvasTexture(c)
+  return starTex
+}
+
 export function createEffects(stage: Stage, ground: (x: number, z: number) => number): Effects {
-  const scene = stage.scene
-  const fire = new Particles(stage.low ? 1800 : 4500, true), smoke = new Particles(stage.low ? 1400 : 3500, false)
-  scene.add(smoke.points, fire.points)
-  const rings: Ring[] = [], glows: Glow[] = [], chunks: Chunk[] = [], floaters: Floater[] = [], vents: Vent[] = []
+  const scene = stage.scene, low = stage.low
+  const still = matchMedia('(prefers-reduced-motion: reduce)')
+  // the sea can rise late in a round; its mesh is the one truth about where it stands
+  let water: THREE.Object3D | null = null
+  const sea = () => {
+    water ??= scene.children.find(o => ((o as THREE.Mesh).geometry as THREE.PlaneGeometry | undefined)?.parameters?.width === 8000) ?? null
+    return water ? water.position.y : WATER_Y
+  }
+  const sun = () => scene.children.find(o => (o as THREE.DirectionalLight).isDirectionalLight) as THREE.DirectionalLight | undefined
+
+  const puffs = new Puffs(low ? 420 : 1000, ground), embers = new Embers(low ? 260 : 800, (x, z) => Math.max(ground(x, z), sea()))
+  const clods = new Clods(low ? 90 : 260, ground, (p, age) => {
+    if (Math.random() < 0.55) puffs.add({ x: p.x, y: p.y, z: p.z, vy: 0.6, s0: 0.35, s1: rnd(0.8, 1.5), life: rnd(0.8, 1.7), heat: 1.05 - age * 0.5, cool: 0.3, soot: 0.85, c: col.setScalar(rnd(0.06, 0.14)), op: 0.75, grav: -0.5 })
+  })
+  const marks = new Marks(ground, low)
+  scene.add(marks.group, clods.mesh, puffs.mesh, embers.mesh)
+  const glows: Glow[] = [], beams: Beam[] = [], chunks: Chunk[] = [], floaters: Floater[] = [], vents: Vent[] = []
+  let later: { at: number; fn: () => void }[] = []
   // lights are kept in the scene at zero strength so adding a blast never recompiles shaders
-  const lights = [0, 1, 2].map(() => { const l = new THREE.PointLight(0xffa060, 0, 200, 1.6); scene.add(l); return l })
-  let nextLight = 0
-  const ringGeo = new THREE.RingGeometry(0.7, 1, 64).rotateX(-Math.PI / 2)
-  let fires: Vec3[] = []
+  const lights = [0, 1, 2].map(() => { const l = new THREE.PointLight(0xffa060, 0, 200, 1.6); scene.add(l); return { l, flash: 0, fire: 0, linger: 1 } })
+  let nextLight = 0, clock = 0
+  let fires: Fire[] = []
+  const known = new Map<number, number>()
   let wind: Vec3 = { x: 0, y: 0, z: 0 }
-  const size = new THREE.Vector2()
+  let lastBlast = { x: 0, z: 0, at: -10 }
+  const trail = { a: new THREE.Vector3(), b: new THREE.Vector3(), at: -10 }
+  const beamGeo = new THREE.CylinderGeometry(1, 1, 1, 10, 1, true).translate(0, 0.5, 0)
   const bubbles: Bubble[] = []
   function dropBubble(i: number): void {
     const s = bubbles[i].sprite
@@ -156,141 +109,97 @@ export function createEffects(stage: Stage, ground: (x: number, z: number) => nu
     bubbles.splice(i, 1)
   }
 
-  const TINT: Partial<Record<ShellKind, number>> = { quake: 0xb890ff, lance: 0x8ff5e6, sunfall: 0xfff4d8, skipper: 0xa8ffd9, roller: 0xbfe0ff, airburst: 0xe2c6ff }
-
-  function fireball(p: Vec3, r: number, tint: THREE.Color, scale = 1): void {
-    const n = Math.min(stage.low ? 60 : 150, Math.round(14 + r * 7 * scale))
-    for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2, up = Math.random(), d = Math.random() * r * 0.45
-      const sp = rnd(0.3, 1) * r * 1.5
-      fire.spawn(p.x + Math.cos(a) * d, p.y + up * r * 0.3, p.z + Math.sin(a) * d, Math.cos(a) * sp * (1 - up * 0.6), up * sp * 0.9 + r * 0.25, Math.sin(a) * sp * (1 - up * 0.6),
-        tint, r * rnd(0.25, 0.5), r * rnd(0.7, 1.25), rnd(0.35, 0.9) + r * 0.012, -r * 0.35, rnd(0.55, 0.95), 2.6)
+  function flash(p: Vec3, r: number, color: number, span: number): void {
+    const add = (map: THREE.Texture, gain: number, size: number, life: number, soft: boolean) => {
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map, color: new THREE.Color(color).multiplyScalar(gain), blending: THREE.AdditiveBlending, depthWrite: false, depthTest: soft, transparent: true, fog: false, rotation: Math.random() * 6.28 }))
+      sprite.position.set(p.x, p.y + r * 0.12, p.z)
+      sprite.renderOrder = 7
+      scene.add(sprite)
+      glows.push({ sprite, age: 0, span: life, r: size, soft })
     }
+    add(starTexture(), 5, r * 2.1, span, false)
+    add(glowTexture(), 0.55, r * 3, span * 2.6, true)
   }
-  function smokeCloud(p: Vec3, r: number, shade: number, n: number, rise = 1): void {
-    for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2, d = Math.random() * r * 0.6
-      col.setScalar(shade * rnd(0.7, 1.15))
-      smoke.spawn(p.x + Math.cos(a) * d, p.y + rnd(0.2, r * 0.4), p.z + Math.sin(a) * d, Math.cos(a) * rnd(0.5, r * 0.5), rnd(1.5, 4 + r * 0.35) * rise, Math.sin(a) * rnd(0.5, r * 0.5),
-        col, r * rnd(0.3, 0.55), r * rnd(1.0, 1.9), rnd(2.2, 4.8), -0.6, rnd(0.45, 0.8), 0.9)
-    }
+  function light(p: Vec3, r: number, color: number, power: number, linger: number): void {
+    const s = lights[nextLight++ % lights.length]
+    s.l.color.set(color)
+    s.l.position.set(p.x, p.y + r * 0.7 + 2.5, p.z)
+    s.flash = 190 * r * power
+    s.fire = 62 * r * power
+    s.linger = linger
+    s.l.intensity = s.flash + s.fire
+    s.l.distance = r * 9 + 45
   }
-  function sparks(p: Vec3, r: number, tint: THREE.Color, n: number): void {
-    for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2, up = rnd(0.2, 1), sp = rnd(0.5, 1) * (10 + r * 2.4)
-      fire.spawn(p.x, p.y + 0.5, p.z, Math.cos(a) * sp * (1 - up * 0.5), up * sp, Math.sin(a) * sp * (1 - up * 0.5), tint, rnd(0.25, 0.6), 0.1, rnd(0.6, 1.8), 26, 1, 0.5)
-    }
-  }
-  function dirt(p: Vec3, r: number, n: number, wet: boolean): void {
-    for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2, up = rnd(0.45, 1), sp = rnd(0.4, 1) * (8 + r * 1.7)
-      if (wet) col.setRGB(0.82, 0.9, 0.95).multiplyScalar(rnd(0.8, 1.1))
-      else col.setRGB(0.3, 0.22, 0.14).multiplyScalar(rnd(0.6, 1.2))
-      smoke.spawn(p.x + Math.cos(a) * r * 0.2, p.y + 0.3, p.z + Math.sin(a) * r * 0.2, Math.cos(a) * sp * (1 - up * 0.7), up * sp * (wet ? 1.5 : 1.1), Math.sin(a) * sp * (1 - up * 0.7),
-        col, rnd(0.5, 1.3), rnd(1.5, 3.5) + r * 0.08, rnd(0.9, 2.0), 24, wet ? 0.75 : 0.95, 0.45)
-    }
-  }
-  function ring(p: Vec3, r: number, color: number, span: number, opacity: number): void {
-    const mesh = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }))
-    mesh.position.set(p.x, p.y + 0.5, p.z)
-    mesh.userData.peak = opacity
-    scene.add(mesh)
-    rings.push({ mesh, age: 0, span, r })
-  }
-  function glow(p: Vec3, r: number, color: number, span: number): void {
-    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false }))
-    sprite.position.set(p.x, p.y + r * 0.2, p.z)
-    scene.add(sprite)
-    glows.push({ sprite, age: 0, span, r })
-  }
-  function light(p: Vec3, r: number, color: number): void {
-    const l = lights[nextLight++ % lights.length]
-    l.color.set(color)
-    l.position.set(p.x, p.y + r * 0.6 + 2, p.z)
-    l.intensity = 420 * r
-    l.distance = r * 12 + 40
+  const kit: BlastKit = {
+    puffs, embers, clods, marks, ground, sea, low, flash, light,
+    veil: k => { if (!still.matches) stage.flash(k) },
+    beam(p, dir, length, width, color) {
+      const c = new THREE.Color(color).lerp(WHITE, 0.55)
+      const mesh = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: c.multiplyScalar(6), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }))
+      mesh.position.set(p.x, p.y, p.z)
+      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(dir.x, dir.y, dir.z).normalize())
+      mesh.scale.set(width, length, width)
+      mesh.userData.w = width
+      mesh.renderOrder = 7
+      scene.add(mesh)
+      beams.push({ mesh, age: 0 })
+    },
+    heading(p) {
+      if (clock - trail.at > 0.4 || trail.b.distanceTo(p as THREE.Vector3) > 14) return null
+      const d = trail.b.clone().sub(trail.a)
+      return d.lengthSq() > 1e-4 ? d.normalize() : null
+    },
+    after(seconds, fn) { later.push({ at: clock + seconds, fn }) },
+    column(p, r, seconds, dark) { vents.push({ x: p.x, z: p.z, r, left: seconds, total: seconds, dark, next: 0.25 }) },
   }
 
   const fx: Effects = {
     blast(pos, r, kind) {
-      const wet = pos.y < WATER_Y + 0.6 && ground(pos.x, pos.z) < WATER_Y + 0.4
-      const tintHex = TINT[kind] ?? 0xffffff
-      if (kind === 'mud') {
-        dirt(pos, r, Math.round(40 + r * 5), false)
-        smokeCloud(pos, r * 0.7, 0.42, 10, 0.4)
-        ring(pos, r * 1.2, 0x6a5238, 0.5, 0.35)
-        return
-      }
-      col.set(tintHex)
-      const tint = col.clone()
-      const big = kind === 'sunfall' || r >= 22
-      glow(pos, r * (big ? 6 : 3.2), kind === 'sunfall' ? 0xfff0c8 : tintHex === 0xffffff ? 0xffb060 : tintHex, big ? 0.9 : 0.35)
-      light(pos, r, tintHex === 0xffffff ? 0xffa050 : tintHex)
-      if (wet) {
-        dirt(pos, r, Math.round(60 + r * 6), true)
-        smokeCloud(pos, r * 0.8, 1.5, 14, 0.5)
-        ring({ x: pos.x, y: WATER_Y - 0.3, z: pos.z }, r * 2.4, 0xcfe8f0, 1.3, 0.5)
-        fireball(pos, r * 0.6, tint, 0.4)
-      } else {
-        fireball(pos, r, tint)
-        sparks(pos, r, tint.clone().lerp(WHITE, 0.3), Math.min(stage.low ? 50 : 140, Math.round(r * 7)))
-        dirt(pos, r, Math.min(110, Math.round(20 + r * 5)), false)
-        smokeCloud(pos, r, kind === 'ember' ? 0.16 : 0.3, Math.min(stage.low ? 16 : 40, Math.round(8 + r * 1.6)))
-        ring(pos, r * 2.2, 0xffe2b0, 0.5 + r * 0.01, 0.55)
-        if (r >= 7) vents.push({ x: pos.x, y: ground(pos.x, pos.z), z: pos.z, r, left: 3 + r * 0.22, total: 3 + r * 0.22 })
-      }
-      if (kind === 'quake') {
-        for (let i = 1; i <= 3; i++) ring({ x: pos.x, y: pos.y + i * 0.2, z: pos.z }, r * (1.5 + i * 0.9), 0xb890ff, 0.6 + i * 0.3, 0.5)
-        dirt(pos, r * 1.4, 90, false)
-      }
-      if (kind === 'sunfall') {
-        // a rising column and cap
-        for (let i = 0; i < 6; i++) fireball({ x: pos.x, y: pos.y + i * r * 0.28, z: pos.z }, r * (0.5 + (i === 5 ? 0.5 : 0)), tint, 0.35)
-        smokeCloud({ x: pos.x, y: pos.y + r, z: pos.z }, r * 1.3, 0.38, 30, 2)
-        ring(pos, r * 4, 0xfff0c8, 1.4, 0.7)
-      }
-      if (big) stage.flash(kind === 'sunfall' ? 0.85 : 0.35)
+      blastWith(kit, pos, r, kind)
+      lastBlast = { x: pos.x, z: pos.z, at: clock }
     },
     smoulder(x, y, z, flame) {
-      smokeCloud({ x, y, z }, 0.9, 0.35, 1, 0.2)
-      if (flame) { col.setRGB(1, 0.55, 0.18); fire.spawn(x + rnd(-0.5, 0.5), y, z + rnd(-0.5, 0.5), rnd(-0.4, 0.4), rnd(1.5, 3.5), rnd(-0.4, 0.4), col, rnd(0.6, 1.2), 0.5, rnd(0.4, 0.8), 0, 0.9, 1) }
+      puffs.add({ x, y, z, vx: rnd(-0.3, 0.3), vy: rnd(1.6, 3), vz: rnd(-0.3, 0.3), s0: 0.35, s1: rnd(1.2, 2.1), life: rnd(2, 3.8), c: col.setScalar(rnd(0.05, 0.13)), op: 0.6, grav: -0.35, drag: 0.6, rise: 0.3 })
+      if (flame) puffs.add({ x: x + rnd(-0.4, 0.4), y: y - 0.2, z: z + rnd(-0.4, 0.4), vy: rnd(2, 4), s0: 0.7, s1: 0.45, life: rnd(0.5, 0.85), heat: 1.05, cool: 1.1, soot: 0, grav: -1, stretch: 0.22 })
     },
     pop(pos, color) {
-      col.set(color).lerp(WHITE, 0.4)
-      const tint = col.clone()
-      glow(pos, 14, color, 0.25)
-      fireball(pos, 2.4, tint, 0.8)
-      sparks(pos, 3, tint, 30)
-      smokeCloud(pos, 2.5, 0.75, 6, 0.3)
+      const tint = new THREE.Color(color).lerp(WHITE, 0.15)
+      flash(pos, 3.4, color, 0.12)
+      for (let i = 0; i < (low ? 5 : 10); i++) {
+        const a = Math.random() * 6.283, e = rnd(-0.6, 1), s = rnd(4, 11)
+        puffs.add({ x: pos.x, y: pos.y, z: pos.z, vx: Math.cos(a) * s, vy: e * s, vz: Math.sin(a) * s, s0: 0.5, s1: rnd(1.2, 2.2), life: rnd(0.7, 1.5), heat: 1.1, cool: rnd(0.25, 0.45), soot: 0.7, c: col.setScalar(rnd(0.4, 0.6)), tint, op: 0.7, drag: 2.6 })
+      }
+      for (let i = 0; i < (low ? 12 : 30); i++) {
+        const a = Math.random() * 6.283, s = rnd(6, 20)
+        embers.add(pos.x, pos.y, pos.z, Math.cos(a) * s, rnd(-6, 16), Math.sin(a) * s, rnd(0.08, 0.15), rnd(0.4, 1.2), tint)
+      }
     },
     spark(pos, color) {
-      col.set(color).lerp(WHITE, 0.35)
-      fire.spawn(pos.x + rnd(-0.15, 0.15), pos.y + rnd(-0.15, 0.15), pos.z + rnd(-0.15, 0.15), rnd(-1, 1), rnd(-1, 1), rnd(-1, 1), col, rnd(0.7, 1.1), 0.2, rnd(0.18, 0.42), 0, 0.9, 1)
-      if (Math.random() < 0.55) {
-        col.setScalar(rnd(0.75, 1.0))
-        smoke.spawn(pos.x, pos.y, pos.z, rnd(-0.5, 0.5), rnd(-0.2, 0.8), rnd(-0.5, 0.5), col, 0.6, rnd(2.2, 3.6), rnd(1.4, 2.6), -0.2, 0.3, 0.8)
-      }
+      // where the shell is heading, for blasts that care
+      if (trail.b.distanceToSquared(pos) > 0.01) { if (trail.b.distanceTo(pos) < 14) trail.a.copy(trail.b); else trail.a.copy(pos); trail.b.copy(pos) }
+      trail.at = clock
+      col.set(color)
+      embers.add(pos.x + rnd(-0.12, 0.12), pos.y + rnd(-0.12, 0.12), pos.z + rnd(-0.12, 0.12), rnd(-1.5, 1.5), rnd(-1.5, 1.5), rnd(-1.5, 1.5), rnd(0.22, 0.36), rnd(0.2, 0.45), col, 0.95, 3, 1)
+      if (Math.random() < 0.55) puffs.add({ x: pos.x, y: pos.y, z: pos.z, vx: rnd(-0.4, 0.4), vy: rnd(-0.1, 0.6), vz: rnd(-0.4, 0.4), s0: 0.28, s1: rnd(0.9, 1.6), life: rnd(1.3, 2.4), c: col.setScalar(rnd(0.5, 0.7)), op: 0.4, grav: -0.15, drag: 0.8, rise: 0.12 })
     },
     muzzle(pos, dir) {
-      col.setRGB(1, 0.9, 0.75)
-      const tint = col.clone()
-      glow(pos, 16, 0xffc070, 0.14)
-      light(pos, 3, 0xffb060)
-      for (let i = 0; i < 26; i++) {
-        const s = rnd(8, 44)
-        fire.spawn(pos.x, pos.y, pos.z, dir.x * s + rnd(-5, 5), dir.y * s + rnd(-5, 5), dir.z * s + rnd(-5, 5), tint, rnd(0.8, 1.6), rnd(2, 4.2), rnd(0.1, 0.3), 0, 0.9, 6)
+      flash(pos, 3, 0xffd9a0, 0.09)
+      light(pos, 3.2, 0xffb060, 1, 0.2)
+      const n = low ? 0.5 : 1
+      for (let i = 0; i < 12 * n; i++) {
+        const s = rnd(6, 46)
+        puffs.add({ x: pos.x, y: pos.y, z: pos.z, vx: dir.x * s + rnd(-3, 3), vy: dir.y * s + rnd(-3, 3), vz: dir.z * s + rnd(-3, 3), s0: 0.4, s1: rnd(0.9, 1.7), life: rnd(0.22, 0.5), heat: 1.25, cool: rnd(0.2, 0.42), soot: 0.3, drag: 6, stretch: 0.03 })
       }
-      for (let i = 0; i < 16; i++) {
-        col.setScalar(rnd(0.6, 0.95))
-        const s = rnd(3, 16)
-        smoke.spawn(pos.x + dir.x, pos.y + dir.y, pos.z + dir.z, dir.x * s + rnd(-3, 3), dir.y * s + rnd(-1, 3), dir.z * s + rnd(-3, 3), col, 1.2, rnd(4, 7.5), rnd(1.2, 2.6), -0.5, 0.42, 2.2)
+      for (let i = 0; i < 12 * n; i++) {
+        const s = rnd(3, 19)
+        puffs.add({ x: pos.x + dir.x, y: pos.y + dir.y, z: pos.z + dir.z, vx: dir.x * s + rnd(-2.5, 2.5), vy: dir.y * s + rnd(-1, 2.5), vz: dir.z * s + rnd(-2.5, 2.5), s0: 0.5, s1: rnd(1.7, 3), life: rnd(1.1, 2.4), heat: 0.55, cool: 0.25, c: col.setScalar(rnd(0.35, 0.55)), op: 0.62, grav: -0.5, drag: 2.2 })
       }
+      for (let i = 0; i < 16 * n; i++) { const s = rnd(14, 40); embers.add(pos.x, pos.y, pos.z, dir.x * s + rnd(-6, 6), dir.y * s + rnd(-6, 6), dir.z * s + rnd(-6, 6), rnd(0.06, 0.11), rnd(0.2, 0.6), WHITE) }
       // the blast kicks dust off the ground under the barrel
       const gy = ground(pos.x, pos.z)
-      for (let i = 0; i < 14; i++) {
-        const a = Math.random() * Math.PI * 2
-        col.setRGB(0.55, 0.47, 0.36).multiplyScalar(rnd(0.8, 1.15))
-        smoke.spawn(pos.x - dir.x * 2 + Math.cos(a) * 2, gy + 0.4, pos.z - dir.z * 2 + Math.sin(a) * 2, Math.cos(a) * rnd(4, 11), rnd(0.5, 2), Math.sin(a) * rnd(4, 11), col, 1.2, rnd(4, 6.5), rnd(1, 2), 0, 0.3, 2.4)
+      if (gy > sea()) for (let i = 0; i < 12 * n; i++) {
+        const a = Math.random() * Math.PI * 2, s = rnd(4, 12)
+        puffs.add({ x: pos.x - dir.x * 2 + Math.cos(a) * 1.5, y: gy + 0.3, z: pos.z - dir.z * 2 + Math.sin(a) * 1.5, vx: Math.cos(a) * s, vy: rnd(0.4, 1.8), vz: Math.sin(a) * s, s0: 0.6, s1: rnd(1.7, 2.8), life: rnd(0.9, 2), c: soil(gy, col).lerp(WHITE, 0.25), op: 0.4, drag: 2.4 })
       }
     },
     debris(pos, color) {
@@ -299,13 +208,13 @@ export function createEffects(stage: Stage, ground: (x: number, z: number) => nu
         scene.add(mesh)
         chunks.push({ mesh, vel: new THREE.Vector3(rnd(-16, 16), rnd(14, 36), rnd(-16, 16)), spin: new THREE.Vector3(rnd(-9, 9), rnd(-9, 9), rnd(-9, 9)), age: 0, smoke: rnd(1, 2.6) })
       }
-      vents.push({ x: pos.x, y: pos.y, z: pos.z, r: 9, left: 9, total: 9 })
+      vents.push({ x: pos.x, z: pos.z, r: 7, left: 9, total: 9, dark: 0.05, next: 0.2 })
     },
     splinter(x, y, z) {
-      for (let i = 0; i < 12; i++) {
-        if (i % 3) col.setRGB(0.1, 0.24, 0.08).multiplyScalar(rnd(0.7, 1.3))
-        else col.setRGB(0.26, 0.17, 0.09)
-        smoke.spawn(x + rnd(-1, 1), y + rnd(-2, 2), z + rnd(-1, 1), rnd(-9, 9), rnd(4, 16), rnd(-9, 9), col, rnd(0.5, 1.1), rnd(0.8, 1.8), rnd(0.8, 1.7), 22, 0.95, 0.6)
+      for (let i = 0; i < (low ? 6 : 12); i++) {
+        if (i % 3) col.setRGB(0.06, 0.13, 0.04).multiplyScalar(rnd(0.7, 1.3))
+        else col.setRGB(0.16, 0.1, 0.05)
+        puffs.add({ x: x + rnd(-1, 1), y: y + rnd(-2, 2), z: z + rnd(-1, 1), vx: rnd(-9, 9), vy: rnd(4, 16), vz: rnd(-9, 9), s0: 0.3, s1: rnd(0.4, 0.9), life: rnd(0.8, 1.7), c: col, op: 0.95, grav: 22, drag: 0.6, stretch: 0.04, rag: 1.5 })
       }
     },
     number(pos, text, color) {
@@ -360,52 +269,77 @@ export function createEffects(stage: Stage, ground: (x: number, z: number) => nu
     },
     setFires(cells, t) {
       fires = []
-      if (!t) return
+      if (!t) { known.clear(); marks.fires([]); return }
+      const now = new Set<number>(), fresh = clock - lastBlast.at < 0.6
       for (const list of cells) for (const c of list) {
-        const x = c % t.n, z = (c - x) / t.n
-        fires.push({ x: -HALF + x * t.cell, y: t.h[c], z: -HALF + z * t.cell })
+        if (now.has(c)) continue
+        now.add(c)
+        const gx = c % t.n, x = -HALF + gx * t.cell, z = -HALF + ((c - gx) / t.n) * t.cell
+        // new fire crawls out from where the shell burst; fire that was already there simply burns
+        if (!known.has(c)) known.set(c, fresh ? clock + Math.hypot(x - lastBlast.x, z - lastBlast.z) / 17 : -9)
+        fires.push({ x, y: t.h[c], z, from: known.get(c)! })
       }
+      for (const c of [...known.keys()]) if (!now.has(c)) known.delete(c)
+      marks.fires(fires)
     },
-    setWind(w) { wind = w; smoke.wind.x = w.x * 1.6; smoke.wind.z = w.z * 1.6; fire.wind.x = w.x * 0.6; fire.wind.z = w.z * 0.6 },
+    setWind(w) { wind = w; puffs.wind.x = w.x * 1.6; puffs.wind.z = w.z * 1.6; embers.wind.x = w.x * 1.2; embers.wind.z = w.z * 1.2 },
     shakeFrom(pos, r, camera) {
+      if (still.matches) return 0
       const d = camera.position.distanceTo(new THREE.Vector3(pos.x, pos.y, pos.z))
       return Math.min(2.5, (r * 9) / Math.max(20, d))
     },
     update(dt) {
-      stage.renderer.getDrawingBufferSize(size)
-      const scale = size.y / (2 * Math.tan((stage.camera.fov * Math.PI) / 360))
-      fire.mat.uniforms.scale.value = smoke.mat.uniforms.scale.value = scale
-      fire.update(dt)
-      smoke.update(dt)
-      for (const l of lights) l.intensity *= Math.exp(-dt * 7)
-      for (let i = rings.length - 1; i >= 0; i--) {
-        const f = rings[i]
-        f.age += dt
-        const k = f.age / f.span, m = f.mesh.material as THREE.MeshBasicMaterial
-        if (k >= 1) { scene.remove(f.mesh); m.dispose(); rings.splice(i, 1); continue }
-        f.mesh.scale.setScalar(Math.max(0.01, f.r * (1 - (1 - k) ** 3)))
-        m.opacity = (1 - k) ** 2 * (f.mesh.userData.peak as number)
+      clock += dt
+      air.time.value = clock
+      const star = sun(), fog = scene.fog as THREE.FogExp2
+      if (star) {
+        air.sunDir.value.copy(star.position).normalize()
+        air.sunCol.value.copy(star.color).multiplyScalar(star.intensity * 0.36)
+      }
+      air.fogCol.value.copy(fog.color)
+      {
+        // shade is lit by the whole sky, which is less coloured than the haze at its foot
+        const f = fog.color, grey = f.r * 0.3 + f.g * 0.55 + f.b * 0.15
+        air.skyCol.value.setRGB(f.r + (grey * 0.96 - f.r) * 0.7, f.g + (grey - f.g) * 0.7, f.b + (grey * 1.1 - f.b) * 0.7).multiplyScalar(1.15)
+      }
+      air.fogDen.value = fog.density
+      if (later.length) {
+        const due = later.filter(l => l.at <= clock)
+        if (due.length) { later = later.filter(l => l.at > clock); for (const l of due) l.fn() }
+      }
+      for (const s of lights) {
+        s.flash *= Math.exp(-dt * 13)
+        s.fire *= Math.exp(-dt * 2.6 / Math.max(0.2, s.linger))
+        s.l.intensity = s.flash + s.fire * (0.85 + 0.15 * Math.sin(clock * 37 + s.l.id))
+        if (s.l.intensity < 1) s.l.intensity = 0
       }
       for (let i = glows.length - 1; i >= 0; i--) {
         const f = glows[i]
         f.age += dt
         const k = f.age / f.span
         if (k >= 1) { scene.remove(f.sprite); f.sprite.material.dispose(); glows.splice(i, 1); continue }
-        f.sprite.scale.setScalar(f.r * (0.5 + k * 0.6))
-        f.sprite.material.opacity = (1 - k) ** 2
+        f.sprite.scale.setScalar(f.r * (f.soft ? 0.7 + k * 0.5 : 0.75 + k * 0.45))
+        f.sprite.material.opacity = f.soft ? (1 - k) ** 2 : 1 - k * k
+      }
+      for (let i = beams.length - 1; i >= 0; i--) {
+        const f = beams[i], k = (f.age += dt) / 0.34, m = f.mesh.material as THREE.MeshBasicMaterial
+        if (k >= 1) { scene.remove(f.mesh); m.dispose(); beams.splice(i, 1); continue }
+        f.mesh.scale.x = f.mesh.scale.z = (f.mesh.userData.w as number) * (1 - k) ** 1.5
+        m.opacity = 1 - k
       }
       for (let i = vents.length - 1; i >= 0; i--) {
-        // a crater keeps smoking for a few seconds after the blast
+        // the crater goes on smoking: a column that climbs, leans with the wind and thins out
         const v = vents[i]
         v.left -= dt
         if (v.left <= 0) { vents.splice(i, 1); continue }
-        const k = v.left / v.total
-        if (Math.random() < dt * (4 + v.r * 0.5) * k) {
-          col.setScalar(rnd(0.16, 0.4))
-          smoke.spawn(v.x + rnd(-1, 1) * v.r * 0.3, v.y + 0.5, v.z + rnd(-1, 1) * v.r * 0.3, rnd(-0.6, 0.6), rnd(2.5, 5.5), rnd(-0.6, 0.6), col, v.r * 0.22, v.r * rnd(0.7, 1.2), rnd(3, 5.5), -0.5, 0.5 * k + 0.15, 0.6)
-        }
-        if (k > 0.5 && Math.random() < dt * 10) {
-          fire.spawn(v.x + rnd(-1, 1) * v.r * 0.25, v.y + 0.3, v.z + rnd(-1, 1) * v.r * 0.25, 0, rnd(2, 5), 0, WHITE, v.r * 0.12, v.r * 0.3, rnd(0.3, 0.7), -2, 0.6)
+        const k = v.left / v.total, y = ground(v.x, v.z)
+        if (y < sea()) { vents.splice(i, 1); continue }
+        v.next -= dt
+        if (v.next <= 0) {
+          v.next = rnd(0.1, 0.17) / (0.45 + k * 0.55) * (low ? 1.8 : 1)
+          const w = v.r * 0.16
+          puffs.add({ x: v.x + rnd(-w, w), y: y + v.r * 0.08, z: v.z + rnd(-w, w), vx: rnd(-0.5, 0.5), vy: (4.5 + v.r * 0.35) * rnd(0.8, 1.2), vz: rnd(-0.5, 0.5), s0: v.r * 0.12, s1: v.r * rnd(0.36, 0.56), life: rnd(3.6, 5.6), heat: 0.75 * k, cool: 0.8, c: col.setScalar(v.dark * rnd(0.7, 1.5)), op: 0.35 + 0.5 * k, grav: -0.15, drag: 0.32, rise: 0.25 })
+          if (k > 0.4) for (let j = 0; j < 2; j++) { const u = v.r * 0.34, x = v.x + rnd(-u, u), z = v.z + rnd(-u, u); puffs.add({ x, y: ground(x, z), z, vy: rnd(1.6, 3.8), s0: v.r * rnd(0.05, 0.1), s1: v.r * 0.05, life: rnd(0.4, 0.9), heat: 1, cool: 1.1, soot: 0, grav: -1.5, stretch: 0.24, rise: 0.12, rag: 1.15 }) }
         }
       }
       for (let i = chunks.length - 1; i >= 0; i--) {
@@ -415,11 +349,7 @@ export function createEffects(stage: Stage, ground: (x: number, z: number) => nu
         c.mesh.position.addScaledVector(c.vel, dt)
         c.mesh.rotation.x += c.spin.x * dt; c.mesh.rotation.y += c.spin.y * dt; c.mesh.rotation.z += c.spin.z * dt
         const p = c.mesh.position
-        if (c.age < c.smoke && Math.random() < dt * 30) {
-          col.setScalar(rnd(0.12, 0.3))
-          smoke.spawn(p.x, p.y, p.z, 0, 1, 0, col, 0.7, rnd(2, 3.5), rnd(1, 2), -0.3, 0.5, 1)
-          if (Math.random() < 0.5) fire.spawn(p.x, p.y, p.z, 0, 0.5, 0, WHITE, 0.6, 1.2, 0.25, 0, 0.7)
-        }
+        if (c.age < c.smoke && Math.random() < dt * 30) puffs.add({ x: p.x, y: p.y, z: p.z, vy: 0.8, s0: 0.45, s1: rnd(1.1, 1.9), life: rnd(1, 2), heat: 1.1, cool: 0.35, c: col.setScalar(rnd(0.05, 0.1)), op: 0.8, grav: -0.3 })
         const floor = Math.max(ground(p.x, p.z), WATER_Y - 1.5) + 0.2
         if (p.y < floor) {
           p.y = floor
@@ -446,23 +376,37 @@ export function createEffects(stage: Stage, ground: (x: number, z: number) => nu
         b.sprite.material.opacity = Math.min(1, b.age * 6, (BUBBLE_SECS - b.age) * 2.5)
       }
       if (fires.length) {
-        const count = Math.min(30, Math.ceil(fires.length * dt * 7))
+        const want = Math.min(low ? 45 : 130, fires.length * 3.2) * dt, count = Math.floor(want) + (Math.random() < want % 1 ? 1 : 0)
         for (let i = 0; i < count; i++) {
-          const f = fires[(Math.random() * fires.length) | 0]
-          fire.spawn(f.x + rnd(-1, 1), f.y + 0.4, f.z + rnd(-1, 1), rnd(-0.5, 0.5), rnd(2.5, 6.5), rnd(-0.5, 0.5), WHITE, rnd(1.4, 2.2), rnd(0.5, 1.2), rnd(0.45, 1.0), -2.5, 0.75)
-          if (Math.random() < 0.12) {
-            col.setScalar(rnd(0.1, 0.24))
-            smoke.spawn(f.x, f.y + 2.5, f.z, rnd(-0.4, 0.4), rnd(3, 5), rnd(-0.4, 0.4), col, 1.5, rnd(5, 8), rnd(3, 5), -0.4, 0.4, 0.6)
+          const f = fires[(Math.random() * fires.length) | 0], x = f.x + rnd(-1.1, 1.1), z = f.z + rnd(-1.1, 1.1)
+          if (f.from > clock) continue
+          puffs.add({ x, y: f.y + 0.25, z, vx: rnd(-0.3, 0.3), vy: rnd(2.6, 5.4), vz: rnd(-0.3, 0.3), s0: rnd(0.8, 1.35), s1: rnd(0.5, 0.9), life: rnd(0.5, 1), heat: rnd(0.92, 1.12), cool: 1.3, soot: 0, grav: -2.5, drag: 0.9, stretch: 0.2, rise: 0.12, rag: 1.15 })
+          if (i % 4 === 0) puffs.add({ x, y: f.y + 2.4, z, vx: 0, vy: rnd(3, 5), vz: 0, s0: 0.7, s1: rnd(2, 3.6), life: rnd(2.4, 4), heat: 0.35, cool: 0.4, c: col.setScalar(rnd(0.04, 0.09)), op: 0.5, grav: -0.3, drag: 0.5, rise: 0.4 })
+          if (Math.random() < 0.25) embers.add(x, f.y + 1, z, rnd(-1, 1), rnd(4, 9), rnd(-1, 1), rnd(0.05, 0.09), rnd(0.8, 2), WHITE, 0.85, 1, 0.8)
+        }
+        // an idle light does duty as the fire's
+        const s = lights[nextLight % lights.length]
+        if (s.fire < 60) {
+          let x = 0, y = 0, z = 0, n = 0
+          for (const f of fires) if (f.from <= clock) { x += f.x; y += f.y; z += f.z; n++ }
+          if (n) {
+            s.l.color.set(0xff8a3a)
+            s.l.position.set(x / n, y / n + 5, z / n)
+            s.l.distance = 60
+            s.fire = Math.min(260, 60 + n * 6)
           }
         }
       }
       const force = Math.hypot(wind.x, wind.z)
-      if (force > 0.3 && Math.random() < dt * force * 4) {
+      if (force > 0.3 && Math.random() < dt * force * 3) {
         // dust carried on the wind, so its direction can be read from the land itself
-        col.setRGB(0.85, 0.78, 0.66)
         const x = rnd(-HALF, HALF), z = rnd(-HALF, HALF)
-        smoke.spawn(x, ground(x, z) + rnd(1, 9), z, wind.x * 5, 0.3, wind.z * 5, col, 1.5, rnd(5, 9), rnd(2.5, 4.5), 0, 0.16, 0.3)
+        if (ground(x, z) > sea()) puffs.add({ x, y: ground(x, z) + rnd(1, 9), z, vx: wind.x * 5, vy: 0.3, vz: wind.z * 5, s0: 0.8, s1: rnd(2.5, 4.5), life: rnd(2.5, 4.5), c: col.setRGB(0.6, 0.54, 0.45), op: 0.12, drag: 0.3, rise: 0.8 })
       }
+      puffs.update(dt, stage.camera)
+      embers.update(dt)
+      clods.update(dt)
+      marks.update(dt)
     },
     clear() {
       for (const c of chunks) { scene.remove(c.mesh); c.mesh.geometry.dispose() }
@@ -470,8 +414,14 @@ export function createEffects(stage: Stage, ground: (x: number, z: number) => nu
       while (bubbles.length) dropBubble(0)
       vents.length = 0
       fires = []
-      fire.reset()
-      smoke.reset()
+      known.clear()
+      later = []
+      for (const b of beams.splice(0)) { scene.remove(b.mesh); (b.mesh.material as THREE.Material).dispose() }
+      for (const s of lights) s.flash = s.fire = s.l.intensity = 0
+      puffs.reset()
+      embers.reset()
+      clods.reset()
+      marks.clear()
     },
   }
   return fx

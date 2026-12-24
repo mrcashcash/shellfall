@@ -573,3 +573,6 @@ body.killcam .hud { opacity: 0; }
 .match-speeds { display: inline-flex; gap: 4px; }
 .match-controls button[aria-pressed='true'] { background: var(--amber); color: #1a1410; border-color: transparent; }
 .match-controls select { font: inherit; padding: 8px 10px; border-radius: 10px; background: rgba(0, 0, 0, 0.35); color: inherit; border: 1px solid var(--line); }
+
+/* the results stand to one side, so the winner's tank can be seen beside them */
+@media (min-width: 1100px) { body[data-phase='over'] .panel.over { margin-inline: auto 5vw; } }

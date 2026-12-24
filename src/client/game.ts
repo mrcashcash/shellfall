@@ -5,7 +5,7 @@ import { PALETTE, type Effect } from '../shared/match'
 import { makeRng } from '../shared/rng'
 import { aimDir, muzzle, pull } from '../shared/sim'
 import { applyPatch, flatten, generateTerrain, heightAt, type Patch } from '../shared/terrain'
-import type { Aim, Field, GearId, Struct, Pickup, SimEvent, Tank, Terrain, WeaponId } from '../shared/types'
+import type { Aim, Field, GearId, Pickup, SimEvent, Tank, Terrain, WeaponId } from '../shared/types'
 import { WEAPONS } from '../shared/weapons'
 import { audio } from './audio'
 // many things here are called `t` (a tank), so the dictionary lookup goes by another name
@@ -19,15 +19,22 @@ import { BODY_NAMES, buildShell, buildTank, SHELL_COLOR, type TankModel } from '
 import { createScenery } from './scene/scenery'
 import { buildCrate } from './scene/crate'
 import { createTracks } from './scene/tracks'
+import { createStructures } from './scene/structures'
 import { createStage, WATER_Y } from './scene/stage'
 import { createTerrainMesh } from './scene/terrainMesh'
+import { surveyCanopy } from './scene/show/canopy'
+import { createLens, NAMES, setApartName } from './scene/show/lens'
+import { createGhost, createRibbons } from './scene/show/ribbon'
+import { shotCam } from './scene/show/setting'
+import { pickHero, planShot, SLOW_RATE, type ShotPlan } from './scene/show/shotPlan'
+import { heroTake, sideTake, sweepTake, targetTake, type ShotTake, type Take } from './scene/show/takes'
 import { store } from './store'
 import { attachTouchAim } from './touchAim'
 
 type PathEvent = Extract<SimEvent, { k: 'path' }>
 interface Flying { ev: PathEvent; obj: THREE.Object3D; prev: THREE.Vector3; whistled: boolean }
-interface Playback { events: SimEvent[]; idx: number; time: number; end: number; flying: Flying[]; done: () => void; pickups: Pickup[]; final: boolean; /** a second showing: pictures and sound only, nothing changes */ replay?: boolean; /** shot seconds per real second, for a second showing */ speed?: number; /** a kill cam: the view rides with the shell */ cam?: boolean }
-interface Unit { wreck?: boolean; lamp?: THREE.SpotLight; model: TankModel; fall: { from: number; to: number; age: number; span: number } | null }
+interface Playback { events: SimEvent[]; idx: number; time: number; end: number; flying: Flying[]; done: () => void; pickups: Pickup[]; final: boolean; /** a second showing: pictures and sound only, nothing changes */ replay?: boolean; /** shot seconds per real second, for a second showing */ speed?: number; /** a kill cam: the view rides with the shell */ cam?: boolean; /** how this shot is filmed: the take, and when in the shot's time it starts */ film?: { take: ShotTake; at: number; begun: boolean }; /** the stretch played slowly */ slow?: ShotPlan['slow']; /** real seconds since it began */ real: number }
+interface Unit { wreck?: boolean; model: TankModel; fall: { from: number; to: number; age: number; span: number } | null }
 
 export interface Game {
   /** the local player's aim; the HUD reads and edits this */
@@ -90,6 +97,23 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   attachTouchAim(canvas, { camera: stage.camera, canAct: () => game.canAct() && !game.picking, tank: () => store.myTank()?.pos ?? null, aim: () => game.aim, setAim: c => game.setAim(c) })
   const rig = createCameraRig(stage.camera, canvas, ground)
   const fx = createEffects(stage, ground)
+  const ribbons = createRibbons(stage.scene, stage.low), ghost = createGhost(stage.scene), lens = createLens(stage.scene, stage.camera)
+  const calm = matchMedia('(prefers-reduced-motion: reduce)')
+  /** the ground, or the top of a building where one stands */
+  const built = (x: number, z: number) => {
+    let y = ground(x, z)
+    for (const s of store.view?.structs ?? []) if (Math.abs(s.x - x) < s.w / 2 + 1.5 && Math.abs(s.z - z) < s.d / 2 + 1.5) y = Math.max(y, s.y + s.h)
+    return y
+  }
+  /** what a camera must not be put inside of, trees and all; made afresh for each piece of filming */
+  const survey = () => surveyCanopy(stage.scene, built)
+  /** the openings and closings now being filmed, and the phase the closing was made for */
+  let sweep: Take | null = null, hero: Take | null = null, heroKey = ''
+  /** shots seen since the page was opened, so the camera does not film them all alike */
+  let shotsSeen = 0
+  /** how far the picture is moved aside to make room for a panel, as a part of its width */
+  let aside = 0
+  const endSweep = () => { if (sweep && rig.filming === sweep) rig.film(null); sweep = null }
   // on your own turn the gun turns with the view, so what you look at is what you aim at
   rig.onTurn = yaw => { if (game.canAct()) game.setAim({ heading: yaw + Math.PI }) }
   const trees = createScenery(stage.scene, stage.low)
@@ -108,6 +132,10 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   const tracer = new THREE.PointLight(0xffd9a0, 0, 46, 1.6)
   stage.scene.add(tracer)
   const units = new Map<string, Unit>()
+  // what a tank may know of its surroundings: the ground it stands on, the wind, and whether it is dark
+  const tankWorld = { ground, low: stage.low, night: () => stage.night(), dim: () => stage.night() || stage.sunDir.y < 0.12, wind: () => store.view?.wind ?? { x: 2, z: 1 } }
+  /** where the last shell went off, so a tank that is hit is knocked away from it */
+  let lastBlast = { x: 0, y: 0, z: 0 }
   let link: Link | null = null
   let play: Playback | null = null
   let liveFires: number[][] = []
@@ -149,52 +177,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     }
   }
   // buildings: stone towers and walls that stand until they are shot down
-  const structObjs = new Map<number, THREE.Group>()
-  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x8f897c, roughness: 0.95, metalness: 0.02 })
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1d1b19, roughness: 1 })
-  const unitBox = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0)
-  function buildStruct(b: Struct): THREE.Group {
-    const g = new THREE.Group()
-    const mat = stoneMat.clone()
-    const box = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material = mat) => {
-      const mesh = new THREE.Mesh(unitBox, m)
-      mesh.scale.set(w, h, d)
-      mesh.position.set(x, y, z)
-      mesh.castShadow = mesh.receiveShadow = true
-      g.add(mesh)
-    }
-    box(b.w, b.h, b.d, 0, 0, 0)
-    if (b.kind === 'tower') {
-      // a wider top with teeth, a footing, and slits to look out of
-      box(b.w + 1.2, 1, b.d + 1.2, 0, b.h, 0)
-      box(b.w + 1, 1.6, b.d + 1, 0, 0, 0)
-      for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, -1], [0, 1], [-1, 0], [1, 0]]) box(1.3, 1.3, 1.3, sx * (b.w / 2), b.h + 1, sz * (b.d / 2))
-      for (const side of [-1, 1]) {
-        box(0.7, 2.2, 0.2, 0, b.h * 0.6, side * (b.d / 2 + 0.02), darkMat)
-        box(0.2, 2.2, 0.7, side * (b.w / 2 + 0.02), b.h * 0.6, 0, darkMat)
-      }
-    } else {
-      // a wall with a row of teeth along the top
-      const long = Math.max(b.w, b.d), alongX = b.w >= b.d
-      for (let i = -3; i <= 3; i++) box(alongX ? 1.4 : b.w + 0.2, 1.1, alongX ? b.d + 0.2 : 1.4, alongX ? (i * long) / 7 : 0, b.h, alongX ? 0 : (i * long) / 7)
-    }
-    g.userData.mat = mat
-    g.position.set(b.x, b.y, b.z)
-    return g
-  }
-  function syncStructs(list: Struct[]): void {
-    const keep = new Set(list.map(b => b.id))
-    for (const [id, obj] of structObjs) if (!keep.has(id)) { stage.scene.remove(obj); structObjs.delete(id) }
-    for (const b of list) {
-      let obj = structObjs.get(b.id)
-      // a new round reuses the numbers for buildings somewhere else
-      if (obj && (obj.position.x !== b.x || obj.position.z !== b.z)) { stage.scene.remove(obj); obj = undefined }
-      if (!obj) { obj = buildStruct(b); structObjs.set(b.id, obj); stage.scene.add(obj) }
-      scorch(obj, b.hp / b.max)
-    }
-  }
-  /** a damaged building darkens */
-  const scorch = (obj: THREE.Group, left: number) => (obj.userData.mat as THREE.MeshStandardMaterial).color.setHex(0x8f897c).lerp(new THREE.Color(0x2a2622), Math.min(0.7, (1 - left) * 0.9))
+  const structures = createStructures(stage.scene, ground, stage.low)
 
   // king of the hill: the ground that pays
   const hillMark = new THREE.Mesh(new THREE.RingGeometry(0.93, 1, 72).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.7, 2.6, 1.1), transparent: true, opacity: 0.85, depthWrite: false, depthTest: false }))
@@ -324,21 +307,9 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   window.addEventListener('keydown', e => { if (e.key === 'Escape' && game.picking) { game.picking = null; pickRing.visible = false; store.emit() } })
 
   // the arc of your own last shot, to correct from
-  const trace = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: new THREE.Color(1.6, 1.6, 1.8), dashSize: 1.2, gapSize: 1.4, transparent: true, opacity: 0.55, fog: false }))
-  const traceEnd = new THREE.Mesh(new THREE.RingGeometry(1.1, 1.5, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.6, 1.8), transparent: true, opacity: 0.6, fog: false, depthTest: false }))
-  trace.frustumCulled = false
-  trace.visible = traceEnd.visible = false
-  let hasTrace = false
-  stage.scene.add(trace, traceEnd)
   function keepTrace(events: SimEvent[]): void {
     const path = events.find(e => e.k === 'path')
-    if (!path || path.k !== 'path' || path.pts.length < 6) return
-    trace.geometry.dispose()
-    trace.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(path.pts, 3))
-    trace.computeLineDistances()
-    const n = path.pts.length
-    traceEnd.position.set(path.pts[n - 3], path.pts[n - 2] + 0.4, path.pts[n - 1])
-    hasTrace = true
+    if (path?.k === 'path' && path.pts.length >= 6) ghost.keep(path.pts)
   }
   /** how far the camera is from a point: sound arrives later and duller from far away */
   const heardFrom = (x: number, y: number, z: number) => Math.hypot(stage.camera.position.x - x, stage.camera.position.y - y, stage.camera.position.z - z)
@@ -352,6 +323,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     },
     lookAt(id) {
       const t = store.view?.tanks.find(k => k.id === id)
+      endSweep()
       if (t) { rig.target(t.pos.x, t.pos.y + 2, t.pos.z); rig.frame(42, 0.4) }
     },
     picking: null,
@@ -382,11 +354,12 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     },
     groundAt: (x, y) => { const p = groundUnder(x, y); return p ? { x: p.x, z: p.z } : null },
     patch: p => { land.sync(p); stage.shoreline(land.group) },
-    yaw: () => rig.yaw,
+    yaw: () => rig.bearing(),
     busy: () => !!play,
     canAct: () => store.myTurn() && !fired && !play,
     setAim(change) {
       if (!game.canAct()) return
+      endSweep()
       const a = game.aim
       if (change.heading !== undefined) a.heading = wrap(change.heading)
       if (change.elevation !== undefined) a.elevation = clamp(change.elevation, ELEV_MIN, ELEV_MAX)
@@ -419,6 +392,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       skipped = true
       endReplay()
       rig.follow(null)
+      rig.film(null)
       p.done()
     },
     async handle(e, instant) {
@@ -434,7 +408,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         const t = v.tanks.find(k => k.id === e.id)
         if (!t) return
         const from = t.pos, far = Math.hypot(e.pos.x - from.x, e.pos.z - from.z)
-        if (far < 4) tracks.add(terrain, e.pos.x, e.pos.z, Math.atan2(e.pos.z - from.z, e.pos.x - from.x))
+        if (far < 4) tracks.add(terrain, e.pos.x, e.pos.z, Math.atan2(e.pos.z - from.z, e.pos.x - from.x), units.get(e.id)?.model.body)
         else {
           // a teleport: gone from here in a flash, and there in another
           fx.pop({ x: from.x, y: from.y + 2, z: from.z }, 0x9dfff0)
@@ -465,7 +439,9 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         if (e.shooter === store.you && me && e.aim.weapon !== 'slug') me.ammo[e.aim.weapon] = Math.max(0, me.ammo[e.aim.weapon] - 1)
         if (e.shooter === store.you) keepTrace(e.events)
         skipped = false
-        await run(e.events, e.pickups, !!e.final)
+        const standing = v.tanks.filter(k => k.alive).map(k => ({ id: k.id, x: k.pos.x, z: k.pos.z, hidden: k.id !== store.you && (inSmoke(k.pos.x, k.pos.z) || lostInFog(k.pos.x, k.pos.z)) }))
+        const plan = planShot({ events: e.events, shooter: e.shooter, tanks: standing, auto: shotCam.on(), calm: calm.matches, fog: v.weather === 'fog', final: !!e.final, nth: shotsSeen++ })
+        await run(e.events, e.pickups, !!e.final, plan)
         // by now the server may be a turn ahead; whatever it sent waits its turn behind this, so the match itself is untouched
         const cam = planKillCam({ effect: e, you: store.you, phase: store.view?.phase, tanks: store.view?.tanks ?? [], skipped, hidden: document.hidden, reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches })
         // one second showing at most: the player it knocked out gets the kill cam in place of the round's replay
@@ -498,11 +474,25 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     })
   }
 
-  function run(events: SimEvent[], pickups: Pickup[] = [], final = false): Promise<void> {
+  /** Turns the plan for a shot into a take, falling back to a simpler one where the land is in the way. */
+  function filmFor(events: SimEvent[], plan: ShotPlan): Playback['film'] {
+    const path = events.find(e => e.k === 'path')
+    if (path?.k !== 'path' || plan.view === 'follow') return undefined
+    const secs = (path.pts.length / 3 - 1) * path.dt, solid = survey()
+    const at = plan.target ? tankOf(plan.target)?.pos : undefined
+    const close = at && targetTake(at, path.pts, solid)
+    // the cut comes once the shell is well on its way, and early enough to take in where we are
+    if (close) return { take: close, at: path.t + Math.max(secs * 0.42, secs - 2.4), begun: false }
+    const wide = sideTake(path.pts, solid, stage.camera.position)
+    return wide ? { take: wide, at: path.t + 0.25, begun: false } : undefined
+  }
+
+  function run(events: SimEvent[], pickups: Pickup[] = [], final = false, plan?: ShotPlan): Promise<void> {
     return new Promise(done => {
       let end = 0
       for (const e of events) end = Math.max(end, e.k === 'path' ? e.t + (e.pts.length / 3 - 1) * e.dt : e.t)
-      play = { events, idx: 0, time: 0, end: end + 1, flying: [], done, pickups: [...pickups], final }
+      endSweep()
+      play = { events, idx: 0, time: 0, end: end + (plan?.tail ?? 1), flying: [], done, pickups: [...pickups], final, film: plan && filmFor(events, plan), slow: plan?.slow, real: 0 }
       guide.visible = false
       store.emit()
     })
@@ -527,10 +517,15 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       document.body.classList.add('replay')
       const p = u.model.group.position
       rig.follow(null)
+      rig.cut()
       rig.target(p.x, p.y + 2, p.z, true)
       rig.frame(30, 0.22)
       rig.yaw += 1.9
-      play = { events: shown, idx: 0, time: start, end: death.t + 1.3, flying: [], done: () => { endReplay(); done() }, pickups: [], final: false, replay: true }
+      // from beside the tank, if there is a clear spot; else from wherever this leaves the view
+      const path = events.find(e => e.k === 'path' && e.t <= death.t && e.t + (e.pts.length / 3 - 1) * e.dt >= death.t - 0.3)
+      const take = path?.k === 'path' ? targetTake(p, path.pts, survey(), true) : null
+      if (take) rig.film(take)
+      play = { events: shown, idx: 0, time: start, end: death.t + 1.3, film: take ? { take, at: 0, begun: true } : undefined, flying: [], done: () => { endReplay(); done() }, pickups: [], final: false, replay: true, real: 0 }
     })
   }
   /**
@@ -560,14 +555,18 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       rig.behind(yaw + Math.PI)
       rig.yaw = yaw
       rig.follow(null)
+      rig.cut()
       if (plan.start === 0) {
         const gun = muzzle(from)
         rig.target(gun.x, gun.y, gun.z, true)
         fx.muzzle(gun, aimDir(from.heading, from.elevation))
         units.get(plan.shooter)?.model.recoil()
       } else rig.target(p.x, p.y + 2, p.z, true)
-      rig.frame(36, 0.3)
-      play = { events: plan.events, idx: 0, time: plan.start, end: plan.end, flying: [], done: () => { endReplay(); done() }, pickups: [], final: false, replay: true, speed: plan.speed, cam: true }
+      rig.frame(36, 0.42)
+      // riding with the shell for most of the way, then beside the tank as it comes in
+      const path = plan.events.find(e => e.k === 'path' && e.t + (e.pts.length / 3 - 1) * e.dt >= plan.at - 0.3)
+      const take = path?.k === 'path' ? targetTake(p, path.pts, survey(), true) : null
+      play = { film: take ? { take, at: plan.at - 1.3, begun: false } : undefined, events: plan.events, idx: 0, time: plan.start, end: plan.end, flying: [], done: () => { endReplay(); done() }, pickups: [], final: false, replay: true, speed: plan.speed, cam: true, real: 0 }
     })
   }
   function endReplay(): void {
@@ -595,24 +594,35 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     return store.view?.tanks.find(t => t.id === id)
   }
 
+  /** Shakes the picture for a blast, and for a big one close by makes the lens jump toward it. */
+  function jolt(pos: { x: number; y: number; z: number }, r: number): void {
+    const k = fx.shakeFrom(pos, r, stage.camera)
+    rig.addShake(k)
+    if (k > 1.2) rig.punch((k - 1.2) / 1.3)
+  }
+  function launch(e: PathEvent, whistled: boolean): void {
+    const obj = buildShell(e.kind)
+    obj.position.set(e.pts[0], e.pts[1], e.pts[2])
+    stage.scene.add(obj)
+    ribbons.launch(e.pts, e.dt, SHELL_COLOR[e.kind], play!.time - e.t)
+    play!.flying.push({ ev: e, obj, prev: obj.position.clone(), whistled })
+  }
+
   function onEvent(e: SimEvent): void {
     if (play?.replay) {
-      if (e.k === 'path') {
-        const obj = buildShell(e.kind)
-        obj.position.set(e.pts[0], e.pts[1], e.pts[2])
-        stage.scene.add(obj)
-        play.flying.push({ ev: e, obj, prev: obj.position.clone(), whistled: true })
-      } else if (e.k === 'blast') {
+      if (e.k === 'path') launch(e, true)
+      else if (e.k === 'blast') {
         fx.blast(e.pos, e.r, e.kind)
         audio.blast(e.r, heardFrom(e.pos.x, e.pos.y, e.pos.z), e.kind)
-        rig.addShake(fx.shakeFrom(e.pos, e.r, stage.camera))
+        jolt(e.pos, e.r)
+        play.film?.take.burst(e.pos)
       } else if (e.k === 'death') {
         const u = units.get(e.tank)
         if (u && !tankOf(e.tank)?.decoy) {
           const p = u.model.group.position
           fx.debris({ x: p.x, y: p.y, z: p.z }, u.model.color)
           fx.blast({ x: p.x, y: p.y + 1, z: p.z }, 9, 'heavy')
-          u.model.setWreck(true)
+          u.model.setWreck(true, true)
           u.wreck = true
           audio.blast(14, heardFrom(p.x, p.y, p.z))
           if (play.cam) { rig.follow(null); rig.target(p.x, p.y + 2, p.z) }
@@ -621,18 +631,16 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       return
     }
     switch (e.k) {
-      case 'path': {
-        const obj = buildShell(e.kind)
-        obj.position.set(e.pts[0], e.pts[1], e.pts[2])
-        stage.scene.add(obj)
-        play!.flying.push({ ev: e, obj, prev: obj.position.clone(), whistled: e.kind === 'frag' || e.kind === 'roller' || e.kind === 'lance' })
+      case 'path':
+        launch(e, e.kind === 'frag' || e.kind === 'roller' || e.kind === 'lance')
         break
-      }
       case 'blast':
+        lastBlast = e.pos
         fx.blast(e.pos, e.r, e.kind)
         if (e.pos.y < WATER_Y + 0.6 && ground(e.pos.x, e.pos.z) < WATER_Y + 0.4) audio.splash(heardFrom(e.pos.x, e.pos.y, e.pos.z))
         audio.blast(e.r, heardFrom(e.pos.x, e.pos.y, e.pos.z), e.kind)
-        rig.addShake(fx.shakeFrom(e.pos, e.r, stage.camera))
+        jolt(e.pos, e.r)
+        play?.film?.take.burst(e.pos)
         rig.target(e.pos.x, e.pos.y, e.pos.z)
         break
       case 'terrain':
@@ -641,21 +649,20 @@ export function createGame(canvas: HTMLCanvasElement): Game {
           land.sync(e)
           stage.shoreline(land.group)
           trees.onPatch(e, store.terrain, splinter)
+          tracks.refit(store.terrain)
         }
         break
       case 'struct': {
-        const b = store.view?.structs?.find(k => k.id === e.id), obj = structObjs.get(e.id)
-        if (b && obj) scorch(obj, e.hp / b.max)
+        const b = store.view?.structs?.find(k => k.id === e.id)
+        if (b) structures.damage(e.id, e.hp / b.max)
         break
       }
       case 'collapse': {
-        const obj = structObjs.get(e.id)
-        if (obj) {
-          const at = { x: obj.position.x, y: obj.position.y + 3, z: obj.position.z }
+        const was = structures.collapse(e.id)
+        if (was) {
+          const at = { x: was.x, y: was.y + 3, z: was.z }
           fx.blast(at, 9, 'mud')
           audio.blast(12, heardFrom(at.x, at.y, at.z))
-          stage.scene.remove(obj)
-          structObjs.delete(e.id)
         }
         break
       }
@@ -684,7 +691,8 @@ export function createGame(canvas: HTMLCanvasElement): Game {
           const p = u.model.group.position
           fx.number({ x: p.x, y: p.y, z: p.z }, `-${e.dmg}`, e.tank === store.you ? '#ff6b4a' : '#ffc857')
           u.model.setShield(e.shield > 0)
-          u.model.setDamage(1 - e.hp / 100)
+          u.model.setDamage(1 - e.hp / (t?.max ?? 100))
+          u.model.hit(lastBlast, e.dmg, e.shield > 0)
           audio.hit(heardFrom(p.x, p.y, p.z), e.shield > 0); if (t?.target) audio.targetHit(heardFrom(p.x, p.y, p.z))
         }
         store.emit()
@@ -713,7 +721,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
           fx.blast({ x: p.x, y: p.y + 1, z: p.z }, 9, 'heavy')
           // a real tank leaves a burning wreck; a decoy just goes
           if (t?.decoy) u.model.group.visible = false
-          else { u.model.setWreck(true); u.wreck = true }
+          else { u.model.setWreck(true, true); u.wreck = true }
           if (play?.final) {
             slowLeft = 1.9
             document.body.classList.add('finale')
@@ -738,6 +746,11 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     const p = play
     if (!p) return
     p.time += dt
+    if (p.film && !p.film.begun && p.time >= p.film.at) {
+      p.film.begun = true
+      // a player who has turned the view since the gun went off has chosen their own
+      if (rig.idle() > p.real) rig.film(p.film.take)
+    }
     while (p.idx < p.events.length && p.events[p.idx].t <= p.time) onEvent(p.events[p.idx++])
     for (let i = p.pickups.length - 1; i >= 0; i--) {
       const k = p.pickups[i]
@@ -774,19 +787,25 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         // over the top of its arc: the shell is heard coming down
         f.whistled = true
         const left = (count - 1 - at) * f.ev.dt
-        if (left > 0.7) audio.whistle(left, heardFrom(pts[pts.length - 3], pts[pts.length - 2], pts[pts.length - 1]))
+        const drawn = p.slow && p.time < p.slow.from ? (p.slow.to - p.slow.from) * (1 / SLOW_RATE - 1) : 0
+        if (left > 0.7) audio.whistle(left + drawn, heardFrom(pts[pts.length - 3], pts[pts.length - 2], pts[pts.length - 1]))
       }
       const body = f.obj.userData.body as THREE.Object3D
       if (f.obj.userData.spin) body.rotation.z -= dt * 9
       else if (dir.lengthSq() > 1e-6) body.quaternion.setFromUnitVectors(X, dir.normalize())
+      // its glow never shrinks to nothing, however far off it is seen from
+      const glow = f.obj.children[1]
+      glow.scale.setScalar(Math.max((glow.userData.size ??= glow.scale.x) as number, f.obj.position.distanceTo(stage.camera.position) * 0.07))
       fx.spark(f.obj.position, SHELL_COLOR[f.ev.kind])
       if (f.ev.kind !== 'frag') fx.spark(f.prev, SHELL_COLOR[f.ev.kind])
     }
+    if (p.film && p.flying[0]) p.film.take.shell(p.flying[0].obj.position)
     if (!p.replay) rig.follow(p.flying[0]?.obj ?? null)
     else if (p.cam && p.time < p.end - KILLCAM_TAIL) rig.follow(p.flying[0]?.obj ?? null)
     if (p.idx >= p.events.length && p.flying.length === 0 && p.time >= p.end) {
       play = null
       rig.follow(null)
+      if (p.film && rig.filming === p.film.take) rig.film(null)
       p.done()
     }
   }
@@ -809,7 +828,8 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         u = undefined
       }
       if (!u) {
-        u = { model: buildTank(s.body, s.color, s.paint ?? 0), fall: null }
+        u = { model: buildTank(s.body, s.color, s.paint ?? 0, tankWorld), fall: null }
+        setApartName(u.model.group)
         units.set(s.id, u)
         stage.scene.add(u.model.group)
       }
@@ -825,15 +845,6 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         u.model.setDamage(1 - s.hp / 100)
       }
       if (!(s.id === store.you && store.myTurn())) u.model.setAim(s.heading, s.elevation)
-      // lamps on at night
-      const lit = stage.night() && !stage.low
-      if (lit && !u.lamp) {
-        u.lamp = new THREE.SpotLight(0xfff0cf, 2600, 80, 0.6, 0.7, 1.3)
-        u.lamp.position.set(2.5, 2.6, 0)
-        u.lamp.target.position.set(16, 0, 0)
-        g.add(u.lamp, u.lamp.target)
-      } else if (!lit && u.lamp) { g.remove(u.lamp, u.lamp.target); u.lamp.dispose(); u.lamp = undefined }
-      if (u.lamp) u.lamp.visible = s.alive
       u.model.setLabel(s.name, s.hp, s.shield, s.active)
       // your own tank's name always shows; anyone else in smoke is just a shape in the cloud
       u.model.setHidden(s.id !== store.you && (inSmoke(u.model.group.position.x, u.model.group.position.z) || lostInFog(u.model.group.position.x, u.model.group.position.z)))
@@ -863,8 +874,9 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         for (const t of v.tanks) trees.clearAround(t.pos.x, t.pos.z, 15)
         fx.clear()
         liveFires = []
-        hasTrace = false
-        tracks.clear()
+        ghost.keep(null)
+        ribbons.clear()
+        tracks.clear(); structures.clear()
         embers = []
         seaShown = WATER_Y
         game.picking = null
@@ -879,11 +891,13 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         if (v.prize) setTimeout(() => game.toast(say('game.prize')), 2600)
         rig.spin = 0
         rig.frame(75, 0.5)
+        // a new round opens with a look round the island; touching the aim or the view ends it at once
+        if (store.you && v.phase === 'playing' && !play && !calm.matches && !document.hidden && v.tanks.every(t => !t.shots)) { sweep = sweepTake({ x: 0, y: 12, z: 0 }, 1.9, 3.8); rig.film(sweep) }
       }
       if (!play) { liveFires = v.fires; liveFields = v.fields ?? []; syncCrates(v.crates ?? []); for (const c of v.fires) light(c) }
       syncMines()
       syncFields()
-      if (!play) syncStructs(mode === 'match' ? v.structs ?? [] : [])
+      if (!play) structures.sync(mode === 'match' ? v.structs ?? [] : [])
       hillMark.visible = hillBeam.visible = mode === 'match' && !!v.hill
       if (v.hill) {
         const y = ground(v.hill.x, v.hill.z)
@@ -935,24 +949,43 @@ export function createGame(canvas: HTMLCanvasElement): Game {
           const me = store.me()
           const weapon: WeaponId = me && me.ammo[game.aim.weapon] > 0 ? game.aim.weapon : 'slug'
           game.aim = { heading: t.heading, elevation: t.elevation, power: t.power, weapon }
+          units.get(store.you)?.model.setAim(t.heading, t.elevation)
           rig.behind(t.heading)
           rig.frame(46, 0.5)
           audio.turn()
           dirty = true
         }
       } else if (v.phase !== 'playing') turnKey = key
+      // when a round or the match is over, the camera goes to whoever came through it
+      const end = v.phase === 'shop' || v.phase === 'over' ? `${v.round}:${v.phase}` : ''
+      if (end !== heroKey && !play) {
+        heroKey = end
+        if (hero && rig.filming === hero) rig.film(null)
+        const won = v.tanks.find(t => t.id === pickHero(v.phase, v.tanks, v.players, v.lastSurvivor))
+        hero = null
+        if (won) {
+          const away = (t: Tank) => Math.hypot(t.pos.x - won.pos.x, t.pos.z - won.pos.z)
+          const wreck = v.tanks.filter(t => !t.alive && !t.decoy).sort((a, b) => away(a) - away(b))[0]
+          hero = heroTake(won.pos, wreck?.pos ?? null, survey(), stage.sunDir, calm.matches)
+          rig.film(hero)
+        }
+      }
     } else {
       if (editing) return
       if (mode !== 'demo') {
         mode = 'demo'
         terrain = demo
+        rig.cut()
+        sweep = hero = null
+        heroKey = ''
+        ribbons.clear()
         stage.setMood(0); audio.mood(0)
         stage.setWater(WATER_Y)
-        tracks.clear()
+        tracks.clear(); structures.clear()
         embers = []
         syncCrates([])
         syncMines()
-        hasTrace = false
+        ghost.keep(null)
         ;(land.rebuild(demo), stage.shoreline(land.group))
         trees.populate(demo)
         trees.clearAround(0, 0, 30)
@@ -974,7 +1007,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   function drawGuide(): void {
     const me = store.myTank()
     guide.visible = !!me && game.canAct()
-    trace.visible = traceEnd.visible = guide.visible && hasTrace
+    ghost.show(guide.visible, stage.time())
     if (!guide.visible || !me) return
     const a = game.aim, lance = a.weapon === 'lance'
     const start = muzzle({ ...me, heading: a.heading, elevation: a.elevation })
@@ -1001,11 +1034,13 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   stage.onFrame((real, time) => {
     // the shot that settles a round plays its last moments slowly
     if (slowLeft > 0 && rate > 0) { slowLeft -= real; if (slowLeft <= 0) document.body.classList.remove('finale') }
-    const dt = real * rate * (slowLeft > 0 ? 0.18 : play?.replay ? play.speed ?? 0.5 : 1)
+    const dt = real * rate * (slowLeft > 0 ? 0.18 : play?.replay ? play.speed ?? 0.5 : play?.slow && play.time >= play.slow.from && play.time < play.slow.to ? SLOW_RATE : 1)
+    if (play) play.real += real
+    ribbons.update(dt, store.view?.wind ?? { x: 0, z: 0 })
     stepPlayback(dt)
     const shell = play?.flying[0]?.obj
     tracer.intensity = shell ? (stage.night() ? 420 : 90) : 0
-    if (shell) tracer.position.copy(shell.position)
+    if (shell) { tracer.position.copy(shell.position); tracer.color.set(SHELL_COLOR[play!.flying[0].ev.kind]) }
     embers = embers.filter(e => e.until > time)
     for (const e of embers) if (Math.random() < dt * 2.2) fx.smoulder(e.x + (Math.random() - 0.5) * 2, e.y - Math.random() * 2.5, e.z + (Math.random() - 0.5) * 2, true)
     for (const m of mines.values()) (m.userData.dot as THREE.Mesh).visible = time % 1.4 < 0.25
@@ -1014,10 +1049,8 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     for (const o of fieldObjs) if (o.userData.ring) (o.userData.ring as THREE.Mesh).scale.setScalar(1 + 0.25 * Math.sin(time * 3))
     for (const [id, u] of units) {
       u.model.update(dt, time)
-      if (u.wreck && u.model.group.visible && Math.random() < dt * 3.5) {
-        const g = u.model.group.position
-        fx.smoulder(g.x + (Math.random() - 0.5) * 1.6, g.y + 2.2, g.z + (Math.random() - 0.5) * 1.6, Math.random() < 0.35)
-      }
+      const puff = u.model.smoke(dt)
+      if (puff) fx.smoulder(puff.x, puff.y, puff.z, puff.flame)
       if (u.fall) {
         u.fall.age += dt
         const k = Math.min(1, u.fall.age / u.fall.span)
@@ -1036,10 +1069,35 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       link?.act({ a: 'aim', aim: { ...game.aim } })
     }
     fx.update(dt)
+    structures.update(dt, time, store.view?.wind ?? { x: 2, z: 1 }, stage.night())
     for (const c of crates.values()) (c.userData.beam as THREE.Mesh).scale.x = (c.userData.beam as THREE.Mesh).scale.z = 0.8 + Math.sin(time * 2.2 + c.rotation.y) * 0.2
-    { const w = store.view?.wind; trees.update(stage.time(), w ? Math.min(1, Math.hypot(w.x, w.z) / 8) : 0.2) }
+    trees.update(stage.time(), store.view?.wind ?? { x: 1.4, z: 0.8 }, stage.camera, [...units.values()].map(u => u.model.group.position))
     rig.update(real)
+    dress(real)
   })
+
+  /** What the lens does besides pointing: soft backgrounds, names and framing, for the pictures that are only looked at. */
+  function dress(dt: number): void {
+    const shown = document.body.classList, second = shown.contains('replay') || shown.contains('killcam')
+    const portrait = !!hero && rig.filming === hero, menu = mode === 'demo'
+    // once the shell has burst the smoke is the subject, and a sharp picture suits it better
+    const burst = second && !!play && play.idx >= play.events.length
+    lens.want = second ? (burst ? 0.25 : 1) : portrait ? 1 : menu ? 0.85 : 0
+    lens.focus = rig.focus()
+    lens.sharp = menu ? 15 : 5
+    lens.update(dt)
+    if (second || portrait) stage.camera.layers.disable(NAMES)
+    else stage.camera.layers.enable(NAMES)
+    // beside a panel rather than behind it, where the window is wide enough; the panels change sides with the language
+    const wide = window.innerWidth >= 1100, side = document.documentElement.dir === 'rtl' ? -1 : 1
+    const want = !wide ? 0 : menu ? 0.1 * side : portrait ? (store.view?.phase === 'over' ? -0.2 * side : 0.38) : 0
+    const next = Math.abs(want - aside) < 0.0005 ? want : aside + (want - aside) * (1 - Math.exp(-dt * 3))
+    if (next === aside) return
+    aside = next
+    const { aspect } = stage.camera
+    if (aside === 0) stage.camera.clearViewOffset()
+    else stage.camera.setViewOffset(aspect, 1, -aside * aspect, 0, aspect, 1)
+  }
 
   store.subscribe(sync)
   sync()

@@ -27,19 +27,20 @@ export function foliageTexture(): THREE.CanvasTexture {
     g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke()
     for (let d = 0; d < len; d += 1.7) {
       for (const s of [-1, 1]) {
-        const a = (0.75 + rnd() * 0.5) * s, n = 6 + rnd() * 6
+        const a = (0.75 + rnd() * 0.5) * s, n = 4 + rnd() * 5
         const dx = ax * Math.cos(a) - ay * Math.sin(a), dy = ax * Math.sin(a) + ay * Math.cos(a)
-        g.strokeStyle = `hsl(${98 + rnd() * 34} ${30 + rnd() * 16}% ${9 + light * 17 + rnd() * 9}%)`
+        g.strokeStyle = `hsl(${84 + rnd() * 40} ${18 + rnd() * 13}% ${11 + light * 18 + rnd() * 9}%)`
         g.lineWidth = 1.1 + rnd() * 0.7
         g.beginPath(); g.moveTo(x0 + ax * d, y0 + ay * d); g.lineTo(x0 + ax * d + dx * n, y0 + ay * d + dy * n); g.stroke()
       }
     }
   }
-  for (let t = 0.02; t < 0.94; t += 0.036) {
+  for (let t = 0.02; t < 0.94; t += 0.058) {
     const y = 250 - t * 236, half = 112 * Math.pow(1 - t, 0.75) * Math.min(1, 0.35 + t * 6)
     for (const s of [-1, 1]) {
       const a = 0.85 + rnd() * 0.3
-      needles(128, y, 128 + s * half, y - half / Math.tan(a) * 0.55, 0.25 + t * 0.75 + rnd() * 0.15)
+      const twig = half * (0.62 + rnd() * 0.42)
+      needles(128, y, 128 + s * twig, y - twig / Math.tan(a) * 0.6, 0.25 + t * 0.75 + rnd() * 0.15)
     }
   }
   needles(128, 252, 128, 10, 0.8)
@@ -51,9 +52,9 @@ export function foliageTexture(): THREE.CanvasTexture {
     g.save()
     g.translate(384 + Math.cos(f.a) * f.r, 128 + Math.sin(f.a) * f.r)
     g.rotate(f.rot)
-    g.fillStyle = `hsl(${78 + rnd() * 38} ${38 + rnd() * 18}% ${11 + f.l * 24}%)`
+    g.fillStyle = `hsl(${64 + rnd() * 36} ${24 + rnd() * 15}% ${11 + f.l * 23}%)`
     g.beginPath(); g.ellipse(0, 0, f.w, f.w * 0.48, 0, 0, 6.283); g.fill()
-    g.strokeStyle = `hsl(88 40% ${20 + f.l * 26}%)`
+    g.strokeStyle = `hsl(76 28% ${20 + f.l * 24}%)`
     g.lineWidth = 0.8
     g.beginPath(); g.moveTo(-f.w, 0); g.lineTo(f.w, 0); g.stroke()
     g.restore()
@@ -69,10 +70,10 @@ export function foliageTexture(): THREE.CanvasTexture {
     g.beginPath(); g.moveTo(x, y); g.lineTo(x + (rnd() - 0.5) * 5, Math.min(511, y + n)); g.stroke()
   }
   // dense leaf, for the inside of a crown
-  g.fillStyle = '#1d3314'
+  g.fillStyle = '#242c17'
   g.fillRect(384, 256, 128, 256)
   for (let i = 0; i < 700; i++) {
-    g.fillStyle = `hsl(${82 + rnd() * 34} 40% ${9 + rnd() * 16}%)`
+    g.fillStyle = `hsl(${70 + rnd() * 34} 26% ${9 + rnd() * 15}%)`
     g.beginPath(); g.ellipse(384 + rnd() * 128, 256 + rnd() * 256, 3 + rnd() * 5, 2 + rnd() * 3, rnd() * 3.14, 0, 6.283); g.fill()
   }
 
@@ -134,13 +135,13 @@ function limb(a: THREE.Vector3, b: THREE.Vector3, r0: number, r1: number): THREE
 /** A fir bough: two drooping strips meeting along the twig like a shallow roof. */
 function bough(g: Geo, y: number, angle: number, len: number, pitch: number, droop: number, shade: number): void {
   const out = new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle)), side = new THREE.Vector3(-out.z, 0, out.x)
-  const W = len * 0.42, SEG = 3, mid = (NEEDLE[0] + NEEDLE[2]) / 2
+  const W = len * 0.4, SEG = 3, mid = (NEEDLE[0] + NEEDLE[2]) / 2
   const nMid = out.clone().multiplyScalar(0.45).add(UP).normalize()
   let prev: number[] | null = null
   for (let s = 0; s <= SEG; s++) {
     const t = s / SEG, along = len * t
     const spine = new THREE.Vector3(0, y + along * Math.sin(pitch) - droop * len * t * t, 0).addScaledVector(out, along * Math.cos(pitch))
-    const v = NEEDLE[1] + (NEEDLE[3] - NEEDLE[1]) * t, sh = shade * (0.5 + 0.65 * t)
+    const v = NEEDLE[1] + (NEEDLE[3] - NEEDLE[1]) * t, sh = shade * (0.62 + 0.66 * t)
     const row = [-1, 0, 1].map(k => {
       if (k === 0) return g.vert(spine, nMid, mid, v, sh)
       const p = spine.clone().addScaledVector(side, k * W * 0.86).addScaledVector(UP, -W * 0.5)
@@ -154,10 +155,10 @@ function bough(g: Geo, y: number, angle: number, len: number, pitch: number, dro
 export function pineGeometry(low: boolean): THREE.BufferGeometry {
   const g = new Geo(), rnd = seeded(11), H = 9.6
   g.merge(wobble(new THREE.CylinderGeometry(0.04, 0.3, H, 7, 6, true).translate(0, H / 2, 0), 0.035, 3), BARK, (_x, y) => 0.95 - (y / H) * 0.35)
-  const whorls = low ? 7 : 11
+  const whorls = low ? 10 : 13
   for (let i = 0; i < whorls; i++) {
     const k = i / (whorls - 1), y = 1.5 + k * (H - 2.1)
-    const reach = 2.75 * Math.pow(1 - k, 0.8) + 0.5, n = low ? 5 : k < 0.65 ? 7 : 5, a0 = rnd() * 6.283
+    const reach = 2.75 * Math.pow(1 - k, 0.8) + 0.5, n = low ? 5 : k < 0.65 ? 8 : 6, a0 = rnd() * 6.283
     for (let j = 0; j < n; j++) {
       bough(g, y + (rnd() - 0.5) * 0.3, a0 + (j / n) * 6.283 + (rnd() - 0.5) * 0.5, reach * (0.78 + rnd() * 0.4),
         -0.12 + k * 0.65 + (rnd() - 0.5) * 0.15, 0.36 - k * 0.2 + rnd() * 0.1, 0.62 + 0.45 * k)
@@ -202,8 +203,57 @@ export function broadleafGeometry(low: boolean): THREE.BufferGeometry {
   return g.build()
 }
 
-/** The material for both kinds of tree, with its shadow twin; `tick` moves the wind through them. */
-export function foliageMaterials(): { mat: THREE.MeshStandardMaterial; depth: THREE.MeshDepthMaterial; tick(time: number, wind: number): void } {
+/** A bare, weathered tree: a crooked trunk and forking limbs, long since silver. */
+export function deadTreeGeometry(low: boolean): THREE.BufferGeometry {
+  const g = new Geo(), rnd = seeded(37), H = 6.6
+  const spine = [0, 1, 2, 3, 4].map(i => new THREE.Vector3((rnd() - 0.5) * 0.16 * i * i * 0.6, (i / 4) * H, (rnd() - 0.5) * 0.16 * i * i * 0.6))
+  const thick = [0.42, 0.29, 0.21, 0.13, 0.03]
+  for (let i = 0; i < 4; i++) g.merge(limb(spine[i], spine[i + 1], thick[i], thick[i + 1]), BARK, () => 1.75)
+  const limbs = low ? 6 : 10
+  for (let i = 0; i < limbs; i++) {
+    const k = 0.3 + (i / limbs) * 0.62, at = k * 4, s = Math.floor(at)
+    const from = spine[s].clone().lerp(spine[s + 1], at - s), a = i * 2.4 + rnd(), len = (2.5 - k * 1.7) * (0.7 + rnd() * 0.6)
+    const mid = from.clone().add(new THREE.Vector3(Math.cos(a) * len * 0.55, len * (0.12 + rnd() * 0.3), Math.sin(a) * len * 0.55))
+    const end = mid.clone().add(new THREE.Vector3(Math.cos(a + 0.5) * len * 0.5, len * (0.25 + rnd() * 0.4), Math.sin(a + 0.5) * len * 0.5))
+    g.merge(limb(from, mid, 0.12 - k * 0.05, 0.06), BARK, () => 1.65)
+    g.merge(limb(mid, end, 0.06, 0.012), BARK, () => 1.8)
+    if (low) continue
+    for (const side of [-1, 1]) {
+      const fork = from.clone().lerp(mid, 0.6 + side * 0.25), b = a + side * (0.7 + rnd() * 0.5)
+      g.merge(limb(fork, fork.clone().add(new THREE.Vector3(Math.cos(b) * len * 0.38, len * 0.3, Math.sin(b) * len * 0.38)), 0.04, 0.008), BARK, () => 1.8)
+    }
+  }
+  return g.build()
+}
+
+/** A low, spreading bush: the same leaves as the broad trees, close to the ground. */
+export function bushGeometry(low: boolean): THREE.BufferGeometry {
+  const g = new Geo(), rnd = seeded(53), centre = new THREE.Vector3(0, 0.1, 0)
+  const blobs: [number, number, number, number][] = [[0, 0.62, 0, 0.85], [0.85, 0.42, 0.3, 0.62], [-0.65, 0.45, 0.55, 0.65], [-0.1, 0.4, -0.85, 0.6]]
+  blobs.forEach(([x, y, z, r], bi) => {
+    g.merge(wobble(new THREE.IcosahedronGeometry(r * 0.72, 1).translate(x, y, z), r * 0.12, 70 + bi), GREEN, (_x, py) => 0.55 + Math.min(1, Math.max(0, py)) * 0.6)
+    const cards = low ? 5 : 11
+    for (let i = 0; i < cards; i++) {
+      const yy = 1 - ((i + 0.5) / cards) * 1.5, rad = Math.sqrt(1 - yy * yy), th = i * 2.399963 + bi
+      const dir = new THREE.Vector3(Math.cos(th) * rad, yy, Math.sin(th) * rad), p = new THREE.Vector3(x, y, z).addScaledVector(dir, r * 0.8)
+      const face = dir.clone().add(new THREE.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).multiplyScalar(1.4)).normalize()
+      const t1 = new THREE.Vector3().crossVectors(face, Math.abs(face.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : UP).normalize(), t2 = new THREE.Vector3().crossVectors(face, t1)
+      const size = r * (0.55 + rnd() * 0.3)
+      const ids = ([[-1, -1, LEAF[0], LEAF[1]], [1, -1, LEAF[2], LEAF[1]], [1, 1, LEAF[2], LEAF[3]], [-1, 1, LEAF[0], LEAF[3]]] as const).map(([a, b, u, v]) => {
+        const q = p.clone().addScaledVector(t1, a * size).addScaledVector(t2, b * size)
+        const n = q.clone().sub(centre).normalize().multiplyScalar(0.7).addScaledVector(UP, 0.45).normalize()
+        return g.vert(q, n, u, v, 0.62 + Math.min(1, Math.max(0, q.y / 1.4)) * 0.75)
+      })
+      g.quad(ids[0], ids[1], ids[2], ids[3])
+    }
+  })
+  return g.build()
+}
+
+type Sway = (shader: { uniforms: Record<string, THREE.IUniform>; vertexShader: string }) => void
+
+/** The material for every kind of tree, with its shadow twin; `tick` moves the wind through them, and `sway` lends that wind to other plants. */
+export function foliageMaterials(): { mat: THREE.MeshStandardMaterial; depth: THREE.MeshDepthMaterial; sway: Sway; tick(time: number, wind: number): void } {
   const map = foliageTexture()
   const uniforms = { uTime: { value: 0 }, uWind: { value: 0.5 } }
   const sway = (shader: { uniforms: Record<string, THREE.IUniform>; vertexShader: string }) => {
@@ -230,5 +280,5 @@ export function foliageMaterials(): { mat: THREE.MeshStandardMaterial; depth: TH
   }
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: 0.42, side: THREE.DoubleSide })
   depth.onBeforeCompile = sway
-  return { mat, depth, tick(time, wind) { uniforms.uTime.value = time; uniforms.uWind.value = wind } }
+  return { mat, depth, sway, tick(time, wind) { uniforms.uTime.value = time; uniforms.uWind.value = wind } }
 }

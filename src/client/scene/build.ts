@@ -14,6 +14,10 @@ const X = new THREE.Vector3(1, 0, 0)
  */
 export class Builder {
   private parts = new Map<Mat, THREE.BufferGeometry[]>()
+  /** where this part's headlights are, so that beams can be put on them */
+  lights: [number, number, number][] = []
+  /** antenna rods, which are drawn apart from the rest because they bend */
+  whips: { at: [number, number, number]; h: number; lean: number }[] = []
 
   add(geo: THREE.BufferGeometry, mat: Mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0): this {
     m4.compose(v3.set(x, y, z), q.setFromEuler(e.set(rx, ry, rz)), one)
@@ -23,7 +27,7 @@ export class Builder {
   /** A bar of the given cross-section running from one point to another. */
   limb(a: [number, number, number], b: [number, number, number], w: number, d: number, mat: Mat, round = true): this {
     const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b), len = A.distanceTo(B)
-    const geo = round ? new RoundedBoxGeometry(len, w, d, 2, Math.min(w, d) * 0.28) : new THREE.CylinderGeometry(w / 2, d / 2, len, 8).rotateZ(-Math.PI / 2)
+    const geo = round ? edged(new RoundedBoxGeometry(len, w, d, 2, Math.min(w, d) * 0.28), 3) : new THREE.CylinderGeometry(w / 2, d / 2, len, 8).rotateZ(-Math.PI / 2)
     m4.compose(A.clone().add(B).multiplyScalar(0.5), q.setFromUnitVectors(X, B.clone().sub(A).normalize()), one)
     return this.push(geo, mat, m4)
   }
@@ -39,7 +43,8 @@ export class Builder {
       else uv.set([p.getX(i) * 0.3, p.getY(i) * 0.3], i * 2)
     }
     g.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
-    for (const name of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(name)) g.deleteAttribute(name)
+    if (!g.attributes.edge) g.setAttribute('edge', new THREE.BufferAttribute(new Float32Array(p.count), 1))
+    for (const name of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'edge'].includes(name)) g.deleteAttribute(name)
     const list = this.parts.get(mat) ?? []
     list.push(g)
     this.parts.set(mat, list)
@@ -62,8 +67,23 @@ export class Builder {
   }
 }
 
+/**
+ * Marks the bevels of a part, where paint wears down to the metal first: any facet that does not face squarely
+ * along the axes given (1 = the bevel leans along x or y as well as z, and so on).
+ */
+function edged<T extends THREE.BufferGeometry>(geo: T, axis: 1 | 2 | 3): T {
+  const n = geo.attributes.normal, e = new Float32Array(n.count)
+  for (let i = 0; i < n.count; i++) {
+    const x = Math.abs(n.getX(i)), y = Math.abs(n.getY(i)), z = Math.abs(n.getZ(i))
+    const square = axis === 1 ? Math.max(y, Math.hypot(x, z)) : axis === 2 ? Math.max(z, Math.hypot(x, y)) : Math.max(x, y, z)
+    e[i] = Math.min(1, Math.max(0, (1 - square) * 5))
+  }
+  geo.setAttribute('edge', new THREE.BufferAttribute(e, 1))
+  return geo
+}
+
 export const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d)
-export const rbox = (w: number, h: number, d: number, r = 0.06) => new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w / 2.1, h / 2.1, d / 2.1))
+export const rbox = (w: number, h: number, d: number, r = 0.06) => edged(new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w / 2.1, h / 2.1, d / 2.1)), 3)
 /** a cylinder lying along the given axis */
 export function rod(r1: number, r2: number, len: number, axis: 'x' | 'y' | 'z' = 'x', seg = 14): THREE.BufferGeometry {
   const g = new THREE.CylinderGeometry(r1, r2, len, seg)
@@ -76,7 +96,7 @@ export function slab(points: [number, number][], width: number, bevel = 0.05): T
   const s = new THREE.Shape(points.map(([x, y]) => new THREE.Vector2(x, y)))
   const g = new THREE.ExtrudeGeometry(s, { depth: width - bevel * 2, bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 2 })
   g.translate(0, 0, -(width - bevel * 2) / 2)
-  return g
+  return edged(g, 2)
 }
 /** a plan outline (x forward, z sideways) raised to a height, sitting on y=0 */
 export function plan(points: [number, number][], height: number, bevel = 0.05): THREE.BufferGeometry {
@@ -84,7 +104,7 @@ export function plan(points: [number, number][], height: number, bevel = 0.05): 
   const g = new THREE.ExtrudeGeometry(s, { depth: height - bevel * 2, bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 2 })
   g.rotateX(-Math.PI / 2)
   g.translate(0, bevel, 0)
-  return g
+  return edged(g, 1)
 }
 export const torus = (r: number, tube: number, axis: 'x' | 'y' | 'z' = 'y', arc = Math.PI * 2) => {
   const g = new THREE.TorusGeometry(r, tube, 8, 20, arc)
@@ -166,12 +186,12 @@ export function trackSet(b: Builder, z: number, side: number, xRear: number, xFr
 
 export function antenna(b: Builder, x: number, y: number, z: number, h: number, lean = 0): void {
   b.add(rod(0.05, 0.06, 0.16, 'y', 8), 'steel', x, y + 0.08, z)
-  b.add(rod(0.012, 0.022, h, 'y', 6), 'steel', x - lean * h * 0.5, y + 0.16 + h / 2, z, 0, 0, lean)
-  b.add(new THREE.SphereGeometry(0.06, 10, 8), 'beacon', x - lean * h, y + 0.18 + h, z)
+  b.whips.push({ at: [x, y + 0.16, z], h, lean })
 }
 
 /** A headlight facing +x with a guard. */
 export function headlight(b: Builder, x: number, y: number, z: number, r = 0.13): void {
+  b.lights.push([x + 0.1, y, z])
   b.add(rod(r, r * 0.85, 0.16, 'x', 14), 'steel', x, y, z)
   b.add(rod(r * 0.82, r * 0.82, 0.03, 'x', 14), 'lamp', x + 0.085, y, z)
   b.add(torus(r + 0.04, 0.018, 'x'), 'steel', x + 0.12, y, z)

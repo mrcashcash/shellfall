@@ -594,4 +594,8 @@ export const en = {
   'match.restart': 'From the start',
   'match.old': 'This replay was made under older game rules and can no longer be played.',
   'match.broken': 'This replay cannot be played correctly on this device.',
+  'help.shotcam': 'Shot camera',
+  'help.shotcam.on': 'On',
+  'help.shotcam.off': 'Off',
+  'help.shotcam.note': 'The camera picks the best view of each shot and slows down for hits. Turning or zooming the view takes it back.',
 }
