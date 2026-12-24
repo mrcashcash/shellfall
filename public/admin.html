@@ -90,7 +90,7 @@ const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.crea
 const when = at => (at ? new Date(at).toLocaleString() : 'never')
 const ago = at => { if (!at) return 'never'; const m = Math.round((Date.now() - at) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' d ago' }
 const cash = n => '$' + Number(n || 0).toLocaleString('en-US')
-const WHY = { 'bad username': 'A username is 3 to 20 letters, digits, dots, dashes or underscores.', short: 'A password needs at least 6 characters, and an admin\'s or a moderator\'s at least 10.', taken: 'That username is taken.', 'last admin': 'This is the last admin. Make another admin first.', 'not a number': 'That is not a number.', 'that is you': 'You cannot ban yourself.', 'is an admin': 'An admin cannot be banned. Make them a user first.', 'is staff': 'Only an admin can ban a moderator or lift their ban.', 'not an admin': 'Only an admin can do that.', 'not banned': 'That player is not banned.' }
+const WHY = { 'bad username': 'A username is 3 to 20 letters, digits, dots, dashes or underscores.', short: 'A password needs at least 6 characters, and an admin\'s or a moderator\'s at least 10.', taken: 'That username is taken.', 'last admin': 'This is the last admin. Make another admin first.', 'not a number': 'That is not a number.', 'over the cap': 'That is more than a bank may hold. Raise the cap in Settings first.', 'that is you': 'You cannot ban yourself.', 'is an admin': 'An admin cannot be banned. Make them a user first.', 'is staff': 'Only an admin can ban a moderator or lift their ban.', 'not an admin': 'Only an admin can do that.', 'not banned': 'That player is not banned.' }
 
 // The session lives in this tab only, unless the game in this browser is already logged in as an admin.
 /** 'admin' or 'mod' once logged in: a moderator is not shown what only an admin can do */
@@ -163,7 +163,7 @@ const TABS = {
       el('h3', { textContent: 'Accounts' }), el('div', { className: 'tiles' }, tile(o.counts.accounts, 'accounts'), tile(o.counts.activeWeek, 'logged in this week'), tile(o.counts.sessions, 'devices logged in'), tile(o.counts.disabled, 'switched off'), tile(o.counts.banned, 'bans'), tile(o.counts.muted, 'mutes'), tile(cash(o.counts.bank), 'held in all banks')),
       el('h3', { textContent: 'Players and matches' }), el('div', { className: 'tiles' }, tile(o.players.players, 'players on record, guests included'), tile(o.players.seenDay, 'played today'), tile(o.players.seenWeek, 'played this week'), tile(o.players.matchesDay, 'matches today'), tile(o.players.matchesWeek, 'matches this week'), tile(o.players.matches, 'matches on record')),
       el('h3', { textContent: 'Stored' }), el('div', { className: 'tiles' }, tile(o.maps.shared, 'shared maps'), tile(o.maps.replays, 'round replays'), tile(o.maps.matches, 'whole-match replays')),
-      el('h3', { textContent: 'Running the game' }), el('p', { className: 'empty', textContent: (o.status.guests ? 'Guests may play. ' : 'Guests are shut out. ') + (o.status.rooms ? 'New rooms may be made. ' : 'New rooms are closed. ') + (o.status.notice ? 'Notice: ' + o.status.notice : 'No notice is shown.') }),
+      el('h3', { textContent: 'Running the game' }), el('p', { className: 'empty', textContent: (o.status.guests ? 'Guests may play. ' : 'Guests are shut out. ') + (o.status.rooms ? 'New rooms may be made. ' : 'New rooms are closed. ') + (o.status.closingAt ? 'Maintenance from ' + when(o.status.closingAt) + '. ' : '') + (o.status.notice ? 'Notice: ' + o.status.notice : 'No notice is shown.') }),
     ]
   },
 
@@ -289,10 +289,23 @@ const TABS = {
   Settings: async () => {
     const { status } = await api('overview')
     const notice = el('textarea', { value: status.notice, maxLength: 200 }), guests = el('input', { type: 'checkbox', checked: status.guests }), rooms = el('input', { type: 'checkbox', checked: status.rooms })
-    return [el('form', { className: 'set', onsubmit: e => { e.preventDefault(); act('settings', { notice: notice.value, guests: guests.checked, rooms: rooms.checked }, 'Settings saved.') } },
+    // times are shown and typed in this computer's own time
+    const toLocal = ms => (ms ? new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ''), fromLocal = v => (v ? new Date(v).getTime() : 0)
+    const time = ms => el('input', { type: 'datetime-local', value: toLocal(ms) })
+    const from = time(status.noticeFrom), until = time(status.noticeUntil), closing = time(status.closingAt)
+    const cashPick = el('select', {}, [800, 1500, 4000].map(n => el('option', { value: n, textContent: cash(n), selected: n === status.cash })))
+    const cap = el('input', { type: 'number', min: 0, max: 9999999, value: status.bankCap })
+    return [el('form', { className: 'set', onsubmit: e => { e.preventDefault(); act('settings', { notice: notice.value, noticeFrom: fromLocal(from.value), noticeUntil: fromLocal(until.value), guests: guests.checked, rooms: rooms.checked, closingAt: fromLocal(closing.value), cash: Number(cashPick.value), bankCap: Number(cap.value) }, 'Settings saved.') } },
+      el('h3', { textContent: 'Notice' }),
       el('label', {}, 'Notice on the first screen (up to 200 characters; leave empty for none)', notice),
+      el('div', { className: 'bar' }, el('label', {}, 'Show from (empty: at once)', from), el('label', {}, 'Show until (empty: until removed)', until)),
+      el('h3', { textContent: 'Who may play' }),
       el('label', { className: 'line' }, guests, 'Guests may play without logging in'),
-      el('label', { className: 'line' }, rooms, 'New rooms and tournaments may be made (switch off before maintenance; rooms in use carry on)'),
+      el('label', { className: 'line' }, rooms, 'New rooms and tournaments may be made (rooms in use carry on)'),
+      el('h3', { textContent: 'Maintenance' }),
+      el('div', { className: 'bar' }, el('label', {}, 'Starts at (empty: none planned). Players are told beforehand; from then no new room is made, and matches under way finish. Clear it to open the game again.', closing)),
+      el('h3', { textContent: 'Money' }),
+      el('div', { className: 'bar' }, el('label', {}, 'A new room starts everyone on', cashPick), el('label', {}, 'The most a bank can hold', cap)),
       el('div', {}, el('button', { className: 'go', textContent: 'Save settings' })))]
   },
 

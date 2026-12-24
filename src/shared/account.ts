@@ -43,8 +43,20 @@ export function cleanProgress(raw: unknown): Progress | null {
 }
 
 /** What anyone may know about how the game is being run just now. */
-export interface Status { /** a line from the operator for the first screen; empty for none */ notice: string; /** may people play without logging in */ guests: boolean; /** may new rooms be made */ rooms: boolean }
+export interface Status { /** a line from the operator for the first screen; empty for none */ notice: string; /** may people play without logging in */ guests: boolean; /** may new rooms be made */ rooms: boolean; /** maintenance is announced: the moment new rooms stop */ closingAt?: number }
 export const DEFAULT_STATUS: Status = { notice: '', guests: true, rooms: true }
+
+/** Everything the operator sets. `Status` is what of it holds at a given moment, for anyone to know. */
+export interface Settings {
+  notice: string; /** the notice shows only between these; 0 for no limit on that side */ noticeFrom: number; noticeUntil: number
+  guests: boolean; rooms: boolean
+  /** when maintenance begins: from then no new room is made, and rooms in use carry on; 0 for none */ closingAt: number
+  /** the money a new room starts everyone on */ cash: number
+  /** the most an account's bank can hold */ bankCap: number
+}
+export const DEFAULT_SETTINGS: Settings = { notice: '', noticeFrom: 0, noticeUntil: 0, guests: true, rooms: true, closingAt: 0, cash: 1500, bankCap: MAX_BANK }
+/** the starting money a room can have: the host's three choices */
+export const CASH_CHOICES = [800, 1500, 4000]
 
 /** Why a room turned a socket away for good: the client must not just try again. */
 export type Refusal = 'banned' | 'login' | 'session' | 'removed'

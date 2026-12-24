@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers'
-import type { Progress, ReportIn, Role, Status } from '../shared/account'
+import type { Progress, ReportIn, Role, Settings, Status } from '../shared/account'
 import { AccountBook, view, type Admit, type AuditLine, type Ban, type BankLine, type Mute, type Report, type Done, type LoginResult } from './accountBook'
 import type { AccountView } from '../shared/account'
 import type { Env } from './index'
@@ -16,7 +16,7 @@ export class Accounts extends DurableObject<Env> {
     void ctx.blockConcurrencyWhile(async () => {
       // everything but saved progress is small and is held in memory; progress is read when it is asked for
       const stored: [string, unknown][] = []
-      for (const prefix of ['a:', 's:', 'b:', 'l:', 'm:', 'reports', 'settings', 'audit']) for (const pair of await ctx.storage.list({ prefix })) stored.push(pair)
+      for (const prefix of ['a:', 's:', 'b:', 'l:', 'm:', 'r:', 'settings', 'audit']) for (const pair of await ctx.storage.list({ prefix })) stored.push(pair)
       this.book = new AccountBook({
         get: key => ctx.storage.get(key),
         put: (key, value) => { void ctx.storage.put(key, value) },
@@ -25,7 +25,9 @@ export class Accounts extends DurableObject<Env> {
     })
   }
 
-  status(): Status { return this.book.getStatus() }
+  status(): Status { return this.book.getStatus(Date.now()) }
+  /** the money a new room starts everyone on */
+  startCash(): number { return this.book.settings().cash }
   login(username: unknown, password: unknown, net: string): Promise<LoginResult> { return this.book.login(username, password, Date.now(), this.env.ADMIN_PASSWORD, net) }
   logout(session: unknown): Promise<void> { return this.book.logout(session) }
   async me(session: unknown): Promise<AccountView | null> { const a = await this.book.who(session, Date.now()); return a ? view(a) : null }
@@ -50,7 +52,7 @@ export class Accounts extends DurableObject<Env> {
     const now = Date.now(), by = await this.book.admin(session, now, undefined, MOD_OPS.has(op) ? 'mod' : 'admin')
     if (!by) return null
     switch (op) {
-      case 'counts': return { counts: this.book.counts(now), status: this.book.getStatus(), me: by.username, role: by.role }
+      case 'counts': return { counts: this.book.counts(now), status: this.book.settings(), me: by.username, role: by.role }
       case 'list': return { accounts: this.book.list(arg.q) }
       case 'create': return this.book.create(by, arg.username, arg.password, arg.role, now)
       case 'progress': { const data = await this.book.progressOf(arg.id ?? ''); return data ? { ok: true, data } : { ok: false, why: 'no such account' } }
@@ -75,13 +77,13 @@ export class Accounts extends DurableObject<Env> {
 const MOD_OPS = new Set(['counts', 'list', 'ban', 'unban', 'bans', 'audit', 'names', 'ledger', 'mute', 'unmute', 'reports', 'settle'])
 
 export type AdminAnswer =
-  | { counts: ReturnType<AccountBook['counts']>; status: Status; me: string; role: Role }
+  | { counts: ReturnType<AccountBook['counts']>; status: Settings; me: string; role: Role }
   | { accounts: ReturnType<AccountBook['list']> }
   | { ok: true; account?: AccountView; data?: Progress; until?: number }
   | { ok: false; why: string }
   | { bans: (Ban & { username?: string })[]; mutes: (Mute & { username?: string })[] }
   | { reports: Report[] }
   | { ledger: BankLine[] }
-  | { status: Status }
+  | { status: Settings }
   | { audit: AuditLine[] }
   | { names: Record<string, string> }

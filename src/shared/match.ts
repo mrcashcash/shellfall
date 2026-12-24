@@ -10,7 +10,7 @@ import { makeRng } from './rng'
 import { blastAt, cellOf, driveTank, hurt, resolveShot, settleTanks, type World } from './sim'
 import { crater, flatten, generateTerrain, heightAt, mound, normalAt } from './terrain'
 import type { Aim, Crate, Field, GearId, ItemId, MapId, Mine, Pickup, Player, SimEvent, Struct, Tank, UpgradeId, Vec3, Weather, WeaponId } from './types'
-import { MAX_BANK } from './account'
+import { CASH_CHOICES, MAX_BANK } from './account'
 import { BODIES, FIRE_DAMAGE, FUEL_UNITS, ITEMS, REPAIR_POINTS, SHIELD_POINTS, UPGRADES, WEAPONS, WEAPON_IDS, DIRECT_CASH, TRACK_FUEL } from './weapons'
 import { botShop } from './bot'
 
@@ -124,7 +124,7 @@ function setFields(m: Match, fields: Field[]): void {
 }
 
 /** the starting money a host can pick */
-export const CASH_CHOICES = [800, 1500, 4000]
+export { CASH_CHOICES }
 export type Phase = 'lobby' | 'playing' | 'resolving' | 'shop' | 'over'
 export interface Fire { cells: number[]; turnsLeft: number; by: string }
 

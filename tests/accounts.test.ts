@@ -241,6 +241,12 @@ describe('what an admin can do', () => {
     expect(book.mute(boss, 'bbbbbbbbbbbbbbbb', '', now).ok && book.mutes(now).length).toBe(1)
     expect(book.unmute(boss, 'bbbbbbbbbbbbbbbb', now)).toEqual({ ok: true })
     expect(book.mute(boss, boss.id, '', now)).toEqual({ ok: false, why: 'that is you' })
+    // a mute on a moderator is an admin's to lift, not the moderator's own
+    await book.create(boss, 'mick', 'pass-123-long', 'mod', now)
+    const mick = await loggedIn('mick', 'pass-123-long')
+    await book.changePassword(mick.session, 'pass-123-long', 'mick-own-password', now)
+    book.mute(boss, mick.account.id, '', now)
+    expect(book.unmute((await book.admin(mick.session, now, undefined, 'mod'))!, mick.account.id, now)).toEqual({ ok: false, why: 'is staff' })
   })
   it('keeps reports, open ones first, and how each was settled', async () => {
     const r = { room: 'ABCDE', by: 'aaaaaaaaaaaaaaaa', byName: 'Ann', target: 'bbbbbbbbbbbbbbbb', targetName: 'Bob', reason: 'swearing', chat: ['Bob: !!!'] }
@@ -250,6 +256,29 @@ describe('what an admin can do', () => {
     expect(book.settle(boss, 1, 'muted', now + 2)).toEqual({ ok: true })
     expect(book.reportList().map(k => [k.n, k.done?.what])).toEqual([[2, undefined], [1, 'muted']])
     expect(book.settle(boss, 9, 'x', now)).toEqual({ ok: false, why: 'no such report' })
+    // one person's open complaints are capped, and each report is stored on its own
+    for (let i = 0; i < 9; i++) book.report({ ...r, reason: `more ${i}` }, now + 10 + i)
+    expect(book.reportList().filter(k => !k.done)).toHaveLength(5)
+    expect(reopen().reportList()).toHaveLength(6)
+  })
+  it('shows a notice only in its time, and stops new rooms when maintenance begins', async () => {
+    book.setStatus(boss, { notice: 'Cup at six', noticeFrom: now + 1000, noticeUntil: now + 5000, closingAt: now + 3000 }, now)
+    expect(book.getStatus(now)).toEqual({ notice: '', guests: true, rooms: true, closingAt: now + 3000 })
+    expect(book.getStatus(now + 2000)).toMatchObject({ notice: 'Cup at six', rooms: true })
+    expect(book.getStatus(now + 3000)).toMatchObject({ notice: 'Cup at six', rooms: false })
+    expect(book.getStatus(now + 5000).notice).toBe('')
+    book.setStatus(boss, { closingAt: 0 }, now)
+    expect(book.getStatus(now + 9000)).toEqual({ notice: '', guests: true, rooms: true })
+  })
+  it('holds every bank under the cap the operator sets, and starts rooms on the money they choose', async () => {
+    await book.create(boss, 'dana', 'pass-123', 'user', now)
+    const id = book.list('dana')[0].id
+    expect(book.setStatus(boss, { bankCap: 5000, cash: 4000 }, now)).toMatchObject({ bankCap: 5000, cash: 4000 })
+    expect(book.setStatus(boss, { cash: 123 }, now).cash).toBe(4000)
+    expect(await book.change(boss, id, 'bank', 6000, now)).toEqual({ ok: false, why: 'over the cap' })
+    await book.change(boss, id, 'bank', 4800, now)
+    book.pay([{ id, delta: 900 }], 'ROOMA', true, now)
+    expect(book.list('dana')[0].bank).toBe(5000)
   })
   it('lets a moderator keep order and nothing more', async () => {
     expect(await book.create(boss, 'mona', 'pass-123', 'mod', now)).toEqual({ ok: false, why: 'short' })
@@ -314,10 +343,10 @@ describe('what an admin can do', () => {
   })
   it('can shut guests out, which leaves logged-in players alone', async () => {
     book.setStatus(boss, { guests: false, notice: '  Back at nine\n', rooms: false, other: 1 }, now)
-    expect(book.getStatus()).toEqual({ notice: 'Back at nine', guests: false, rooms: false })
+    expect(book.getStatus(now)).toEqual({ notice: 'Back at nine', guests: false, rooms: false })
     expect(await book.admit(null, 'aaaaaaaaaaaaaaaa', now)).toEqual({ ok: false, why: 'login' })
     expect((await book.admit(session, 'aaaaaaaaaaaaaaaa', now)).ok).toBe(true)
-    expect(reopen().getStatus().guests).toBe(false)
+    expect(reopen().getStatus(now).guests).toBe(false)
   })
   it('writes down what was done, newest first, and says nothing to anyone who is not an admin', async () => {
     await book.change(boss, id, 'bank', 100, now)

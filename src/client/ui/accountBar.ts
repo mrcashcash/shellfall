@@ -96,7 +96,8 @@ export function accountBar(): HTMLElement {
   })
   try { if (sessionStorage.getItem(SAID)) { sessionStorage.removeItem(SAID); say(t('account.expired')) } } catch { /* nothing to say */ }
   void status().then(s => {
-    const lines = [s.notice, !s.guests && !account() ? t('account.needLogin') : '', !s.rooms ? t('net.shut') : ''].filter(Boolean)
+    const soon = s.rooms && s.closingAt && s.closingAt > Date.now() ? t('status.closing', { when: new Date(s.closingAt).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) }) : ''
+    const lines = [s.notice, soon, !s.guests && !account() ? t('account.needLogin') : '', !s.rooms ? t('net.shut') : ''].filter(Boolean)
     notice.textContent = lines.join(' ')
     notice.dir = 'auto'
     notice.hidden = lines.length === 0

@@ -835,6 +835,7 @@ export const he: Record<keyof typeof en, string> = {
   "account.banned": "השחקן הזה נחסם.",
   "account.banned.until": "השחקן הזה חסום עד {when}.",
   "account.banned.why": "סיבה: {why}",
+  "status.closing": "תחזוקה מתחילה {when}. אחר כך לא ייפתחו חדרים חדשים; משחקים שכבר התחילו יוכלו להסתיים.",
   "room.removed": "מנהל הוציא אותך מהחדר הזה.",
   "err.muted": "הושתקת לזמן מה ואי אפשר לכתוב בצ'אט.",
   "report.open": "דיווח על שחקן",

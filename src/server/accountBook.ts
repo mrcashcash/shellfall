@@ -1,4 +1,4 @@
-import { ADMIN_PASSWORD_MIN, DEFAULT_STATUS, MAX_BANK, PASSWORD_MAX, PASSWORD_MIN, SESSION_MS, USERNAME, cleanProgress, isRole, type AccountView, type Progress, type Refusal, type ReportIn, type Role, type Status } from '../shared/account'
+import { ADMIN_PASSWORD_MIN, CASH_CHOICES, DEFAULT_SETTINGS, MAX_BANK, PASSWORD_MAX, PASSWORD_MIN, SESSION_MS, USERNAME, cleanProgress, isRole, type AccountView, type Progress, type Refusal, type ReportIn, type Role, type Settings, type Status } from '../shared/account'
 
 /** One account as it is stored. `key` is the username in lower case: what it is looked up by. */
 export interface Account {
@@ -89,7 +89,7 @@ export class AccountBook {
   private byName = new Map<string, string>()
   private sessions = new Map<string, Session>()
   private banned = new Map<string, Ban>()
-  private status: Status = { ...DEFAULT_STATUS }
+  private status: Settings = { ...DEFAULT_SETTINGS }
   private log: AuditLine[] = []
   private ledgers = new Map<string, BankLine[]>()
   private muted = new Map<string, Mute>()
@@ -104,9 +104,9 @@ export class AccountBook {
       else if (key.startsWith('s:')) this.sessions.set(key.slice(2), value as Session)
       else if (key.startsWith('b:')) this.banned.set(key.slice(2), value as Ban)
       else if (key.startsWith('m:')) this.muted.set(key.slice(2), value as Mute)
-      else if (key === 'reports') this.reports = value as Report[]
+      else if (key.startsWith('r:')) this.reports.push(value as Report)
       else if (key.startsWith('l:')) this.ledgers.set(key.slice(2), value as BankLine[])
-      else if (key === 'settings') this.status = { ...DEFAULT_STATUS, ...(value as Partial<Status>) }
+      else if (key === 'settings') this.status = { ...DEFAULT_SETTINGS, ...(value as Partial<Settings>) }
       else if (key === 'audit') this.log = value as AuditLine[]
     }
   }
@@ -164,7 +164,14 @@ export class AccountBook {
 
   // ---------- anyone ----------
 
-  getStatus(): Status { return { ...this.status } }
+  /** How the game is being run at this moment: the notice if it is its time, and no new rooms once maintenance has begun. */
+  getStatus(now: number): Status {
+    const s = this.status, shown = (!s.noticeFrom || now >= s.noticeFrom) && (!s.noticeUntil || now < s.noticeUntil)
+    return { notice: shown ? s.notice : '', guests: s.guests, rooms: s.rooms && !(s.closingAt && now >= s.closingAt), ...(s.closingAt ? { closingAt: s.closingAt } : {}) }
+  }
+
+  /** Everything the operator has set, as it was set. */
+  settings(): Settings { return { ...this.status } }
 
   /**
    * A username and a password for a session. `master` is the deployment's admin secret: it always opens the built-in
@@ -203,7 +210,8 @@ export class AccountBook {
     const byMaster = key === 'admin' && !!master && master.length >= MASTER_MIN && same(await sha(password), await sha(master))
     if (byMaster) {
       if (!a) { a = this.make('admin', 'admin', random(16), '', now); this.note('server', 'made the built-in admin account', now) }
-      a.role = 'admin'; a.disabled = false
+      // whoever holds the secret runs the game: nothing another admin did to this account stands in the way
+      a.role = 'admin'; a.disabled = false; delete a.mustChange
       if (this.banned.delete(a.id)) this.store.delete(`b:${a.id}`)
     } else {
       if (over) return { ok: false, why: 'locked' }
@@ -361,7 +369,7 @@ export class AccountBook {
       if (typeof c.stake === 'number') o.stake = money(c.stake) ?? 0
       if (Number.isFinite(c.delta)) {
         const true_ = a.bank - o.debt + Math.round(c.delta), before = a.bank
-        a.bank = Math.min(MAX_BANK, Math.max(0, true_))
+        a.bank = Math.min(this.status.bankCap, Math.max(0, true_))
         o.debt = Math.max(0, -true_)
         this.banked(a, a.bank - before, `room ${match}`, now)
       }
@@ -440,6 +448,7 @@ export class AccountBook {
       case 'bank': {
         const n = money(value)
         if (n === null) return { ok: false, why: 'not a number' }
+        if (n > this.status.bankCap) return { ok: false, why: 'over the cap' }
         const before = a.bank
         a.bank = n
         this.banked(a, n - before, `set by ${by.username}`, now)
@@ -504,6 +513,8 @@ export class AccountBook {
   }
 
   unmute(by: Account, id: string, now: number): Done {
+    // like a ban: one put on a moderator is an admin's to lift, and never the moderator's own
+    if ((this.accounts.get(id)?.role ?? 'user') !== 'user' && by.role !== 'admin') return { ok: false, why: 'is staff' }
     if (!this.muted.delete(id)) return { ok: false, why: 'not muted' }
     this.store.delete(`m:${id}`)
     this.note(by.username, `lifted the mute on ${this.accounts.get(id)?.username ?? id}`, now)
@@ -517,10 +528,18 @@ export class AccountBook {
   /** A room hands on one player's complaint about another. The newest are kept. */
   report(r: ReportIn, now: number): void {
     const text = (v: unknown, most: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, ' ').slice(0, most) : '')
-    const n = (this.reports[this.reports.length - 1]?.n ?? 0) + 1
-    this.reports.push({ n, at: now, room: text(r.room, 8), by: text(r.by, 16), byName: text(r.byName, 24), target: text(r.target, 16), targetName: text(r.targetName, 24), reason: text(r.reason, 200), chat: (Array.isArray(r.chat) ? r.chat : []).slice(-30).map(l => text(l, 260)) })
-    if (this.reports.length > KEEP_REPORTS) this.reports = this.reports.slice(-KEEP_REPORTS)
-    this.store.put('reports', this.reports)
+    // one person can have only so many complaints waiting, so nobody fills the list alone
+    if (this.reports.filter(k => !k.done && k.by === r.by).length >= 5) return
+    const n = this.reports.reduce((most, k) => Math.max(most, k.n), 0) + 1
+    const kept: Report = { n, at: now, room: text(r.room, 8), by: text(r.by, 16), byName: text(r.byName, 24), target: text(r.target, 16), targetName: text(r.targetName, 24), reason: text(r.reason, 200), chat: (Array.isArray(r.chat) ? r.chat : []).slice(-30).map(l => text(l, 260)) }
+    this.reports.push(kept)
+    this.store.put(`r:${n}`, kept)
+    // when there are too many, the oldest settled one goes first, and an open one only when none is settled
+    while (this.reports.length > KEEP_REPORTS) {
+      const settled = this.reports.filter(k => k.done), gone = (settled.length ? settled : this.reports).reduce((a, b) => (b.at < a.at ? b : a))
+      this.reports.splice(this.reports.indexOf(gone), 1)
+      this.store.delete(`r:${gone.n}`)
+    }
   }
 
   /** Reports, those still open first and then the newest. */
@@ -531,7 +550,7 @@ export class AccountBook {
     const r = this.reports.find(k => k.n === n)
     if (!r) return { ok: false, why: 'no such report' }
     r.done = { by: by.username, at: now, what: typeof what === 'string' ? what.slice(0, 40) : 'dismissed' }
-    this.store.put('reports', this.reports)
+    this.store.put(`r:${r.n}`, r)
     this.note(by.username, `settled report ${r.n} on ${r.targetName || r.target}: ${r.done.what}`, now)
     return { ok: true }
   }
@@ -549,14 +568,20 @@ export class AccountBook {
     return [...this.banned.values()].filter(b => !b.until || b.until > now).sort((a, b) => b.at - a.at).map(b => ({ ...b, ...(this.accounts.get(b.id) ? { username: this.accounts.get(b.id)!.username } : {}) }))
   }
 
-  setStatus(by: Account, raw: unknown, now: number): Status {
-    const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof Status, unknown>>
+  setStatus(by: Account, raw: unknown, now: number): Settings {
+    const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof Settings, unknown>>
+    const moment = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : null)
+    for (const key of ['noticeFrom', 'noticeUntil', 'closingAt'] as const) { const at = moment(r[key]); if (at !== null) this.status[key] = at }
+    if (typeof r.cash === 'number' && CASH_CHOICES.includes(r.cash)) this.status.cash = r.cash
+    const cap = money(r.bankCap)
+    if (cap !== null) this.status.bankCap = cap
     if (typeof r.notice === 'string') this.status.notice = r.notice.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200)
     if (typeof r.guests === 'boolean') this.status.guests = r.guests
     if (typeof r.rooms === 'boolean') this.status.rooms = r.rooms
     this.store.put('settings', this.status)
-    this.note(by.username, `settings: guests ${this.status.guests ? 'on' : 'off'}, new rooms ${this.status.rooms ? 'on' : 'off'}, notice ${this.status.notice ? `"${this.status.notice}"` : 'none'}`, now)
-    return this.getStatus()
+    const s = this.status, at = (t: number) => new Date(t).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+    this.note(by.username, `settings: guests ${s.guests ? 'on' : 'off'}, new rooms ${s.rooms ? 'on' : 'off'}, notice ${s.notice ? `"${s.notice}"` : 'none'}${s.closingAt ? `, maintenance from ${at(s.closingAt)}` : ''}, start cash ${s.cash}, bank cap ${s.bankCap}`, now)
+    return this.settings()
   }
 
   audit(): AuditLine[] { return [...this.log].reverse() }

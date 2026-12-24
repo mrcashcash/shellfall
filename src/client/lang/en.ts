@@ -686,6 +686,7 @@ export const en = {
   "account.banned": "This player has been banned.",
   "account.banned.until": "This player is banned until {when}.",
   "account.banned.why": "Reason: {why}",
+  "status.closing": "Maintenance starts {when}. No new rooms after that; matches under way can finish.",
   "room.removed": "An admin removed you from that room.",
   "err.muted": "You are muted for now and cannot chat.",
   "report.open": "Report a player",
