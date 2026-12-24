@@ -12,7 +12,7 @@ describe('the first screen\'s menu', () => {
   })
   it('lists every way to play alone and every extra exactly once', () => {
     expect([...TILES.solo]).toEqual(['practice', 'campaign', 'daily', 'weekly', 'range', 'how'])
-    expect([...TILES.more]).toEqual(['editor', 'cup', 'tables', 'medals'])
+    expect([...TILES.more]).toEqual(['profile', 'editor', 'cup', 'tables', 'medals'])
     const all = [...TILES.solo, ...TILES.more]
     expect(new Set(all).size).toBe(all.length)
   })
@@ -30,6 +30,6 @@ describe('the first screen\'s menu', () => {
     expect(firstTab('ABCDE', 'solo')).toBe('online')
   })
   it('has the words every dialog needs', () => {
-    for (const k of ['dialog.cancel', 'dialog.discard', 'dialog.delete', 'dialog.copy', 'dialog.stay', 'hud.leave.confirm', 'home.medals.title', 'home.settings']) for (const d of [E, H]) expect(d[k], k).toBeTruthy()
+    for (const k of ['dialog.cancel', 'dialog.discard', 'dialog.delete', 'dialog.copy', 'dialog.stay', 'hud.leave.confirm', 'home.medals.title', 'home.settings', 'home.profile.title', 'profile.level', 'profile.xp', 'profile.next', 'profile.met', 'profile.met.none', 'profile.met.games', 'profile.invite', 'profile.guest', 'profile.account', 'profile.rating', 'profile.played', 'profile.won', 'profile.unrated', 'profile.top', 'profile.loading', 'profile.failed', 'profile.allOpen', 'over.xp', 'over.levelUp', 'home.level']) for (const d of [E, H]) expect(d[k], k).toBeTruthy()
   })
 })

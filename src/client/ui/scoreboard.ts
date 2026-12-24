@@ -6,7 +6,11 @@ import type { Link } from '../net'
 import { matchCanBeKept, matchShareButton, replayLinkButton } from '../replayPage'
 import { portrait } from '../scene/portrait'
 import { store } from '../store'
-import { headline, winnersOf } from './results'
+import { levelOf } from '../../shared/level'
+import { MEDALS } from '../../shared/achievements'
+import { art } from './art'
+import { fetchMe, levelBar } from './profile'
+import { headline, justWon, winnersOf, xpOfMatch } from './results'
 import './results.css'
 
 /** The end of a match: a podium for the top three, then what every player did. */
@@ -39,12 +43,27 @@ export function overScreen(link: Link, leave: () => void, playLevel?: (level: nu
   if (stat(sharp).shots >= 3 && stat(sharp).hits > 0) awards.push([t('award.eye'), sharp, t('award.eye.what', { pct: accuracy(sharp) })])
   if (stat(hoarder).crates > 0) awards.push([t('award.crates'), hoarder, stat(hoarder).crates === 1 ? t('award.crates.one') : t('award.crates.many', { n: stat(hoarder).crates })])
 
+  // what the match was worth: the server gives it, so the level shown is asked for once the result has had time to land
+  const gain = xpOfMatch(v, store.you)
+  const gained = gain > 0 ? h('div', { class: 'gain' }, h('strong', null, t('over.xp', { n: gain }))) : null
+  if (gained) setTimeout(() => void fetchMe().then(me => {
+    if (!me || !gained.isConnected) return
+    const up = levelOf(Math.max(0, me.xp - gain)).level < me.level
+    gained.replaceChildren(h('strong', null, t('over.xp', { n: gain }) + (up ? `  ${t('over.levelUp', { n: me.level })}` : '')), levelBar(me))
+  }), 3000)
+  // medals this match added, large; main sets them as the match ends, in the same turn this screen is made
+  const medals = h('ul', { class: 'earned' })
+  setTimeout(() => medals.replaceChildren(...justWon.ids.filter(id => MEDALS.some(k => k.id === id)).map(id =>
+    h('li', null, h('img', { src: art('medal', id), alt: '', width: 84, height: 84 }), td(`medal.${id}.name`)))), 0)
+
   return h('section', { class: 'panel over' },
     h('div', { class: `banner ${head.mood}` },
       shown.length > 0 && h('div', { class: 'line-up' + (shown.length > 2 ? ' many' : '') }, shown.map(src => h('img', { src, alt: '', width: 288, height: 192 }))),
       h('h2', null, title)),
     sides && h('p', { class: 'note' }, sides.map(s => `${team(s.t)} ${s.score}`).join(', ')),
     h('ol', { class: 'podium' }, steps),
+    medals,
+    gained,
     awards.length > 0 && h('ul', { class: 'awards' }, awards.map(([name, p, what]) => h('li', null, h('span', null, name), h('strong', { dir: 'auto' }, p.name), h('small', null, what)))),
     h('table', { class: 'recap' },
       h('thead', null, h('tr', null, [t('over.col.player'), t('col.score'), t('col.kills'), t('col.damage'), t('over.col.target'), t('over.col.crates')].map(text => h('th', { scope: 'col' }, text)))),

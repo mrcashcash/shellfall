@@ -1,3 +1,4 @@
+import { further } from '../shared/tutorial'
 import { SYNC_KEYS, type Progress } from '../shared/account'
 
 const parse = (text: string | undefined): unknown => {
@@ -24,6 +25,9 @@ export function mergeProgress(device: Progress, account: Progress): Progress {
   const out: Progress = {}
   // the account's own choice where there is one, else the device's
   for (const key of ['name', 'look', 'coached'] as const) { const v = account[key] ?? device[key]; if (v !== undefined) out[key] = v }
+
+  // the walk-through: whichever is further along, so nobody is sent back through steps they finished elsewhere
+  if (device.tutorial !== undefined || account.tutorial !== undefined) out.tutorial = further(device.tutorial, account.tutorial)
 
   const a = parse(device.campaign), b = parse(account.campaign)
   const stars = (v: unknown): number[] => (Array.isArray(v) ? v.map(n => Math.min(3, count(n))) : [])

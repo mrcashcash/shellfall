@@ -1,4 +1,6 @@
+import { justWon } from './ui/results'
 import { privacyScreen } from './ui/privacy'
+import { profileScreen } from './ui/profile'
 import { MEDALS, earned } from '../shared/achievements'
 import type { Action } from '../shared/match'
 import { levelActions, stars } from '../shared/campaign'
@@ -110,6 +112,12 @@ function openTables(): void {
   editorEl = tablesScreen({ back: closePanel })
   screen.replaceChildren(editorEl)
 }
+function openProfile(): void {
+  homeEl = null
+  // inviting someone is making a room and sending them its link, which the lobby offers
+  editorEl = profileScreen({ back: closePanel, invite: () => void create(localStorage.getItem('shellfall.name') || 'Player') })
+  screen.replaceChildren(editorEl)
+}
 function openPrivacy(): void {
   homeEl = null
   editorEl = privacyScreen({ back: closePanel, tables: openTables })
@@ -156,8 +164,8 @@ function startPractice(): void {
   const v = store.view
   if (!v || v.phase !== 'lobby' || v.hostId !== store.you || v.players.length !== 1) return
   if (pendingLevel !== null) {
-    // -1 is the target range, -2 today's challenge, -3 this week's twist; anything else is a campaign level
-    const acts: Action[] = pendingLevel === -3 ? dailyActions(weekKey(Date.now())) : pendingLevel === -2 ? dailyActions(dayOf(Date.now())) : pendingLevel < 0 ? [{ a: 'config', config: { mode: 'range', rounds: 3, turnSecs: 90 } }, { a: 'start' }] : levelActions(pendingLevel)
+    // -1 is the target range, -2 today's challenge, -3 this week's twist, -4 the guided first match; anything else is a campaign level
+    const acts: Action[] = pendingLevel === -4 ? [{ a: 'addBot', skill: 1 }, { a: 'config', config: { rounds: 3, turnSecs: 90, size: 'compact', bank: false } }, { a: 'start' }] : pendingLevel === -3 ? dailyActions(weekKey(Date.now())) : pendingLevel === -2 ? dailyActions(dayOf(Date.now())) : pendingLevel < 0 ? [{ a: 'config', config: { mode: 'range', rounds: 3, turnSecs: 90 } }, { a: 'start' }] : levelActions(pendingLevel)
     for (const act of acts) link?.act(act)
     pendingLevel = null
     return
@@ -307,6 +315,7 @@ function render(): void {
       if (mine && lastPhase) {
         // medals: anything new is added to the tally and announced
         const have = medalsWon(), fresh = earned(v, store.you, campaignStars()).filter(id => !have.includes(id))
+        justWon.ids = fresh
         if (fresh.length) {
           localStorage.setItem('shellfall.medals', JSON.stringify([...have, ...fresh]))
           fresh.forEach((id, i) => setTimeout(() => { audio.medal(); hud.toast(t('medal.won', { name: MEDALS.some(k => k.id === id) ? td(`medal.${id}.name`) : id })) }, 1200 + i * 2200))
@@ -324,7 +333,7 @@ function render(): void {
     lastPhase = ''
     if (editorEl) return
     if (!link && !homeEl) {
-      homeEl = homeScreen({ create, join, seat, practice, campaign, range: name => campaign(name, -1), daily: name => campaign(name, -2), weekly: name => campaign(name, -3), editor: openEditor, tables: openTables, privacy: openPrivacy, cup: startCup }, invitedCode(), notice)
+      homeEl = homeScreen({ create, join, seat, practice, campaign, range: name => campaign(name, -1), learn: name => campaign(name, -4), daily: name => campaign(name, -2), weekly: name => campaign(name, -3), editor: openEditor, profile: openProfile, tables: openTables, privacy: openPrivacy, cup: startCup }, invitedCode(), notice)
       notice = null
       screen.replaceChildren(homeEl)
     } else if (link && !homeEl) screen.replaceChildren(h('p', { class: 'joining' }, t('net.joining')))

@@ -52,3 +52,22 @@ describe('whose tanks stand on the banner', () => {
     expect(winnersOf(view(['a', 'b', 'c', 'd', 'e', 'f'].map(id => p(id, 100))))).toHaveLength(4)
   })
 })
+
+import { xpOfMatch } from '../src/client/ui/results'
+
+const A16 = 'a'.repeat(16), B16 = 'b'.repeat(16)
+describe('the experience the results show', () => {
+  it('is what the server will give: full among people', () => {
+    const v = view([{ ...p(A16, 300), kills: 2 }, p(B16, 120)])
+    expect(xpOfMatch(v, A16)).toBe(160)
+    expect(xpOfMatch(v, B16)).toBe(52)
+  })
+  it('is halved against bots alone', () => {
+    const v = view([{ ...p(A16, 100), kills: 1 }, { ...p('bot1', 0), bot: 1 } as ReturnType<typeof p>])
+    expect(xpOfMatch(v, A16)).toBe(62)
+  })
+  it('is nothing on the range, or for someone who only watched', () => {
+    expect(xpOfMatch(view([p(A16, 900)], { mode: 'range' }), A16)).toBe(0)
+    expect(xpOfMatch(view([p(A16, 300), p(B16, 120)]), 'c'.repeat(16))).toBe(0)
+  })
+})

@@ -83,3 +83,17 @@ describe('where someone with a record from before levels starts', () => {
     expect(startXp(NaN, -3)).toBe(0)
   })
 })
+
+import { levelShare } from '../src/shared/level'
+
+describe('how full the level bar is', () => {
+  it('is the share of the level done, in whole hundredths', () => {
+    expect(levelShare(0)).toBe(0)
+    expect(levelShare(50)).toBe(50)
+    expect(levelShare(100)).toBe(0)
+    expect(levelShare(200)).toBe(50)
+  })
+  it('is full at the top level', () => {
+    expect(levelShare(1e9)).toBe(100)
+  })
+})

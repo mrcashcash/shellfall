@@ -1,6 +1,7 @@
 import { art, picture } from './art'
 import { confirmBox } from './dialog'
-import { STEPS, stepDone, type Snap } from '../../shared/tutorial'
+import { needsShop, type Snap } from '../../shared/tutorial'
+import { coach } from '../coach'
 import { ELEV_MAX, ELEV_MIN, POWER_MAX, POWER_MIN, RANGE_SHOTS, WIND_MAX } from '../../shared/constants'
 import { GEAR } from '../../shared/match'
 import type { WeaponId } from '../../shared/types'
@@ -136,26 +137,24 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
 
   // a few pointers on a player's first turn ever, one at a time
   // each step waits for the player to do the thing; reading the wind is the one they tick off themselves
-  const TIPS = STEPS.map(s => t(`tip.${s.id}`))
+  const owned = (): number => { const me = store.me(); return me ? Object.values(me.ammo).reduce((a, n) => a + (Number.isFinite(n) ? n : 0), 0) + Object.values(me.items).reduce((a, n) => a + n, 0) + Object.values(me.upgrades ?? {}).reduce((a, n) => a + (n ?? 0), 0) : 0 }
   let fired = 0, seenShots = 0
-  const snap = (): Snap => ({ heading: headingDeg(), elevation: game.aim.elevation, power: game.aim.power, fired })
-  let stepFrom: Snap | null = null
-  window.addEventListener('shellfall:tutorial', () => { tip = 0; stepFrom = null })
-  let tip = localStorage.getItem('shellfall.coached') ? TIPS.length : 0
+  const snap = (): Snap => ({ heading: headingDeg(), elevation: game.aim.elevation, power: game.aim.power, fired, bought: owned(), weapon: game.aim.weapon, phase: store.view?.phase })
+  window.addEventListener('shellfall:tutorial', () => coach.restart())
   const tipText = h('p', null, '')
   const tipCount = h('span', null, '')
-  const endTips = () => { tip = TIPS.length; localStorage.setItem('shellfall.coached', '1'); coach.hidden = true }
-  const coach = h('div', { class: 'coach', hidden: true, role: 'status' }, tipText,
+  const endTips = () => { coach.skip(); coachEl.hidden = true }
+  const coachEl = h('div', { class: 'coach', hidden: true, role: 'status' }, tipText,
     h('div', null, tipCount,
       h('span', null, h('button', { type: 'button', class: 'link', onclick: endTips }, t('tip.skip')), ' ',
-        h('button', { type: 'button', class: 'quiet', onclick: () => { tip++; stepFrom = snap(); if (tip >= TIPS.length) endTips(); else hud.update() } }, t('tip.next')))))
+        h('button', { type: 'button', class: 'quiet', onclick: () => { coach.next(snap()); hud.update() } }, t('tip.next')))))
 
   const watchNote = h('p', { class: 'watch-note', hidden: true }, t('hud.watchNote'))
   // for those watching: call the round's winner before the first shot, for points that buy nothing
   const picks = h('div', { class: 'picks', hidden: true })
   let picksKey = ''
   let myCall: { round: number; target: string } | null = null
-  const el = h('div', { class: 'hud' }, watchNote, picks, h('div', { class: 'topbar' }, strip, banner, h('div', { class: 'topright' }, wind, corner)), h('div', { class: 'deck' }, gunner, rack), help, coach)
+  const el = h('div', { class: 'hud' }, watchNote, picks, h('div', { class: 'topbar' }, strip, banner, h('div', { class: 'topright' }, wind, corner)), h('div', { class: 'deck' }, gunner, rack), help, coachEl)
   let weaponKey = ''
   let lastSecond = -1
 
@@ -226,13 +225,11 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
       const shots = v.tanks.find(k => k.id === store.you)?.shots ?? 0
       if (shots > seenShots) fired += shots - seenShots
       seenShots = shots
-      if (tip < TIPS.length && v.tanks.some(k => k.id === store.you)) {
-        stepFrom ??= snap()
-        // the next step is measured from this very moment, so the move that finished one cannot be missed by the next
-        if (stepDone(STEPS[tip].id, stepFrom, snap())) { tip++; stepFrom = snap(); if (tip >= TIPS.length) endTips() }
-      }
-      coach.hidden = !(can && tip < TIPS.length)
-      if (!coach.hidden) { tipText.textContent = TIPS[tip]; tipCount.textContent = t('tip.count', { n: tip + 1, total: TIPS.length }) }
+      if (v.tanks.some(k => k.id === store.you)) coach.see(snap())
+      // the steps about the shop are held over in a match that has none
+      const step = coach.step(), shopless = v.config.mode === 'range' || v.config.mode === 'bare'
+      coachEl.hidden = !(can && step && !(shopless && needsShop(step)))
+      if (!coachEl.hidden && step) { tipText.textContent = t(`tip.${step}`); tipCount.textContent = t('tip.count', coach.count()) }
       for (const c of controls) {
         c.input.disabled = !can
         const n = c.read()

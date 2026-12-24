@@ -1,0 +1,82 @@
+import { MEDALS } from '../../shared/achievements'
+import { MAX_LEVEL, levelShare } from '../../shared/level'
+import { account } from '../account'
+import { h } from '../dom'
+import { nm, t, td } from '../i18n'
+import { LOOKS, type LookKind, lookName, lookRule, readCounters, unlocked } from '../looks'
+import { auth } from '../net'
+import { medalsWon } from '../progress'
+import { art } from './art'
+import './profile.css'
+
+/** What the server keeps about the one asking. */
+export interface Me {
+  id: string; name: string; rating: number | null; played: number; won: number; rank: number | null
+  xp: number; level: number; into: number; need: number
+  met: { id: string; name: string; games: number; last: number }[]
+}
+
+/** Asks the server who this player is to it: level, record and the people they have played with. Null when it cannot be reached. */
+export async function fetchMe(): Promise<Me | null> {
+  try {
+    const res = await fetch('/api/me', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(auth()) })
+    return res.ok ? ((await res.json()) as Me) : null
+  } catch { return null }
+}
+
+/** The level as a number in a ring, with a bar under it for how far along the level is. */
+export function levelBar(me: Pick<Me, 'xp' | 'level' | 'into' | 'need'>): HTMLElement {
+  const share = levelShare(me.xp)
+  return h('div', { class: 'level' },
+    h('strong', { class: 'badge' }, String(me.level)),
+    h('div', { class: 'bar-wrap' },
+      h('span', null, t('profile.level', { n: me.level })),
+      h('div', { class: 'bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(share) }, h('i', { style: `width:${share}%` })),
+      h('small', null, me.level >= MAX_LEVEL ? t('profile.top') : t('profile.xp', { into: me.into, need: me.need }))))
+}
+
+/** The first look still locked, of any kind, and what opens it. Null when everything is open. */
+function nextLook(): string | null {
+  const c = readCounters()
+  for (const kind of ['paint', 'top', 'gear'] as LookKind[]) {
+    const i = unlocked(c, LOOKS[kind]).indexOf(false)
+    if (i >= 0) return t('profile.next', { name: lookName(kind, i), rule: lookRule(kind, i) })
+  }
+  return null
+}
+
+/** The player's own page: level, record, medals, and the people they have played with. */
+export function profileScreen(act: { back(): void; invite(): void }): HTMLElement {
+  const who = account(), got = medalsWon()
+  const body = h('div', { class: 'profile-body', role: 'status' }, t('profile.loading'))
+  void fetchMe().then(me => {
+    if (!me) { body.replaceChildren(h('p', { class: 'note' }, t('profile.failed'))); return }
+    const stat = (label: string, value: string) => h('li', null, h('strong', null, value), h('span', null, label))
+    body.replaceChildren(
+      levelBar(me),
+      h('ul', { class: 'stats' },
+        stat(t('profile.rating'), me.rating === null || me.rank === null ? t('profile.unrated') : `${me.rating} (#${me.rank})`),
+        stat(t('profile.played'), String(me.played)), stat(t('profile.won'), String(me.won))),
+      h('p', { class: 'note' }, nextLook() ?? t('profile.allOpen')),
+      h('h2', null, t('home.medals', { won: got.filter(id => MEDALS.some(k => k.id === id)).length, total: MEDALS.length })),
+      medalGrid(got),
+      h('h2', null, t('profile.met')),
+      me.met.length
+        ? h('ul', { class: 'met' }, me.met.map(m => h('li', null, h('bdi', null, nm(m.name)), h('small', null, t('profile.met.games', { n: m.games })),
+            h('button', { type: 'button', class: 'quiet', onclick: () => act.invite() }, t('profile.invite')))))
+        : h('p', { class: 'note' }, t('profile.met.none')),
+    )
+  })
+  return h('aside', { class: 'side profile', 'aria-label': t('home.profile.title') },
+    h('header', { class: 'side-head' }, h('h1', null, t('home.profile.title')), h('button', { type: 'button', class: 'quiet', onclick: () => act.back() }, t('editor.back'))),
+    h('p', { class: 'note' }, who ? t('profile.account', { name: who.username }) : t('profile.guest')),
+    body,
+  )
+}
+
+/** Every medal as a struck medal: the ones won in colour, the rest dim, each with how it is won. */
+export function medalGrid(got: readonly string[]): HTMLElement {
+  return h('ul', { class: 'medal-grid' }, MEDALS.map(k => h('li', { class: got.includes(k.id) ? 'won' : '' },
+    h('img', { src: art('medal', k.id), alt: '', width: 96, height: 96, loading: 'lazy', decoding: 'async', draggable: false }),
+    h('strong', null, td(`medal.${k.id}.name`)), h('span', null, td(`medal.${k.id}.how`)))))
+}

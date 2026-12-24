@@ -1,3 +1,4 @@
+import { MEDALS } from '../src/shared/achievements'
 import { describe, expect, it } from 'vitest'
 import { ITEM_IDS, UPGRADE_IDS, WEAPON_IDS } from '../src/shared/weapons'
 import { TILES } from '../src/client/ui/menu'
@@ -15,12 +16,12 @@ describe('the pictures', () => {
     const all = [
       ...WEAPON_IDS.map(id => art('shell', id)), ...ITEM_IDS.map(id => art('gear', id)),
       ...UPGRADE_IDS.map(id => art('up', id)), ...[...TILES.solo, ...TILES.more].map(id => art('menu', id)),
-      KEY_ART,
+      KEY_ART, ...MEDALS.map(k => art('medal', k.id)),
     ]
-    expect(all.length).toBe(44)
+    expect(all.length).toBe(59)
     for (const url of all) expect(have.has(url), url).toBe(true)
   })
   it('has no picture that nothing shows', () => {
-    expect(have.size).toBe(44)
+    expect(have.size).toBe(59)
   })
 })

@@ -20,7 +20,7 @@ export interface AccountView { id: string; username: string; role: Role; bank: n
  * The notes a browser keeps under `shellfall.<key>` that belong to the player and not to the device:
  * these are saved to an account and put back wherever its owner logs in. Sound, graphics and language stay with the device.
  */
-export const SYNC_KEYS = ['name', 'campaign', 'medals', 'record', 'daily', 'weekly', 'look', 'coached', 'maps'] as const
+export const SYNC_KEYS = ['name', 'campaign', 'medals', 'record', 'daily', 'weekly', 'look', 'coached', 'maps', 'tutorial'] as const
 export type SyncKey = (typeof SYNC_KEYS)[number]
 export type Progress = Partial<Record<SyncKey, string>>
 /** all of an account's saved notes together may be no longer than this */

@@ -65,3 +65,9 @@ export function metIn(r: Finished): { id: string; other: string; name: string }[
 export function startXp(played: number, won: number): number {
   return XP_FINISH * whole(played) + XP_WIN * Math.min(whole(played), whole(won))
 }
+
+/** How full the level bar is, 0 to 100. Full at the top level, where there is nothing left to earn. */
+export function levelShare(xp: number): number {
+  const at = levelOf(xp)
+  return at.need > 0 ? Math.floor((at.into / at.need) * 100) : 100
+}

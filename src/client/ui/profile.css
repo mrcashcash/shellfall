@@ -1,0 +1,35 @@
+/* The player's page, the level bar wherever it is shown, and medals drawn as medals. */
+.level { display: flex; align-items: center; gap: 12px; }
+.level .badge { flex: none; display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; font: 700 24px/1 var(--display); color: var(--amber);
+  background: radial-gradient(circle at 35% 30%, rgba(255, 200, 87, 0.28), rgba(255, 200, 87, 0.06)); box-shadow: inset 0 0 0 2px var(--amber); }
+.level .bar-wrap { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.level .bar-wrap span { font-weight: 600; }
+.level .bar { height: 8px; border-radius: 4px; background: rgba(243, 234, 216, 0.14); overflow: hidden; }
+.level .bar i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, #ff8a3d, var(--amber)); }
+.level small { opacity: 0.7; font-size: 12px; }
+.profile-body { display: grid; gap: 14px; }
+.profile h2 { font-size: 16px; margin: 6px 0 0; }
+.profile .stats { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.profile .stats li { display: grid; gap: 2px; padding: 10px; border-radius: var(--r-s, 9px); background: rgba(243, 234, 216, 0.06); text-align: center; }
+.profile .stats strong { font-size: 20px; color: var(--amber); }
+.profile .stats span { font-size: 12px; opacity: 0.75; }
+.profile .met { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.profile .met li { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: var(--r-s, 9px); background: rgba(243, 234, 216, 0.05); }
+.profile .met bdi { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile .met small { opacity: 0.7; }
+ul.medal-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
+ul.medal-grid li { display: grid; justify-items: center; gap: 2px; text-align: center; font-size: 11px; line-height: 1.25; opacity: 1; }
+ul.medal-grid img { width: 80px; height: 80px; border-radius: 10px; object-fit: cover; filter: grayscale(1) brightness(0.45); }
+ul.medal-grid li.won img { filter: none; box-shadow: 0 0 0 2px var(--amber), 0 6px 14px rgba(0, 0, 0, 0.5); }
+ul.medal-grid strong { font-size: 12px; }
+ul.medal-grid li:not(.won) strong, ul.medal-grid li:not(.won) span { opacity: 0.6; }
+ul.medal-grid li.won strong { color: var(--amber); }
+.home .sub ul.medal-grid { max-height: 46vh; overflow: auto; padding: 4px 4px 4px 0; }
+.home .name-row { display: flex; align-items: center; gap: 8px; }
+.home .name-row input { flex: 1; min-width: 0; }
+.home .lv { flex: none; padding: 6px 10px; border-radius: 999px; font: 700 13px/1 var(--display); color: var(--amber); box-shadow: inset 0 0 0 1.5px var(--amber); background: rgba(255, 200, 87, 0.1); white-space: nowrap; }
+.over .gain { display: grid; gap: 8px; padding: 10px 12px; border-radius: var(--r-s, 9px); background: rgba(243, 234, 216, 0.06); margin: 8px 0; }
+.over .gain > strong { color: var(--amber); }
+.over .earned { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin: 8px 0; padding: 0; list-style: none; }
+.over .earned li { display: grid; justify-items: center; gap: 2px; font-size: 12px; font-weight: 600; color: var(--amber); }
+.over .earned img { width: 96px; height: 96px; border-radius: 12px; object-fit: cover; box-shadow: 0 0 0 2px var(--amber), 0 8px 18px rgba(0, 0, 0, 0.55); }

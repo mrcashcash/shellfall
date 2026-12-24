@@ -1,3 +1,5 @@
+import { coach } from '../coach'
+import './shop.css'
 import { picture } from './art'
 import type { ItemId, WeaponId } from '../../shared/types'
 import { FUEL_UNITS, ITEMS, ITEM_IDS, UPGRADES, UPGRADE_IDS, WEAPONS } from '../../shared/weapons'
@@ -30,7 +32,14 @@ export function shopScreen(link: Link): HTMLElement {
       }, label),
     )
 
-  return h('section', { class: 'panel shop' },
+  // the walk-through passes through here once: reaching the shop is a step, and so is buying something
+  const owned = me ? Object.values(me.ammo).reduce((a, n) => a + (Number.isFinite(n) ? n : 0), 0) + Object.values(me.items).reduce((a, n) => a + n, 0) + Object.values(me.upgrades ?? {}).reduce((a, n) => a + (n ?? 0), 0) : 0
+  const seen = { heading: 0, elevation: 0, power: 0, fired: 0, bought: owned, phase: 'shop' }
+  if (me) while (coach.see(seen)) { /* the shop step, then the buying step if something was bought */ }
+  const teach = me && coach.step() === 'buy'
+
+  return h('section', { class: 'panel shop' + (teach ? ' teaching' : '') },
+    teach && h('p', { class: 'shop-tip', role: 'status' }, t('tip.shop.buy'), ' ', h('button', { type: 'button', class: 'link', onclick: (e: Event) => { coach.skip(); (e.currentTarget as HTMLElement).parentElement!.remove() } }, t('tip.skip'))),
     h('header', null,
       h('div', null,
         h('h2', null, t('shop.title', { round: v.round + 1, rounds: v.config.rounds })),

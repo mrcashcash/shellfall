@@ -1,7 +1,7 @@
 import { h } from '../dom'
 
-/** What a picture is of: a shell, a piece of gear, an upgrade, or a choice on the first screen's menu. */
-export type ArtKind = 'shell' | 'gear' | 'up' | 'menu'
+/** What a picture is of: a shell, a piece of gear, an upgrade, a choice on the first screen's menu, or a medal. */
+export type ArtKind = 'shell' | 'gear' | 'up' | 'menu' | 'medal'
 
 /** Where the picture of one thing is served from. The files are in public/art, one folder for each kind. */
 export const art = (kind: ArtKind, id: string): string => `/art/${kind}/${id}.webp`

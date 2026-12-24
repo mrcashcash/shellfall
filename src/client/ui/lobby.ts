@@ -1,3 +1,4 @@
+import { mapThumb } from './mapThumb'
 import { portrait } from '../scene/portrait'
 import './lobby.css'
 import { copyBox } from './dialog'
@@ -107,6 +108,12 @@ export function lobbyScreen(link: Link, leave: () => void): HTMLElement {
           pick(t('lobby.rounds'), v.config.rounds, [3, 4, 5, 6, 8, 10].map(n => [n, String(n)]), n => link.act({ a: 'config', config: { rounds: n } })),
           pick(t('lobby.turnTime'), v.config.turnSecs, [15, 25, 40, 60, 90].map(n => [n, t('unit.secs', { n })]), n => link.act({ a: 'config', config: { turnSecs: n } })),
         ),
+        // the maps as small pictures to choose from; the list beside "Two teams" stays, for the keyboard and for screen readers
+        !v.config.custom && h('div', { class: 'maps', role: 'group', 'aria-label': t('lobby.map') }, MAPS.map(id => {
+          const src = mapThumb(id)
+          return h('button', { type: 'button', class: id === v.config.map ? 'on' : '', 'aria-pressed': String(id === v.config.map), onclick: () => link.act({ a: 'config', config: { map: id } }) },
+            src && h('img', { src, alt: '', width: 64, height: 64 }), h('span', null, t(`map.${id}`)))
+        })),
         h('div', { class: 'row' },
           v.config.custom && h('p', { class: 'note' }, t('lobby.custom'), ' ', h('button', { type: 'button', class: 'quiet', onclick: () => link.act({ a: 'map', data: null }) }, t('lobby.custom.off'))),
           !v.config.custom && h('label', { class: 'pick' }, t('lobby.map'), h('select', { onchange: (e: Event) => link.act({ a: 'config', config: { map: (e.target as HTMLSelectElement).value as MapId } }) },

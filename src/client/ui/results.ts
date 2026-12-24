@@ -1,3 +1,4 @@
+import { gainsOf } from '../../shared/level'
 import type { MatchView } from '../../shared/match'
 
 /** How the match went for the one looking at the results. Someone who only watched has no stake in it. */
@@ -37,3 +38,12 @@ export function winnersOf(v: Pick<MatchView, 'players' | 'config'>): string[] {
   const who = h.key === 'over.level' ? [] : h.key === 'over.team.win' ? ranked.filter(p => p.team === h.args.team) : ranked.filter(p => p.score === ranked[0].score)
   return who.slice(0, BANNER_ROOM).map(p => p.id)
 }
+
+/** The experience this match is worth to `you`, worked out as the server does it. For show only: the server gives it. */
+export function xpOfMatch(v: Pick<MatchView, 'players' | 'config'>, you: string): number {
+  const players = v.players.map(p => ({ id: p.id, name: p.name, score: p.score, kills: p.kills ?? 0, bot: p.bot ?? 0, finished: !!p.bot || p.connected !== false, place: 1 + v.players.filter(q => q.score > p.score).length }))
+  return gainsOf({ mode: v.config.mode ?? 'classic', players }).find(g => g.id === you)?.xp ?? 0
+}
+
+/** The medals the match just finished added to this player's tally, for the results to show large. Set as the match ends. */
+export const justWon: { ids: string[] } = { ids: [] }

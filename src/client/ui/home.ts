@@ -1,5 +1,6 @@
 import { art } from './art'
 import { accountBar } from './accountBar'
+import { fetchMe, medalGrid } from './profile'
 import { LEVELS } from '../../shared/campaign'
 import { MEDALS } from '../../shared/achievements'
 import { dayOf, twistOf, weekKey } from '../../shared/daily'
@@ -24,11 +25,15 @@ export interface HomeActions {
   editor(): void
   /** the record books */
   tables(): void
+  /** the player's own page */
+  profile(): void
   privacy(): void
   /** start a tournament and go to its page */
   cup(name: string): Promise<string | null>
   /** alone on the target range */
   range(name: string): Promise<string | null>
+  /** the guided first match: one easy bot, three rounds, the pointers on */
+  learn(name: string): Promise<string | null>
 }
 
 function record(): HTMLElement | null {
@@ -116,7 +121,7 @@ export function homeScreen(act: HomeActions, invited: string | null, notice: str
   const todays = dailyBest(dayOf(Date.now()))
   const title: Record<Tile, string> = {
     practice: t('home.practice.title'), campaign: t('home.campaign.title'), daily: t('home.daily.title'), weekly: t('home.weekly.title'),
-    range: t('home.range.title'), how: t('home.how.title'), editor: t('home.editor'), cup: t('home.cup'), tables: t('home.tables'), medals: t('home.medals.title'),
+    range: t('home.range.title'), how: t('home.how.title'), editor: t('home.editor'), cup: t('home.cup'), tables: t('home.tables'), medals: t('home.medals.title'), profile: t('home.profile.title'),
   }
   const desc: Record<Tile, string> = {
     practice: t('home.practice.desc'),
@@ -125,6 +130,7 @@ export function homeScreen(act: HomeActions, invited: string | null, notice: str
     weekly: weeks === null ? t('home.weekly.desc', { twist }) : t('home.weekly.desc.best', { twist, best: weeks }),
     range: t('home.range.desc'), how: t('home.how.desc'), editor: t('home.editor.desc'), cup: t('home.cup.desc'), tables: t('home.tables.desc'),
     medals: t('home.medals.desc', { won: medalCount, total: MEDALS.length }),
+    profile: t('home.profile.desc'),
   }
   const run: Record<Tile, (btn: HTMLButtonElement) => void> = {
     practice: b => void go(b, () => act.practice(who())),
@@ -132,15 +138,15 @@ export function homeScreen(act: HomeActions, invited: string | null, notice: str
     daily: b => void go(b, () => act.daily(who())),
     weekly: b => void go(b, () => act.weekly(who())),
     range: b => void go(b, () => act.range(who())),
-    // the walk-through again: the target range, with the step-by-step pointers switched back on
+    // the walk-through again: a short match against one easy bot, with the step-by-step pointers switched back on
     how: b => void go(b, () => {
-      localStorage.removeItem('shellfall.coached')
       window.dispatchEvent(new Event('shellfall:tutorial'))
-      return act.range(who())
+      return act.learn(who())
     }),
     editor: () => act.editor(),
     cup: b => void go(b, () => act.cup(who())),
     tables: () => act.tables(),
+    profile: () => act.profile(),
     medals: () => into('more', medals),
   }
   const tile = (id: Tile) => {
@@ -162,7 +168,7 @@ export function homeScreen(act: HomeActions, invited: string | null, notice: str
     return h('li', null, btn)
   })))
   const medals = sub(t('home.medals', { won: medalCount, total: MEDALS.length }),
-    h('ul', { class: 'medals' }, MEDALS.map(k => h('li', { class: got.includes(k.id) ? 'won' : '' }, h('strong', null, td(`medal.${k.id}.name`)), h('span', null, td(`medal.${k.id}.how`))))))
+    medalGrid(got))
 
   // the language: each one is listed under its own name, and choosing one redraws the whole page in it
   const language = h('label', { class: 'pick lang' }, t('home.lang'), h('select', {
@@ -217,12 +223,16 @@ export function homeScreen(act: HomeActions, invited: string | null, notice: str
   try { saved = localStorage.getItem('shellfall.tab') } catch { /* opens on the first tab */ }
   pick(firstTab(invited, saved))
 
+  // the level the server keeps for this player, shown by the name once it is known; it opens the profile
+  const level: HTMLButtonElement = h('button', { type: 'button', class: 'lv', hidden: true, onclick: () => act.profile() })
+  void fetchMe().then(me => { if (me) { level.textContent = t('home.level', { n: me.level }); level.title = t('home.profile.title'); level.hidden = false } })
+
   return h('main', { class: 'home' },
     h('h1', null, 'Shellfall'),
     h('p', { class: 'pitch' }, t('home.pitch')),
     h('div', { class: 'card' },
       accountBar(),
-      h('label', { for: 'name' }, t('home.name')), name,
+      h('label', { for: 'name' }, t('home.name')), h('div', { class: 'name-row' }, name, level),
       tabs,
       panes.online, panes.solo, panes.more,
       err,

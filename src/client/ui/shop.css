@@ -1,0 +1,3 @@
+/* The one line the walk-through adds to the shop, and the glow on what can be bought. */
+.shop .shop-tip { margin: 0 0 10px; padding: 10px 14px; border-radius: var(--r-s, 9px); background: rgba(255, 200, 87, 0.14); box-shadow: inset 0 0 0 1.5px var(--amber); font-size: 15px; line-height: 1.4; }
+.shop.teaching .goods li:not(.dear) button:not(:disabled) { box-shadow: 0 0 0 2px var(--amber); }

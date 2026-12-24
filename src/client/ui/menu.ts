@@ -4,7 +4,7 @@ export type Tab = (typeof TABS)[number]
 
 export const TILES = {
   solo: ['practice', 'campaign', 'daily', 'weekly', 'range', 'how'],
-  more: ['editor', 'cup', 'tables', 'medals'],
+  more: ['profile', 'editor', 'cup', 'tables', 'medals'],
 } as const
 export type Tile = (typeof TILES)['solo' | 'more'][number]
 
