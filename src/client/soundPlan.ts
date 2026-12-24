@@ -131,6 +131,15 @@ export function prizeCue(prev: PrizeState | null, next: PrizeState | null): 'tak
   return Math.hypot(next.x - prev.x, next.z - prev.z) > PRIZE_JUMP ? 'home' : null
 }
 
+export interface Crates<C extends { id: number }> { round: string; list: readonly C[] }
+
+/** Crates that have come down since the last look. Those lying there when a round is first seen are not news. */
+export function crateCue<C extends { id: number }>(prev: Crates<C> | null, next: Crates<C>): C[] {
+  if (!prev || prev.round !== next.round) return []
+  const had = new Set(prev.list.map(c => c.id))
+  return next.list.filter(c => !had.has(c.id))
+}
+
 export interface CupState { yourRoom: string | null; rounds: { winner: unknown }[][] }
 
 /** A tournament seen again a little later: 'ready' when a room has opened for you, 'advance' when another duel is decided. */

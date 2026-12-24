@@ -8,7 +8,7 @@
  *   fire, music) ────────────────────────────────┘
  */
 
-import { CUES, TRACKS, boltCue, cupCue, prizeCue, trackForMood, type CueId, type CupState, type Note, type PrizeState, type TrackId } from './soundPlan'
+import { crateCue, type Crates, CUES, TRACKS, boltCue, cupCue, prizeCue, trackForMood, type CueId, type CupState, type Note, type PrizeState, type TrackId } from './soundPlan'
 
 // ───────────────────────────────────────── settings ─────────────────────────────────────────
 
@@ -512,6 +512,7 @@ let lastEmote = 0
 // what was last seen of the things that are watched for a change
 let lastBolt: { x: number; z: number } | null = null
 let lastPrize: PrizeState | null = null
+let lastCrates: Crates<{ id: number; x: number; y: number; z: number }> | null = null
 let lastCup: { code: string; state: CupState } | null = null
 
 /** Play one of the jingles written out in soundPlan.ts. */
@@ -677,6 +678,24 @@ export const audio = {
     })
   },
 
+  /** A building comes down: a crack, a groan of weight, and blocks tumbling over each other until they lie still. */
+  collapse(dist = 0): void {
+    safe(() => {
+      const v = voice(HIGH, 2.6, dist, 0.2)
+      if (!v) return
+      hiss(v, 'bandpass', 1500, 600, 0, 0.07, 0.6, 1, 0.001) // the crack that starts it
+      osc(v, 'sine', 62, 27, 0.05, 1.3, 0.8, 0.05) // weight
+      hiss(v, 'lowpass', 900, 90, 0.05, 1.7, 0.6, 0.7, 0.12) // the roar of it
+      // blocks: thick and fast at first, then one by one
+      for (let i = 0; i < 12; i++) {
+        const at = 0.15 + (i / 12) ** 1.6 * 1.7 + Math.random() * 0.06, soft = 1 - i / 16, pitch = 240 + Math.random() * 420
+        hiss(v, 'bandpass', pitch * 2, pitch, at, 0.09, 0.42 * soft, 2.2, 0.002)
+        if (i % 3 === 0) osc(v, 'sine', 120, 55, at, 0.12, 0.35 * soft, 0.003)
+      }
+      hiss(v, 'highpass', 3500, 2200, 0.5, 1.9, 0.08, 0.7, 0.5) // dust and grit settling
+    })
+  },
+
   /** A tank drops as the ground under it gives way. */
   fall(): void {
     safe(() => {
@@ -833,6 +852,26 @@ export const audio = {
       osc(v, 'sawtooth', 90, 180, 0.24, 0.5, 0.05, 0.2) // and a hum rising under it
       for (let i = 0; i < 4; i++) hiss(v, 'highpass', 4000, 4000, 0.3 + Math.random() * 0.4, 0.012, 0.1, 0.7, 0.001)
     })
+  },
+  /**
+   * Supply crates. Call with a name for the round and the crates lying about whenever the match is
+   * seen again; each new one lands with a wooden thump. `far` tells how far away a spot is heard.
+   */
+  crates(round: string, list: readonly { id: number; x: number; y: number; z: number }[], far: (x: number, y: number, z: number) => number): void {
+    const now = { round, list: list.map(c => ({ id: c.id, x: c.x, y: c.y, z: c.z })) }
+    const fresh = crateCue(lastCrates, now)
+    lastCrates = now
+    for (const c of fresh.slice(0, 2)) {
+      safe(() => {
+        const v = voice(NORMAL, 0.7, far(c.x, c.y, c.z), 0.15)
+        if (!v) return
+        osc(v, 'sine', 150, 62, 0, 0.16, 0.5, 0.002) // the box hits
+        hiss(v, 'bandpass', 900, 420, 0, 0.07, 0.4, 2, 0.001) // planks
+        osc(v, 'triangle', 210, 120, 0.17, 0.08, 0.2, 0.002) // it rocks once
+        hiss(v, 'bandpass', 700, 380, 0.17, 0.05, 0.2, 2, 0.001)
+        for (let i = 0; i < 3; i++) osc(v, 'square', 1900 + i * 340, 1700 + i * 300, 0.03 + i * 0.045, 0.03, 0.025, 0.001) // the load rattles
+      })
+    }
   },
   /**
    * Capture the crate. Call with a name for the round and the prize (or none) whenever the match
