@@ -126,6 +126,16 @@ export class Replays extends DurableObject<Env> {
       return new Response('ok')
     }
 
+    // a kept match is taken away again: a player in it asked for their records to be erased
+    if (url.pathname === '/dropmatch' && req.method === 'POST') {
+      const order = (await this.ctx.storage.get<string[]>(MATCH_ORDER)) ?? []
+      await this.ctx.storage.transaction(async txn => {
+        await txn.delete(matchKey(code))
+        if (order.includes(code)) await txn.put(MATCH_ORDER, order.filter(c => c !== code))
+      })
+      return new Response('ok')
+    }
+
     if (url.pathname === '/get' && req.method === 'GET') {
       // one address for both kinds: a round's last shot, or a whole match
       const text = (await this.ctx.storage.get<string>(key(code))) ?? (await this.ctx.storage.get<string>(matchKey(code)))

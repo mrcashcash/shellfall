@@ -31,6 +31,9 @@ describe('player colours', () => {
 })
 
 describe('team colours', () => {
+  it('has no colour too dark to read on dark ground or a dark panel', () => {
+    for (const c of FRIENDLY) expect(lightAndBlue(c)[0], c.toString(16)).toBeGreaterThan(30)
+  })
   it('are today\'s two unless the friendly set is asked for', () => {
     expect(teamColour(0, false)).toBe(0xffc857)
     expect(teamColour(1, false)).toBe(0x7fd6ff)

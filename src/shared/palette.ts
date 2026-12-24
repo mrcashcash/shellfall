@@ -3,9 +3,9 @@ import { PALETTE } from './match'
 /**
  * Colours for players who cannot tell red from green. Seat for seat they stand in for PALETTE, and every pair
  * differs in lightness or in blue against yellow, the two things that kind of sight keeps.
- * In order: rust, sky blue, yellow, deep blue, near black, orange, grey, white.
+ * In order: rust, sky blue, yellow, deep blue, pink, orange, grey, white.
  */
-export const FRIENDLY = [0x8f3d00, 0x56b4e9, 0xf0e442, 0x0058b0, 0x26262b, 0xe69f00, 0x8e8e8e, 0xf2f2f2]
+export const FRIENDLY = [0x8f3d00, 0x56b4e9, 0xf0e442, 0x0058b0, 0xff99cc, 0xe69f00, 0x8e8e8e, 0xf2f2f2]
 
 const TEAMS = [0xffc857, 0x7fd6ff], FRIENDLY_TEAMS = [0xffb000, 0x4c8dff]
 

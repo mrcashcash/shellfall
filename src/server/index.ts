@@ -139,7 +139,7 @@ async function admin(req: Request, env: Env, url: URL, parts: string[]): Promise
         const res = await ask('change', { id, action: body.action, value: body.value })
         // an account that is deleted takes its place in the record books with it
         if (res.ok && ['delete', 'disable', 'password', 'signout'].includes(String(body.action))) await kick(id, 'session')
-        if (res.ok && body.action === 'delete') await records.fetch(`https://records/forget?id=${id}`, { method: 'POST' }).catch(() => undefined)
+        if (res.ok && body.action === 'delete') await forget(env, id).catch(() => undefined)
         return res
       }
       return none()
@@ -178,7 +178,7 @@ async function admin(req: Request, env: Env, url: URL, parts: string[]): Promise
       }
       if (body.action === 'erase') {
         if (!(await may(`erased the records of player ${id}`, 'admin'))) return denied()
-        return json({ ok: (await records.fetch(`https://records/forget?id=${id}`, { method: 'POST' })).ok })
+        return json({ ok: (await forget(env, id)).ok })
       }
       return none()
     }
@@ -243,6 +243,16 @@ async function admin(req: Request, env: Env, url: URL, parts: string[]): Promise
     }
     default: return none()
   }
+}
+
+/** Takes a player out of the record books, and takes away the whole matches of theirs that were kept to watch: their name is in those too. */
+async function forget(env: Env, id: string): Promise<Response> {
+  const res = await env.RECORDS.get(env.RECORDS.idFromName('main')).fetch(`https://records/forget?id=${id}`, { method: 'POST' })
+  if (!res.ok) return res
+  const { replays } = (await res.json().catch(() => ({ replays: [] }))) as { replays?: unknown }
+  const store = env.REPLAYS.get(env.REPLAYS.idFromName('main'))
+  for (const code of Array.isArray(replays) ? replays.filter((c): c is string => typeof c === 'string' && REPLAY_CODE.test(c)).slice(0, 50) : []) await store.fetch(`https://replays/dropmatch?code=${code}`, { method: 'POST' }).catch(() => undefined)
+  return new Response('ok')
 }
 
 export default {
@@ -479,7 +489,7 @@ export default {
         // proof of who is asking is the secret token only that browser holds; the books know players by its hash
         const who = await whoIs(env, (await bodyOf(req)) as { token?: unknown; session?: unknown } | null)
         if (!who) return Response.json({ error: 'bad request' }, { status: 400 })
-        return books.fetch(`https://records/forget?id=${who}`, { method: 'POST' })
+        return forget(env, who)
       }
       return Response.json({ error: 'not found' }, { status: 404 })
     }

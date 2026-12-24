@@ -236,6 +236,8 @@ export class Records extends DurableObject<Env> {
     if (req.method === 'POST' && url.pathname === '/forget') {
       const id = q.get('id') ?? ''
       if (!ID.test(id)) return new Response('bad id', { status: 400 })
+      // the whole matches they were in that were kept to watch: the caller takes those out of the replay store
+      const replays: string[] = []
       this.ctx.storage.transactionSync(() => {
         this.sql.exec("UPDATE honours SET id = '', name = 'A player' WHERE id = ?", id)
         for (const table of ['players', 'weekly', 'season', 'daily', 'seats', 'progress', 'met', 'rating_log', 'shooting']) this.sql.exec(`DELETE FROM ${table} WHERE id = ?`, id)
@@ -244,13 +246,14 @@ export class Records extends DurableObject<Env> {
         this.sql.exec('DELETE FROM met WHERE other = ?', id)
         this.sql.exec('DELETE FROM friends WHERE id = ? OR other = ?', id, id)
         // old matches stay for the others who played in them, with this player's name and id taken out
-        for (const m of this.sql.exec("SELECT n, players FROM matches WHERE players LIKE ?", `%"${id}"%`).toArray()) {
+        for (const m of this.sql.exec("SELECT n, players, replay FROM matches WHERE players LIKE ?", `%"${id}"%`).toArray()) {
+          if (typeof m.replay === 'string' && REPLAY_CODE.test(m.replay)) replays.push(m.replay)
           const players = (JSON.parse(m.players as string) as { id: string; name: string }[]).map(p => (p.id === id ? { ...p, id: '', name: 'A player' } : p))
           // the link to a kept replay goes too: it would lead back to the match they asked to be taken out of
           this.sql.exec('UPDATE matches SET players = ?, replay = NULL WHERE n = ?', JSON.stringify(players), m.n)
         }
       })
-      return new Response('ok')
+      return Response.json({ replays })
     }
     return new Response('not found', { status: 404 })
   }
