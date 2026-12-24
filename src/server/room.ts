@@ -68,6 +68,17 @@ export class Room extends DurableObject<Env> {
     return this.env.ACCOUNTS.get(this.env.ACCOUNTS.idFromName('main'))
   }
 
+  /** Every socket this person has here is told why and closed. */
+  private async putOut(id: string, why: 'banned' | 'session'): Promise<void> {
+    const theirs = this.live().filter(w => this.idOf(w) === id)
+    for (const ws of theirs) {
+      try { ws.send(JSON.stringify({ t: 'refused', why } satisfies ServerMsg)) } catch { /* socket is closing */ }
+      this.shut(ws, 1008, why)
+    }
+    const core = theirs.length ? await this.load() : null
+    if (core) { core.close(id, Date.now()); await this.flush() }
+  }
+
   private async flush(): Promise<void> {
     const w = this.writes
     this.writes = []
@@ -149,13 +160,7 @@ export class Room extends DurableObject<Env> {
     // someone has been banned, or their account shut: any socket of theirs here is closed at once
     if (url.pathname === '/kick' && req.method === 'POST') {
       const id = url.searchParams.get('id') ?? '', why = url.searchParams.get('why') === 'banned' ? 'banned' : 'session'
-      const theirs = this.live().filter(w => this.idOf(w) === id)
-      for (const ws of theirs) {
-        try { ws.send(JSON.stringify({ t: 'refused', why } satisfies ServerMsg)) } catch { /* socket is closing */ }
-        this.shut(ws, 1008, why)
-      }
-      const core = theirs.length ? await this.load() : null
-      if (core) { core.close(id, Date.now()); await this.flush() }
+      await this.putOut(id, why)
       return new Response('ok')
     }
     if (url.pathname === '/exists') return Response.json({ exists: !!(await this.ctx.storage.get(KEY)) })
@@ -203,8 +208,19 @@ export class Room extends DurableObject<Env> {
     // a socket that was turned away has nothing more to say
     if (this.tag(ws).gone) return
     const id = this.idOf(ws)
-    if (id) core.receive(id, raw, now)
-    else {
+    if (id) {
+      // Before a match that banks are brought to, the accounts say what each player has free and set it aside: what was
+      // heard when they joined may since have gone into another room. It is also the moment anyone banned meanwhile is put out.
+      const people = core.starting(id, raw)
+      if (people) {
+        const code = core.match.code
+        const got = await this.accounts().reserve(code, people).catch(() => null)
+        for (const gone of got?.out ?? []) await this.putOut(gone, 'banned')
+        core.banks(got?.bank ?? {}, now)
+        core.receive(id, raw, now)
+        if (core.match.phase === 'lobby' && got) this.writes.push(this.accounts().release(code, people).catch(() => undefined))
+      } else core.receive(id, raw, now)
+    } else {
       const hello = RoomCore.parseHello(raw)
       if (!hello) return this.shut(ws, 1008, 'say hello first')
       // players are known to each other by a hash, so the secret token never leaves this socket

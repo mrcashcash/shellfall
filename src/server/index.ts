@@ -109,8 +109,9 @@ async function admin(req: Request, env: Env, url: URL, parts: string[]): Promise
   const id = str(parts[3]), ID = /^[0-9a-f]{16}$/
   /** whoever this is, they are put out of every room they are in */
   const kick = async (who: string, why: 'banned' | 'session') => {
-    const live = (await (await dir.fetch('https://dir/live')).json().catch(() => ({ rooms: [] }))) as { rooms: { code: string }[] }
-    await Promise.all(live.rooms.map(r => room(env, r.code).fetch(`https://room/kick?id=${who}&why=${why}`, { method: 'POST' }).catch(() => undefined)))
+    const live = (await (await dir.fetch('https://dir/live?all=1')).json().catch(() => ({ rooms: [] }))) as { rooms: { code: string }[] }
+    // every live room, a few dozen at a time; a room that is missed still asks the accounts again before its next match
+    for (let i = 0; i < live.rooms.length; i += 40) await Promise.all(live.rooms.slice(i, i + 40).map(r => room(env, r.code).fetch(`https://room/kick?id=${who}&why=${why}`, { method: 'POST' }).catch(() => undefined)))
   }
 
   switch (parts[2]) {
@@ -129,7 +130,7 @@ async function admin(req: Request, env: Env, url: URL, parts: string[]): Promise
       if (post && parts.length === 4) {
         const res = await ask('change', { id, action: body.action, value: body.value })
         // an account that is deleted takes its place in the record books with it
-        if (res.ok && (body.action === 'delete' || body.action === 'disable')) await kick(id, 'session')
+        if (res.ok && ['delete', 'disable', 'password', 'signout'].includes(String(body.action))) await kick(id, 'session')
         if (res.ok && body.action === 'delete') await records.fetch(`https://records/forget?id=${id}`, { method: 'POST' }).catch(() => undefined)
         return res
       }

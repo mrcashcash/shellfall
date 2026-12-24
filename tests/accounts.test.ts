@@ -74,6 +74,19 @@ describe('logging in', () => {
     const ghost = await Promise.all(Array.from({ length: 20 }, () => book.login('ghost', 'nope-nope', now, undefined, '1.2.3.4')))
     expect(ghost.map(r => !r.ok && r.why)).toEqual(all.map(r => !r.ok && r.why))
   })
+  it('turns strangers away from a name guessed at from many addresses, but not an address the owner has logged in from', async () => {
+    await book.create(boss, 'dana', 'pass-123', 'user', now)
+    expect((await book.login('dana', 'pass-123', now, undefined, '7.7.7.7')).ok).toBe(true)
+    for (let i = 0; i < 8; i++) for (let k = 0; k < 5; k++) await book.login('dana', 'nope-nope', now, undefined, `10.0.0.${i}`)
+    expect(await book.login('dana', 'pass-123', now, undefined, '10.0.1.1')).toEqual({ ok: false, why: 'locked' })
+    expect((await book.login('dana', 'pass-123', now, undefined, '7.7.7.7')).ok).toBe(true)
+    expect((await book.login('dana', 'pass-123', now + 16 * 60_000, undefined, '10.0.1.1')).ok).toBe(true)
+  })
+  it('counts an IPv6 customer as one address, whichever /64 they guess from', async () => {
+    await book.create(boss, 'dana', 'pass-123', 'user', now)
+    for (let i = 0; i < 8; i++) await book.login('dana', 'nope-nope', now, undefined, `2001:db8:1:${i}`)
+    expect(await book.login('dana', 'pass-123', now, undefined, '2001:db8:1:99')).toEqual({ ok: false, why: 'locked' })
+  })
   it('keeps nothing of the deployment secret: a changed secret shuts the old one out at once, and guesses at it are counted too', async () => {
     expect((await book.login('admin', MASTER, now, 'another-secret-of-good-length')).ok).toBe(false)
     expect((await book.login('admin', 'another-secret-of-good-length', now, 'another-secret-of-good-length')).ok).toBe(true)
@@ -133,6 +146,30 @@ describe('an account', () => {
     book.pay([{ id, delta: 300 }], 'm2', true, now)
     expect((await book.who(session, now))!.bank).toBe(300)
   })
+  it('sets a bank aside when a room starts, so two rooms starting together cannot both have it', async () => {
+    book.pay([{ id, delta: 4000 }], 'm0', true, now)
+    expect(book.reserve('ROOMA', [id, 'aaaaaaaaaaaaaaaa'], now)).toEqual({ bank: { [id]: 4000 }, out: [] })
+    expect(book.reserve('ROOMB', [id], now).bank).toEqual({ [id]: 0 })
+    // the first room did not start after all
+    book.release('ROOMA', [id])
+    book.release('ROOMB', [id])
+    expect(book.reserve('ROOMB', [id], now).bank).toEqual({ [id]: 4000 })
+    // the same room starting again is the same hold, not a second one
+    expect(book.reserve('ROOMB', [id], now).bank).toEqual({ [id]: 4000 })
+  })
+  it('keeps every hold of a match still being played, and brings nothing to a fifth', async () => {
+    book.pay([{ id, delta: 4000 }], 'm0', true, now)
+    for (const room of ['R1', 'R2', 'R3', 'R4', 'R5', 'R6']) book.pay([{ id, delta: 0, stake: 500 }], room, false, now)
+    expect(book.reserve('R7', [id], now).bank).toEqual({ [id]: 0 })
+    // what the first match takes below nothing is still remembered, however many came after it
+    book.pay([{ id, delta: -4500 }], 'R1', false, now)
+    book.pay([{ id, delta: 4500 }], 'R1', true, now)
+    expect((await book.who(session, now))!.bank).toBe(4000)
+  })
+  it('says at the start who may not play', async () => {
+    book.ban(boss, 'aaaaaaaaaaaaaaaa', '', now)
+    expect(book.reserve('ROOMA', [id, 'aaaaaaaaaaaaaaaa'], now).out).toEqual(['aaaaaaaaaaaaaaaa'])
+  })
   it('cannot bring the same money into two matches at once', async () => {
     book.pay([{ id, delta: 4000 }], 'm0', true, now)
     book.pay([{ id, delta: 0, stake: 4000 }], 'm1', false, now)
@@ -191,7 +228,8 @@ describe('what an admin can do', () => {
     expect(book.ban(boss, id, 'rude', now)).toEqual({ ok: true })
     expect(book.ban(boss, 'aaaaaaaaaaaaaaaa', '', now)).toEqual({ ok: true })
     expect(book.ban(boss, boss.id, '', now)).toEqual({ ok: false, why: 'that is you' })
-    await book.create(boss, 'second', 'pass-123', 'admin', now)
+    expect(await book.create(boss, 'second', 'pass-123', 'admin', now)).toEqual({ ok: false, why: 'short' })
+    await book.create(boss, 'second', 'pass-123-long', 'admin', now)
     expect(book.ban(boss, book.list('second')[0].id, '', now)).toEqual({ ok: false, why: 'is an admin' })
     expect(await book.admit(null, 'aaaaaaaaaaaaaaaa', now)).toEqual({ ok: false, why: 'banned' })
     // the ban ended their sessions, and while it stands they cannot log in for a new one

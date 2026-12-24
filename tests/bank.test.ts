@@ -72,6 +72,17 @@ describe('a room and the banks', () => {
     core.hello('a', 'Ann', 1000, 4000)
     core.hello('b', 'Bob', 1000)
   })
+  it('knows the host starting a banked match from any other message, and takes what the accounts grant', () => {
+    const start = JSON.stringify({ t: 'act', action: { a: 'start' } })
+    expect(core.starting('a', start)).toEqual(['a', 'b'])
+    expect(core.starting('b', start)).toBeNull()
+    expect(core.starting('a', JSON.stringify({ t: 'chat', text: 'start' }))).toBeNull()
+    core.banks({ a: 2500 }, 1500)
+    expect(core.match.players.map(p => p.bank)).toEqual([2500, undefined])
+    // nobody answered for them: they bring nothing rather than what was heard when they joined
+    core.banks({}, 1500)
+    expect(core.match.players.map(p => p.bank)).toEqual([0, undefined])
+  })
   it('takes a logged-in player with their bank and a guest without one, and shows nobody what it is', () => {
     expect(core.match.players.map(p => p.bank)).toEqual([4000, undefined])
     core.receive('a', JSON.stringify({ t: 'act', action: { a: 'start' } }), 2000)
@@ -80,18 +91,18 @@ describe('a room and the banks', () => {
   it('pays the difference each time a round has been settled, and never the same money twice', () => {
     core.receive('a', JSON.stringify({ t: 'act', action: { a: 'start' } }), 2000)
     // the first word says what the account began the match with, so no other match can draw on it meanwhile
-    expect(paid).toEqual([{ changes: [{ id: 'a', delta: 0, stake: 4000 }], match: 'ABCDE:2000', final: false }])
+    expect(paid).toEqual([{ changes: [{ id: 'a', delta: 0, stake: 4000 }], match: 'ABCDE', final: false }])
     const ann = core.match.players[0]
     ann.money += 700
     core.match.phase = 'shop'; core.match.round = 1
     core.receive('a', JSON.stringify({ t: 'act', action: { a: 'ready' } }), 3000)
-    expect(paid[1]).toEqual({ changes: [{ id: 'a', delta: 700 }], match: 'ABCDE:2000', final: false })
+    expect(paid[1]).toEqual({ changes: [{ id: 'a', delta: 700 }], match: 'ABCDE', final: false })
     core.receive('b', JSON.stringify({ t: 'chat', text: 'hi' }), 3001)
     expect(paid).toHaveLength(2)
     ann.money -= 1000
     core.match.phase = 'over'
     core.close('b', 4000)
-    expect(paid[2]).toEqual({ changes: [{ id: 'a', delta: -1000 }], match: 'ABCDE:2000', final: true })
+    expect(paid[2]).toEqual({ changes: [{ id: 'a', delta: -1000 }], match: 'ABCDE', final: true })
     expect(saved!.paid!.net).toEqual({ a: -300 })
   })
   it('tells the operator how the room stands', () => {

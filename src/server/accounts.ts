@@ -36,6 +36,8 @@ export class Accounts extends DurableObject<Env> {
   pay(changes: { id: string; delta: number; stake?: number }[], match: string, final: boolean): void { this.book.pay(changes, match, final, Date.now()) }
 
   /** Which of these ids are accounts, and under what username. An id that is missing from the answer is a guest's, or nobody's. */
+  reserve(room: string, ids: string[]): { bank: Record<string, number>; out: string[] } { return this.book.reserve(room, ids, Date.now()) }
+  release(room: string, ids: string[]): void { this.book.release(room, ids) }
   usernames(ids: string[]): Record<string, string> { return this.book.names(ids.slice(0, 200)) }
 
   /** True for an admin's session. With `what`, the thing they are about to do elsewhere is written in the log. */

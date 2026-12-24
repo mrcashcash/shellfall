@@ -3,6 +3,8 @@
 /** A username: 3 to 20 letters, digits, dots, dashes or underscores. Upper and lower case are the same name. */
 export const USERNAME = /^[A-Za-z0-9][A-Za-z0-9._-]{2,19}$/
 export const PASSWORD_MIN = 6
+/** an admin's password opens the whole game, so it has to be longer */
+export const ADMIN_PASSWORD_MIN = 10
 export const PASSWORD_MAX = 128
 /** the most money an account can hold */
 export const MAX_BANK = 9_999_999

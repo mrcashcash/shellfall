@@ -29,7 +29,7 @@ export class Directory extends DurableObject<Env> {
       // a room with no news for a day has gone without saying so
       const gone = [...all].filter(([, e]) => Date.now() - e.at > 86_400_000).map(([key]) => key)
       if (gone.length) await this.ctx.storage.delete(gone.slice(0, 128))
-      return Response.json({ rooms: [...all.values()].filter(e => Date.now() - e.at <= 86_400_000).sort((a, b) => b.at - a.at).slice(0, 300) }, { headers: { 'cache-control': 'no-store' } })
+      return Response.json({ rooms: [...all.values()].filter(e => Date.now() - e.at <= 86_400_000).sort((a, b) => b.at - a.at).slice(0, url.searchParams.has('all') ? undefined : 300) }, { headers: { 'cache-control': 'no-store' } })
     }
     const all = await this.ctx.storage.list<Listing & { at: number }>({ prefix: 'r:' })
     const now = Date.now(), fresh: (Listing & { at: number })[] = [], old: string[] = []

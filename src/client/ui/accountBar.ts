@@ -1,4 +1,4 @@
-import { PASSWORD_MIN } from '../../shared/account'
+import { ADMIN_PASSWORD_MIN, PASSWORD_MIN } from '../../shared/account'
 import { ACCOUNT_EVENT, account, changePassword, login, logout, refresh, status } from '../account'
 import { h } from '../dom'
 import { nm, t } from '../i18n'
@@ -44,7 +44,7 @@ function passwordBox(say: (text: string) => void): void {
   const next = h('input', { type: 'password', autocomplete: 'new-password', minLength: PASSWORD_MIN, maxLength: 128, required: true, dir: 'ltr' })
   formBox(t('account.password.change'), null, [field(t('account.password.old'), old), field(t('account.password.new'), next)], t('account.password.change'), async () => {
     const problem = await changePassword(old.value, next.value)
-    return problem === null ? null : problem === 'short' ? t('account.password.short', { n: PASSWORD_MIN }) : problem === 'wrong' ? t('account.password.wrong') : problem === 'busy' ? t('account.busy') : t('net.unreachable')
+    return problem === null ? null : problem === 'short' ? t('account.password.short', { n: account()?.role === 'admin' ? ADMIN_PASSWORD_MIN : PASSWORD_MIN }) : problem === 'wrong' ? t('account.password.wrong') : problem === 'busy' ? t('account.busy') : t('net.unreachable')
   }, () => say(t('account.password.done')))
 }
 

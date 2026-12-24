@@ -230,6 +230,23 @@ export class RoomCore {
   }
 
   /** A player's last socket has gone. */
+  /**
+   * The host is about to start a match that banks are brought to: the people in it, whose money has to be set aside
+   * first. Null for any other message.
+   */
+  starting(id: string, raw: unknown): string[] | null {
+    const m = this.match
+    if (m.phase !== 'lobby' || m.hostId !== id || !bankOn(m.config) || typeof raw !== 'string' || raw.length > 200) return null
+    try { const msg = JSON.parse(raw) as { t?: unknown; action?: { a?: unknown } }; if (msg?.t !== 'act' || msg.action?.a !== 'start') return null } catch { return null }
+    return m.players.filter(p => !p.bot).map(p => p.id)
+  }
+
+  /** What the accounts say each logged-in player may bring, just before the start. Anyone they did not answer for brings nothing. */
+  banks(granted: Record<string, number>, now: number): void {
+    if (this.match.phase !== 'lobby') return
+    for (const p of [...this.match.players]) if (!p.bot && p.bank !== undefined) this.dispatch(this.apply(SYSTEM, { a: 'bank', id: p.id, money: granted[p.id] ?? 0 }, now).filter(e => e.e !== 'reject'), now)
+  }
+
   close(id: string, now: number): void {
     this.rate.delete(id)
     if (!this.match.players.some(p => p.id === id)) return
@@ -402,7 +419,7 @@ export class RoomCore {
     const at = `${m.phase}:${m.round}`
     if (at === this.paid.at) return
     const first = this.paid.at === ''
-    if (first) this.paid.id = `${m.code}:${now}`
+    if (first) this.paid.id = m.code
     this.paid.at = at
     const changes: { id: string; delta: number; stake?: number }[] = []
     for (const p of m.players) {
