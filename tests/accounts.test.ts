@@ -326,6 +326,11 @@ describe('what an admin can do', () => {
     await book.change(boss, id, 'fund', 5000, now)
     expect(book.list('erin')[0].bank).toBe(1000)
     expect(book.audit().some(l => l.what === 'added 1500 to the bank of erin')).toBe(true)
+    // a cap lowered under what a bank holds: adding does nothing, and taking takes only what was asked
+    book.setStatus(boss, { bankCap: 600 }, now)
+    expect(await book.change(boss, id, 'fund', 50, now)).toEqual({ ok: false, why: 'over the cap' })
+    expect(await book.change(boss, id, 'fund', -100, now)).toEqual({ ok: true })
+    expect(book.list('erin')[0].bank).toBe(900)
   })
   it('lets a moderator keep order and nothing more', async () => {
     expect(await book.create(boss, 'mona', 'pass-123', 'mod', now)).toEqual({ ok: false, why: 'short' })

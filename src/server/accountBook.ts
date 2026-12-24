@@ -465,7 +465,9 @@ export class AccountBook {
         // money given, or with a minus taken: on top of whatever a match under way is doing to the bank
         if (typeof value !== 'number' || !Number.isFinite(value) || Math.round(value) === 0) return { ok: false, why: 'not a number' }
         const before = a.bank
-        a.bank = Math.min(this.status.bankCap, Math.max(0, before + Math.round(value)))
+        // a bank already over a cap that was lowered since is left as it is: adding never takes money away
+        const n = Math.round(value)
+        a.bank = n > 0 ? Math.max(before, Math.min(this.status.bankCap, before + n)) : Math.max(0, before + n)
         if (a.bank === before) return { ok: false, why: value > 0 ? 'over the cap' : 'nothing to take' }
         this.banked(a, a.bank - before, `${value > 0 ? 'added' : 'taken'} by ${by.username}`, now)
         this.keep(a)
