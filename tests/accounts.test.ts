@@ -312,6 +312,21 @@ describe('what an admin can do', () => {
     expect(text).not.toMatch(/"hash"|"salt"|"nets"|"session"/)
     expect(book.audit()[0].what).toBe('exported the data')
   })
+  it('adds funds to a bank, or takes them, and writes both in its history', async () => {
+    await book.create(boss, 'erin', 'pass-123', 'user', now)
+    const id = book.list('erin')[0].id
+    expect(await book.change(boss, id, 'fund', 1500, now)).toEqual({ ok: true })
+    expect(await book.change(boss, id, 'fund', -400, now + 1)).toEqual({ ok: true })
+    expect(book.list('erin')[0].bank).toBe(1100)
+    expect(book.ledger(id).map(l => [l.delta, l.bank, l.why])).toEqual([[-400, 1100, 'taken by admin'], [1500, 1500, 'added by admin']])
+    expect(await book.change(boss, id, 'fund', -5000, now)).toEqual({ ok: true })
+    expect(await book.change(boss, id, 'fund', -1, now)).toEqual({ ok: false, why: 'nothing to take' })
+    expect(await book.change(boss, id, 'fund', 'lots', now)).toEqual({ ok: false, why: 'not a number' })
+    book.setStatus(boss, { bankCap: 1000 }, now)
+    await book.change(boss, id, 'fund', 5000, now)
+    expect(book.list('erin')[0].bank).toBe(1000)
+    expect(book.audit().some(l => l.what === 'added 1500 to the bank of erin')).toBe(true)
+  })
   it('lets a moderator keep order and nothing more', async () => {
     expect(await book.create(boss, 'mona', 'pass-123', 'mod', now)).toEqual({ ok: false, why: 'short' })
     await book.create(boss, 'mona', 'pass-123-long', 'mod', now)

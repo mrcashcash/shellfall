@@ -461,6 +461,17 @@ export class AccountBook {
         this.banked(a, n - before, `set by ${by.username}`, now)
         break
       }
+      case 'fund': {
+        // money given, or with a minus taken: on top of whatever a match under way is doing to the bank
+        if (typeof value !== 'number' || !Number.isFinite(value) || Math.round(value) === 0) return { ok: false, why: 'not a number' }
+        const before = a.bank
+        a.bank = Math.min(this.status.bankCap, Math.max(0, before + Math.round(value)))
+        if (a.bank === before) return { ok: false, why: value > 0 ? 'over the cap' : 'nothing to take' }
+        this.banked(a, a.bank - before, `${value > 0 ? 'added' : 'taken'} by ${by.username}`, now)
+        this.keep(a)
+        this.note(by.username, `${value > 0 ? 'added' : 'took'} ${Math.abs(a.bank - before)} ${value > 0 ? 'to' : 'from'} the bank of ${a.username}`, now)
+        return { ok: true }
+      }
       case 'signout': this.endSessions(id); break
       case 'wipe': this.store.delete(`d:${id}`); a.savedAt = 0; break
       case 'delete':
