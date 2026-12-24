@@ -22,6 +22,14 @@ describe('picture quality', () => {
     // a low picture that runs well says nothing about how a fuller one would run
     expect(levelFor('low', 60)).toBe('low')
   })
+  it('gives the sharpest picture only to whoever asks for it', () => {
+    expect(startLevel('ultra', null, true)).toBe('ultra')
+    // a reading never chooses it, and a stored one that claims to is not believed
+    expect(levelFor('high', 144)).toBe('high')
+    expect(startLevel(null, 'ultra', false)).toBe('normal')
+    expect(levelFor('ultra', 60)).toBe('ultra')
+    expect(levelFor('ultra', 30)).toBe('high')
+  })
   it('reads the middle frame over two seconds, after a warm-up', () => {
     const r = frameReader()
     let out: number | null = null, t = 0

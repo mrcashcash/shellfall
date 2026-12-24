@@ -1,16 +1,18 @@
-export type Level = 'low' | 'normal' | 'high'
+/** `ultra` is never picked by the reading: it draws more pixels than the screen has, and is for whoever asks for it */
+export type Level = 'low' | 'normal' | 'high' | 'ultra'
 
-const isLevel = (v: string | null): v is Level => v === 'low' || v === 'normal' || v === 'high'
+const isLevel = (v: string | null): v is Level => v === 'low' || v === 'normal' || v === 'high' || v === 'ultra'
 
 /** The level to build the scene with: the player's choice, else low on small screens, else what the last reading said. */
 export function startLevel(wish: string | null, read: string | null, small: boolean): Level {
   if (isLevel(wish)) return wish
   if (small) return 'low'
-  return isLevel(read) ? read : 'normal'
+  return isLevel(read) && read !== 'ultra' ? read : 'normal'
 }
 
 /** The level a machine should have, given the frames a second it managed at the level it has. */
 export function levelFor(now: Level, fps: number): Level {
+  if (now === 'ultra') return fps < 40 ? 'high' : 'ultra'
   if (fps < 32) return now === 'high' ? 'normal' : 'low'
   if (now === 'high') return fps < 48 ? 'normal' : 'high'
   if (now === 'normal') return fps >= 57 ? 'high' : 'normal'

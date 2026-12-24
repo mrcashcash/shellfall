@@ -80,10 +80,10 @@ export const MOODS: Mood[] = [
 ]
 
 const Grade = {
-  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, uAspect: { value: 1 }, uDip: { value: 0 }, uGrain: { value: 1 }, uDrops: { value: 0 }, uRush: { value: new THREE.Vector3() }, uWave: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] } },
+  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, uAspect: { value: 1 }, uDip: { value: 0 }, uGrain: { value: 1 }, uDrops: { value: 0 }, uRush: { value: new THREE.Vector3() }, uTexel: { value: new THREE.Vector2() }, uSharp: { value: 0 }, uWave: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] } },
   vertexShader: /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse; uniform float time, uAspect, uDip, uGrain, uDrops; uniform vec3 uRush; uniform vec4 uWave[3]; varying vec2 vUv;
+    uniform sampler2D tDiffuse; uniform float time, uAspect, uDip, uGrain, uDrops, uSharp; uniform vec2 uTexel; uniform vec3 uRush; uniform vec4 uWave[3]; varying vec2 vUv;
     float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     // rain on the glass: each drop is a small lens that shows what is behind it upside down, lives a few seconds and creeps down
     vec2 drops(vec2 at) {
@@ -113,6 +113,13 @@ const Grade = {
         uv -= d / max(far, 0.0001) / vec2(uAspect, 1.0) * off * exp(-off * off * 2.0) * w.w * clamp(w.z * 0.3, 0.004, 0.03);
       }
       vec4 c = texture2D(tDiffuse, uv);
+      // smoothing the stair-steps away softens everything a little: give fine detail its edge back, without ringing round bright things
+      if (uSharp > 0.0) {
+        vec3 a = texture2D(tDiffuse, uv + vec2(uTexel.x, 0.0)).rgb, b = texture2D(tDiffuse, uv - vec2(uTexel.x, 0.0)).rgb;
+        vec3 d = texture2D(tDiffuse, uv + vec2(0.0, uTexel.y)).rgb, e = texture2D(tDiffuse, uv - vec2(0.0, uTexel.y)).rgb;
+        vec3 lo = min(c.rgb, min(min(a, b), min(d, e))), hi = max(c.rgb, max(max(a, b), max(d, e)));
+        c.rgb = clamp(c.rgb + (c.rgb * 4.0 - a - b - d - e) * uSharp, lo, hi);
+      }
       // in a shell's last moment the picture streaks toward it
       if (uRush.z > 0.0) {
         vec2 to = uRush.xy - uv;
@@ -141,10 +148,11 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   // `?quality=low|normal|high|auto` on the address shows one without touching the stored choice
   const wish = new URLSearchParams(location.search).get('quality') ?? localStorage.getItem('shellfall.quality')
   const small = matchMedia('(pointer: coarse)').matches || Math.min(window.innerWidth, window.innerHeight) < 600
-  const level = startLevel(wish, localStorage.getItem('shellfall.measured'), small), low = level === 'low'
+  const level = startLevel(wish, localStorage.getItem('shellfall.measured'), small), low = level === 'low', ultra = level === 'ultra'
   installLowMist(WATER_Y)
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' })
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, low ? 1.5 : level === 'high' ? 2 : 1.5))
+  // the fullest picture is drawn larger than the screen and brought down, which steadies every thin edge and far texture
+  renderer.setPixelRatio(ultra ? Math.min(Math.max(window.devicePixelRatio, 1) * 1.5, 2.5) : Math.min(window.devicePixelRatio, low ? 1.5 : level === 'high' ? 2 : 1.5))
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFShadowMap
   renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -298,7 +306,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     water = new THREE.Mesh(new THREE.PlaneGeometry(8000, 8000), plain)
   } else {
     const w = new Water(new THREE.PlaneGeometry(8000, 8000), {
-      textureWidth: 1024, textureHeight: 1024, waterNormals: ripples, sunDirection: new THREE.Vector3(0, 1, 0), sunColor: 0xffe2b8,
+      textureWidth: ultra ? 2048 : 1024, textureHeight: ultra ? 2048 : 1024, waterNormals: ripples, sunDirection: new THREE.Vector3(0, 1, 0), sunColor: 0xffe2b8,
       waterColor: 0x0d4a5c, distortionScale: 2.2, fog: true,
     })
     w.material.uniforms.size.value = 0.035
@@ -340,7 +348,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   // the air pass does its own smoothing of edges, so on fuller settings the chain itself needs no samples
   const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: low ? 2 : 0 })
   const composer = new EffectComposer(renderer, target)
-  const air = low ? null : new AirPass({ scene, camera, sun, fog, noise: soft, ground: groundMap.texture, span: GROUND_SPAN, seaY, fine: level === 'high' })
+  const air = low ? null : new AirPass({ scene, camera, sun, fog, noise: soft, ground: groundMap.texture, span: GROUND_SPAN, seaY, fine: level === 'high' || ultra })
   if (air) air.look = look
   composer.addPass(air ?? new RenderPass(scene, camera))
   const bloom = new UnrealBloomPass(size, 0.4, 0.6, 2.6)
@@ -349,6 +357,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   // a last look for stair-steps, before the grain goes on
   if (!low) composer.addPass(new FXAAPass())
   const grade = new ShaderPass(Grade)
+  grade.uniforms.uSharp.value = low ? 0 : 0.14
   composer.addPass(grade)
 
   const veil = document.createElement('div')
@@ -364,6 +373,8 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     renderer.setSize(w, hgt, false)
     composer.setPixelRatio(renderer.getPixelRatio())
     composer.setSize(w, hgt)
+    const ratio = renderer.getPixelRatio()
+    grade.uniforms.uTexel.value.set(1 / (w * ratio), 1 / (hgt * ratio))
     camera.aspect = w / hgt
     camera.updateProjectionMatrix()
   }

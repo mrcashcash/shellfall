@@ -19,7 +19,7 @@ export function surfaceUniforms(): Record<string, THREE.IUniform> {
     loader.load(`/textures/${name}.jpg`, tex => {
       tex.wrapS = tex.wrapT = THREE.RepeatWrapping
       tex.colorSpace = THREE.SRGBColorSpace
-      tex.anisotropy = 8
+      tex.anisotropy = 16
       slot.value = tex
     }, undefined, () => {})
   }
@@ -129,7 +129,8 @@ export function groundMaterial(): THREE.MeshStandardMaterial {
       .replace('#include <common>', `#include <common>
         uniform sampler2D t_grass; uniform sampler2D t_dirt; uniform sampler2D t_sand; uniform sampler2D t_snow; uniform sampler2D t_char;
         varying vec4 vWA; varying vec2 vWB; varying vec3 vWorldP; varying vec3 vWorldN;
-        float terrainRelief = 0.0; float terrainRough = 0.95;
+        float terrainRelief = 0.0; float terrainRough = 0.95; float snowGlint = 0.0; vec3 snowTilt = vec3(0.0);
+        vec3 hash3(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
         ${GRASS_GLSL}
         ${ROCK_GLSL}
         vec3 twoScale(sampler2D t, vec2 uv, vec2 ux, vec2 uy) {
@@ -149,7 +150,16 @@ export function groundMaterial(): THREE.MeshStandardMaterial {
         if (vWA.y > 0.004) { cR = cliffRock(vWorldP, wn, wpx, wpy, rockRelief, moss); hR = clamp(rockRelief * 1.3 + 0.18, 0.0, 1.0); }
         if (vWA.z > 0.004) { cD = twoScale(t_dirt, uv * 1.1, ux * 1.1, uy * 1.1); hD = stands(cD, 0.22) * 0.8; cD = mix(vec3(dot(cD, vec3(0.333))), cD, 0.72) * vec3(0.84, 0.8, 0.72); }
         if (vWA.w > 0.004) { cS = twoScale(t_sand, uv * 0.9, ux * 0.9, uy * 0.9); hS = stands(cS, 0.5) * 0.45; }
-        if (vWB.x > 0.004) { cN = twoScale(t_snow, uv * 0.7, ux * 0.7, uy * 0.7); hN = 0.55; }
+        float drift = 0.0;
+        if (vWB.x > 0.004) {
+          cN = twoScale(t_snow, uv * 0.7, ux * 0.7, uy * 0.7);
+          // snow lies in drifts: long soft swells and a finer wind crust on them
+          drift = texture2D(t_mix, vWorldP.xz * 0.043 + 0.17).g * 0.65 + texture2D(t_mix, vWorldP.xz * 0.21 + 0.5).r * 0.35;
+          hN = 0.38 + drift * 0.34;
+          // it buries the fine grain of whatever is under it, so its edge is a soft line and not a scatter of white specks
+          float bury = smoothstep(0.02, 0.4, vWB.x) * 0.85;
+          hG = mix(hG, 0.42, bury); hD = mix(hD, 0.4, bury); hS = mix(hS, 0.25, bury);
+        }
         if (vWB.y > 0.004) { cC = textureGrad(t_char, uv * 1.2, ux * 1.2, uy * 1.2).rgb; hC = stands(cC, 0.06) * 0.6; }
         // a surface only counts as far as it reaches the top of the pile
         vec3 topA = vec3(vWA.x + hG * 0.6, vWA.y + hR * 0.6, vWA.z + hD * 0.6) * step(0.004, vWA.xyz);
@@ -158,12 +168,24 @@ export function groundMaterial(): THREE.MeshStandardMaterial {
         topA = max(topA - crest, 0.0); topB = max(topB - crest, 0.0);
         float pile = topA.x + topA.y + topA.z + topB.x + topB.y + topB.z;
         topA /= pile; topB /= pile;
+        // thin snow is not grey: it either covers or it does not, along a line that wanders with the drifts
+        float snowOn = smoothstep(0.22, 0.78, topB.y), rest = (1.0 - snowOn) / max(1.0 - topB.y, 0.0001);
+        topA *= rest; topB.xz *= rest; topB.y = snowOn;
         vec3 ground = cG * topA.x + cR * topA.y + cD * topA.z + cS * topB.x + cN * topB.y + cC * topB.z;
         terrainRelief = hG * topA.x * 0.3 + rockRelief * topA.y + hD * topA.z * 0.3 + hS * topB.x * 0.2 + hC * topB.z * 0.35;
+        terrainRelief += drift * topB.y * 0.55;
         terrainRough = 0.95 - 0.1 * topA.y * (1.0 - moss) - 0.3 * topB.y;
+        // a few crystals in every handful face the sun: each is a tiny tilted mirror, gone once it is smaller than a pixel
+        if (topB.y > 0.5) {
+          vec3 cell = floor(vWorldP * 26.0), rnd = hash3(cell);
+          snowGlint = step(0.9, rnd.x) * (topB.y - 0.5) * 2.0 * (1.0 - smoothstep(0.02, 0.07, max(length(wpx), length(wpy))));
+          snowTilt = hash3(cell + 7.3) - 0.5;
+          terrainRough = mix(terrainRough, 0.16, snowGlint);
+        }
         diffuseColor.rgb *= ground;`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        normal = reliefNormal(-vViewPosition, normal, terrainRelief, 0.8);`)
+        normal = reliefNormal(-vViewPosition, normal, terrainRelief, 0.8);
+        if (snowGlint > 0.0) normal = normalize(normal + snowTilt * 0.7 * snowGlint);`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         roughnessFactor = terrainRough;`)
   }

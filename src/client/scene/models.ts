@@ -191,15 +191,15 @@ interface PaintDials { uWear: { value: number }; uHurt: { value: number }; uMud:
 
 /** Paint that chips at the edges, scorches in patches, gathers mud below and catches a rim of the player's colour. */
 function wornPaint(mat: THREE.MeshStandardMaterial, dials: PaintDials): void {
-  mat.customProgramCacheKey = () => 'shellfall-paint'
+  mat.customProgramCacheKey = () => 'shellfall-paint-2'
   mat.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, dials)
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float edge; varying float vEdge; varying float vHigh;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvEdge = mod( edge, 2.0 ); vHigh = position.y + step( 1.5, edge ) * 9.0;')
+      .replace('#include <common>', '#include <common>\nattribute float edge; varying float vEdge; varying float vHigh; varying float vUp;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvEdge = mod( edge, 2.0 ); vHigh = position.y + step( 1.5, edge ) * 9.0; vUp = normal.y;')
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
-        varying float vEdge; varying float vHigh;
+        varying float vEdge; varying float vHigh; varying float vUp;
         uniform float uWear; uniform float uHurt; uniform float uMud; uniform float uHeat; uniform vec3 uRim; uniform sampler2D tWear;`)
       .replace('#include <map_fragment>', `#include <map_fragment>
         vec3 coarse = texture2D( tWear, vMapUv * 0.9 ).rgb, fine = texture2D( tWear, vMapUv * 3.7 + 0.31 ).rgb;
@@ -212,8 +212,15 @@ function wornPaint(mat: THREE.MeshStandardMaterial, dials: PaintDials): void {
         diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.36, 0.35, 0.34 ), bare * 0.85 );
         diffuseColor.rgb = mix( diffuseColor.rgb, mix( vec3( 0.018, 0.015, 0.013 ), mix( vec3( 0.075, 0.034, 0.018 ), vec3( 0.13, 0.12, 0.115 ), smoothstep( 0.55, 0.75, coarse.r ) ), step( 1.1, uHurt ) * smoothstep( 0.35, 0.7, fine.b * 0.5 + coarse.r * 0.5 ) ), soot * 0.94 );
         float mud = smoothstep( 1.5, 0.35, vHigh + ( coarse.r - 0.5 ) * 0.9 ) * smoothstep( 0.8 - uMud * 0.8, 1.15 - uMud * 0.6, fine.b * 0.3 + coarse.r * 0.2 + 0.5 );
+        // rain has run down the sides and left its marks; dust has settled on whatever faces the sky
+        float clean = ( 1.0 - soot ) * ( 1.0 - mud ) * ( 1.0 - bare );
+        float streak = smoothstep( 0.5, 0.85, texture2D( tWear, vec2( vMapUv.x * 5.0, vMapUv.y * 0.22 ) ).b ) * ( 1.0 - smoothstep( 0.3, 0.75, abs( vUp ) ) ) * clean;
+        diffuseColor.rgb *= 1.0 - streak * 0.3;
+        float dust = smoothstep( 0.35, 0.8, vUp ) * smoothstep( 0.3, 0.75, coarse.b * 0.6 + fine.g * 0.4 ) * clean;
+        diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.3, 0.27, 0.21 ), dust * 0.24 );
         diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.075, 0.052, 0.031 ) * ( 0.7 + fine.r * 0.5 ), mud * 0.85 );`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = clamp( roughnessFactor * ( 0.8 + 0.4 * coarse.b ) + streak * 0.12 + dust * 0.15, 0.0, 1.0 );
         roughnessFactor = mix( mix( roughnessFactor, 0.34, bare ), 0.97, max( soot, mud ) );`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
         metalnessFactor = mix( mix( metalnessFactor, 0.9, bare ), 0.0, max( soot, mud ) );`)
@@ -236,7 +243,7 @@ function kit(color: number, scheme: number, low: boolean): { mats: Record<Mat, T
   // the scheme carries its colours in its own texture, so the material itself is left white and wrecking can darken it
   const skin = paintSkin(scheme, base)
   const paint = new THREE.MeshStandardMaterial({
-    color: 0xffffff, map: skin.map, normalMap: tx.normal, normalScale: new THREE.Vector2(0.1, 0.1).multiplyScalar(scheme === 5 ? 0.15 : 1),
+    color: 0xffffff, map: skin.map, normalMap: tx.normal, normalScale: new THREE.Vector2(0.2, 0.2).multiplyScalar(scheme === 5 ? 0.08 : 1),
     roughnessMap: skin.pbr ?? tx.rough, metalnessMap: skin.pbr, roughness: f.rough, metalness: f.metal, envMapIntensity: f.env,
   })
   const dials: PaintDials = { uWear: { value: scheme === 5 ? 0.3 : 0.55 }, uHurt: { value: 0 }, uMud: { value: 0.15 }, uHeat: { value: 0 }, uRim: { value: new THREE.Color(0) }, tWear: { value: wearNoise() } }

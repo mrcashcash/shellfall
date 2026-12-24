@@ -221,6 +221,12 @@ Added on 2026-12-24, after the six stages:
 Also added: track links run with the wheels, and the player's own tank shows as a faint outline when a hill stands in front of it.
 Checked in the browser: the film look switch, lightning in a storm round, the map editor's brush.
 
+Added on 2026-12-25:
+- A fourth setting, "Sharpest", chosen by hand in the Keys panel: the picture is drawn at one and a half times the screen and brought down, the sea's mirror is twice as fine. It held 60 frames a second on the RTX 3060.
+- Every setting but the lightest gets a light sharpening after the edges are smoothed.
+- Snow lies in drifts, ends on a soft wandering line instead of white specks, and glints in the sun.
+- Tank paint carries rain streaks down its sides and dust on its decks, and takes the light less evenly.
+
 Still open:
 - Not seen by eye: the outline behind a hill (the camera kept the tank in view), pressed grass, falling leaves, wheels and tracks in motion.
 - Not checked: reduced motion, phones and narrow windows (the browser would not shrink), a replay page, the automatic step down to low.

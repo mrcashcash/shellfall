@@ -389,6 +389,7 @@ export const en = {
   'help.volume': 'Volume',
   'help.graphics': 'Graphics',
   'help.graphics.auto': 'Automatic',
+  'help.graphics.ultra': 'Sharpest (strong graphics card)',
   'help.graphics.high': 'Full detail',
   'help.graphics.normal': 'Balanced',
   'help.graphics.low': 'Faster',
