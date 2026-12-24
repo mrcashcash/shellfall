@@ -9,6 +9,7 @@ import { editorScreen } from './ui/editor'
 import { createCup, cupScreen, tablesScreen } from './ui/tables'
 import { campaignStars, dailyBest, medalsWon } from './progress'
 import './style.css'
+import { keepAwake } from './awake'
 import { EMOTES, type ServerMsg } from '../shared/protocol'
 import { audio } from './audio'
 import { h } from './dom'
@@ -288,6 +289,8 @@ function render(): void {
   const v = store.view
   const inMatch = !!v && (v.phase === 'playing' || v.phase === 'resolving')
   hud.el.hidden = !inMatch
+  // from the first round to the last, shop included, the screen stays on
+  keepAwake(!!v && v.phase !== 'lobby' && v.phase !== 'over')
   chat.el.hidden = !v
   chat.setTeams(!!v?.config.teams && store.me()?.team !== undefined)
   document.body.dataset.phase = v?.phase ?? 'home'

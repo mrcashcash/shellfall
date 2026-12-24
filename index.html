@@ -6,7 +6,20 @@
     <meta name="theme-color" content="#15123a" />
     <meta name="description" content="Shellfall: turn-based 3D artillery duels for two to eight players, in your browser." />
     <title>Shellfall</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2315123a'/%3E%3Cpath d='M6 24 Q16 -4 26 24' fill='none' stroke='%23ffc857' stroke-width='3' stroke-linecap='round' stroke-dasharray='1 5'/%3E%3Ccircle cx='26' cy='24' r='4' fill='%23ff6b4a'/%3E%3C/svg%3E" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icon-180.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <!-- what a chat app shows when a room link is pasted into it -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Shellfall" />
+    <meta property="og:title" content="Shellfall" />
+    <meta property="og:description" content="Turn-based 3D artillery duels for two to eight players. Set your angle, read the wind, and play in your browser." />
+    <meta property="og:image" content="/share.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Big+Shoulders+Stencil:opsz,wght@10..72,700;10..72,800&display=swap" rel="stylesheet" />
@@ -18,21 +31,8 @@
       <strong style="font-size:clamp(48px,10vw,96px);letter-spacing:.02em">Shellfall</strong>
       <span style="width:180px;height:4px;border-radius:2px;background:rgba(243,234,216,.18);overflow:hidden"><i style="display:block;width:40%;height:100%;background:#ffc857;animation:splash 1.1s ease-in-out infinite alternate"></i></span>
       <span id="splash-text" style="font-size:14px;opacity:.7">Loading the battlefield</span>
-      <!-- the language is settled before anything is drawn, so a Hebrew page never opens left-to-right; src/client/i18n.ts makes the same choice (tests/i18n.test.ts keeps the line below in step with the dictionaries) -->
-      <script>
-        (function () {
-          var saved = null
-          try { saved = localStorage.getItem('shellfall.lang') } catch (e) {}
-          var first = String((navigator.languages && navigator.languages[0]) || navigator.language || '').toLowerCase()
-          if (saved === 'he' || (saved !== 'en' && /^(he|iw)(-|$)/.test(first))) {
-            document.documentElement.lang = 'he'
-            document.documentElement.dir = 'rtl'
-            document.getElementById('splash-text').textContent = 'טוען את שדה הקרב'
-          }
-        })()
-      </script>
       <style>@keyframes splash { from { transform: translateX(-20%) } to { transform: translateX(170%) } }</style>
-      <noscript>Shellfall needs JavaScript to run.<br /><span lang="he" dir="rtl">Shellfall צריך JavaScript כדי לפעול.</span></noscript>
+      <noscript>Shellfall needs JavaScript to run.</noscript>
     </div>
     <script type="module" src="/src/client/main.ts"></script>
   </body>
