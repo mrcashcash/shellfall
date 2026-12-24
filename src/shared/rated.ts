@@ -54,7 +54,7 @@ export function migrate(rating: number, ranked: number): Skill {
 
 /** A new season: everyone is a little less sure, so its first matches count for more. Nobody's estimate moves. */
 export function soften(s: Skill): Skill {
-  return { r: s.r, rd: Math.round(Math.min(RD_MAX, Math.sqrt(s.rd * s.rd + 100 * 100)) * 10) / 10 }
+  return { r: s.r, rd: Math.round(Math.min(RD_MAX, Math.sqrt(s.rd * s.rd + 65 * 65)) * 10) / 10 }
 }
 
 export interface LogRow { at: number; points: number; delta: number }

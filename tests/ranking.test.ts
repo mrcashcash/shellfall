@@ -125,6 +125,20 @@ describe('a match everyone walked out of', () => {
     expect(got[0].ranked).toBe(true)
     expect(got[0].players.find(p => p.id === 'a')!.finished).toBe(false)
   })
+  it('still sends someone through when it was a tournament duel: the one with the better score', () => {
+    const got: { tournament?: { winner: string } }[] = []
+    const io = { send: () => {}, broadcast: () => {}, setAlarm: () => {}, save: () => {}, record: (r: never) => { got.push(r) } }
+    const m = createMatch('ABCDE', 42)
+    const core = new RoomCore(io as never, { match: m, emptySince: T0 })
+    core.hello('a', 'Ann', T0); core.hello('b', 'Bob', T0)
+    core.receive('a', JSON.stringify({ t: 'act', action: { a: 'start' } }), T0)
+    m.config.tournament = { code: 'CUP01', round: 0, slot: 0 }
+    m.players.find(p => p.id === 'b')!.score = 40
+    core.close('a', T0); core.close('b', T0)
+    core.alarm(T0 + 11 * 60_000)
+    expect(got.length).toBe(1)
+    expect(got[0].tournament?.winner).toBe('b')
+  })
   it('writes nothing for a room that emptied in the lobby', () => {
     const got: unknown[] = []
     const io = { send: () => {}, broadcast: () => {}, setAlarm: () => {}, save: () => {}, record: (r: unknown) => { got.push(r) } }

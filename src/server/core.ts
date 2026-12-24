@@ -363,8 +363,8 @@ export class RoomCore {
     this.recorded = true
     const result = resultOf(m, now)
     if (!result) return
-    // nobody goes through in a tournament on a match nobody finished
-    const { tournament: _tournament, ...kept } = result
+    // in a tournament someone still goes through, or the draw would stall: those who left rank last, then score decides
+    const kept = result
     try { this.io.record?.({ ...kept, players: kept.players.map(p => ({ ...p, name: publicName(p.name) })) }) } catch { /* not recorded */ }
   }
 

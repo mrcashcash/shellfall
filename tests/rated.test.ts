@@ -120,8 +120,11 @@ describe('moving over from the old ratings', () => {
 
 describe('a new season', () => {
   it('makes everyone a little less sure and leaves the estimate alone', () => {
-    expect(soften({ r: 1500, rd: 60 })).toEqual({ r: 1500, rd: 116.6 })
-    expect(soften({ r: 700, rd: 340 })).toEqual({ r: 700, rd: 350 })
+    expect(soften({ r: 1500, rd: 60 })).toEqual({ r: 1500, rd: 88.5 })
+    expect(soften({ r: 700, rd: 340 })).toEqual({ r: 700, rd: 346.2 })
+    expect(soften({ r: 700, rd: 349 })).toEqual({ r: 700, rd: 350 })
+    // a settled player gives up well under a division of rank points to it
+    expect(2 * (soften({ r: 1500, rd: 60 }).rd - 60)).toBeLessThan(60)
   })
 })
 
