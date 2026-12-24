@@ -1072,7 +1072,8 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     fx.update(dt)
     structures.update(dt, time, store.view?.wind ?? { x: 2, z: 1 }, stage.night())
     for (const c of crates.values()) (c.userData.beam as THREE.Mesh).scale.x = (c.userData.beam as THREE.Mesh).scale.z = 0.8 + Math.sin(time * 2.2 + c.rotation.y) * 0.2
-    trees.update(stage.time(), store.view?.wind ?? { x: 1.4, z: 0.8 }, stage.camera, [...units.values()].map(u => u.model.group.position))
+    const own = mode === 'match' ? units.get(store.you) : undefined
+    trees.update(stage.time(), store.view?.wind ?? { x: 1.4, z: 0.8 }, stage.camera, [...units.values()].map(u => u.model.group.position), own?.model.group.visible ? own.model.group.position : null)
     rig.update(real)
     dress(real)
   })

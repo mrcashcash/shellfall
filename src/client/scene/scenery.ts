@@ -21,7 +21,7 @@ export interface Scenery {
   /** The ground changed here: trees whose footing moved are destroyed, rocks settle. */
   onPatch(p: Patch, t: Terrain, splinter: (x: number, y: number, z: number, leafy: boolean) => void): void
   /** Moves the wind through everything that grows. `wind` is the match's wind; grass is drawn around the camera and parts around `pressers`. */
-  update(time: number, wind: { x: number; z: number }, camera: THREE.Camera, pressers: Iterable<Presser>): void
+  update(time: number, wind: { x: number; z: number }, camera: THREE.Camera, pressers: Iterable<Presser>, see?: { x: number; y: number; z: number } | null): void
   /** Fire has reached these cells: trees standing in them char. Returns where the newly lit ones are. */
   burn(cells: number[], t: Terrain): { x: number; y: number; z: number }[]
 }
@@ -142,8 +142,14 @@ export function createScenery(scene: THREE.Scene, low: boolean): Scenery {
     }
   }
 
+  const seeAt = new THREE.Vector3()
+  let seenAt = 0
   return {
-    update(time, wind, camera, pressers) {
+    update(time, wind, camera, pressers, see = null) {
+      // the trees part in front of `see`, the player's own tank
+      const dt = Math.min(0.1, Math.max(0, time - seenAt))
+      seenAt = time
+      foliage.see(see ? seeAt.set(see.x, see.y + 1.4, see.z).project(camera) : null, (camera as THREE.PerspectiveCamera).aspect || 1, dt)
       foliage.tick(time, 0.25 + Math.min(1, Math.hypot(wind.x, wind.z) / 8) * 1.1)
       grass?.update(time, wind, camera, pressers)
     },

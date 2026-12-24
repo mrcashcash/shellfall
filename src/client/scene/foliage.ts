@@ -253,9 +253,9 @@ export function bushGeometry(low: boolean): THREE.BufferGeometry {
 type Sway = (shader: { uniforms: Record<string, THREE.IUniform>; vertexShader: string }) => void
 
 /** The material for every kind of tree, with its shadow twin; `tick` moves the wind through them, and `sway` lends that wind to other plants. */
-export function foliageMaterials(): { mat: THREE.MeshStandardMaterial; depth: THREE.MeshDepthMaterial; sway: Sway; tick(time: number, wind: number): void } {
+export function foliageMaterials(): { mat: THREE.MeshStandardMaterial; depth: THREE.MeshDepthMaterial; sway: Sway; tick(time: number, wind: number): void; /** open a window in the trees in front of this point of the picture (x, y and depth as the camera projects them), or close it */ see(at: THREE.Vector3 | null, aspect: number, dt: number): void } {
   const map = foliageTexture()
-  const uniforms = { uTime: { value: 0 }, uWind: { value: 0.5 } }
+  const uniforms = { uTime: { value: 0 }, uWind: { value: 0.5 }, uSee: { value: new THREE.Vector4(0, 0, 0, 0) }, uSeeAspect: { value: 1 } }
   const sway = (shader: { uniforms: Record<string, THREE.IUniform>; vertexShader: string }) => {
     shader.uniforms.uTime = uniforms.uTime
     shader.uniforms.uWind = uniforms.uWind
@@ -274,11 +274,35 @@ export function foliageMaterials(): { mat: THREE.MeshStandardMaterial; depth: TH
   const mat = new THREE.MeshStandardMaterial({ map, vertexColors: true, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.88 })
   mat.onBeforeCompile = shader => {
     sway(shader)
+    // A tree standing between the camera and the player's own tank is thinned out in a round window, so the tank is
+    // never lost behind it. It still casts its shadow, and trees behind the tank are left whole.
+    shader.uniforms.uSee = uniforms.uSee
+    shader.uniforms.uSeeAspect = uniforms.uSeeAspect
+    shader.vertexShader = 'varying vec4 vSee;\n' + shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n      vSee = gl_Position;')
+    shader.fragmentShader = 'uniform vec4 uSee;\nuniform float uSeeAspect;\nvarying vec4 vSee;\n' + shader.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+      if ( uSee.w > 0.0 ) {
+        vec3 seen = vSee.xyz / vSee.w;
+        if ( seen.z < uSee.z ) {
+          float away = length( ( seen.xy - uSee.xy ) * vec2( uSeeAspect, 1.0 ) );
+          float open = ( 1.0 - smoothstep( 0.16, 0.34, away ) ) * uSee.w;
+          if ( fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ) < open ) discard;
+        }
+      }`)
     // leaves are lit by the rounded normals given to them, whichever way the card happens to face
     shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>',
       THREE.ShaderChunk.normal_fragment_begin.replace(/gl_FrontFacing \? 1\.0 : - ?1\.0/, '1.0'))
   }
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: 0.42, side: THREE.DoubleSide })
   depth.onBeforeCompile = sway
-  return { mat, depth, sway, tick(time, wind) { uniforms.uTime.value = time; uniforms.uWind.value = wind } }
+  return {
+    mat, depth, sway,
+    tick(time, wind) { uniforms.uTime.value = time; uniforms.uWind.value = wind },
+    see(at, aspect, dt) {
+      const u = uniforms.uSee.value, on = !!at && at.z < 1 && Math.abs(at.x) < 1.3 && Math.abs(at.y) < 1.3
+      if (on) { u.x = at!.x; u.y = at!.y; u.z = at!.z }
+      u.w += ((on ? 0.92 : 0) - u.w) * Math.min(1, dt * 6)
+      if (u.w < 0.01) u.w = 0
+      uniforms.uSeeAspect.value = aspect
+    },
+  }
 }

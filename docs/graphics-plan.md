@@ -209,7 +209,7 @@ normal setting. The style leans realistic at the owner's request: greyed service
 whose turn it is, and less sun glare.
 
 Still open, most visible first:
-- Trees can hide your own tank from the usual view.
+- Done: trees between the camera and your own tank thin out in a round window. Hills and rocks still hide it.
 - The canyon map still shows a square block from far out.
 - Grass looks stringy at middle distance.
 - The low setting has plain water and a saw-toothed coast.
