@@ -1,15 +1,15 @@
 import { MAP_CHARS, mapName } from '../shared/custommap'
 import { publicName } from './core'
 import { netKey } from '../shared/limit'
-import { isKeeper } from './keeper'
 import { REPLAY_CODE, randomReplayCode } from '../shared/replay'
+import { Accounts } from './accounts'
 import { Directory } from './directory'
 import { Records } from './records'
 import { Replays } from './replays'
 import { Room } from './room'
 import { Tournament } from './tournament'
 
-export { Directory, Records, Replays, Room, Tournament }
+export { Accounts, Directory, Records, Replays, Room, Tournament }
 
 export interface Env {
   ROOM: DurableObjectNamespace<Room>
@@ -18,8 +18,9 @@ export interface Env {
   RECORDS: DurableObjectNamespace<Records>
   TOURNAMENT: DurableObjectNamespace<Tournament>
   ASSETS: Fetcher
-  /** the operator's secret, for the page that looks after reported maps; without it that page is shut */
-  KEEPER_KEY?: string
+  ACCOUNTS: DurableObjectNamespace<Accounts>
+  /** the deployment's secret: the password of the built-in `admin` account. Without it only admins made in the panel can get in */
+  ADMIN_PASSWORD?: string
 }
 
 // no I or O, so a code read aloud is never ambiguous
@@ -51,7 +52,7 @@ const room = (env: Env, code: string) => env.ROOM.get(env.ROOM.idFromName(code))
 const MAX_BODY = 64_000
 
 /** A request's body as JSON, or null. It is counted as it arrives and dropped the moment it is too long, whatever its headers claimed. */
-async function bodyOf(req: Request): Promise<unknown> {
+async function bodyOf(req: Request, most = MAX_BODY): Promise<unknown> {
   if (!req.body) return null
   const reader = req.body.getReader(), parts: Uint8Array[] = []
   let size = 0
@@ -59,13 +60,123 @@ async function bodyOf(req: Request): Promise<unknown> {
     const { done, value } = await reader.read()
     if (done) break
     size += value.byteLength
-    if (size > MAX_BODY) { await reader.cancel().catch(() => {}); return null }
+    if (size > most) { await reader.cancel().catch(() => {}); return null }
     parts.push(value)
   }
   const all = new Uint8Array(size)
   let at = 0
   for (const p of parts) { all.set(p, at); at += p.byteLength }
   try { return JSON.parse(new TextDecoder().decode(all)) } catch { return null }
+}
+
+const accounts = (env: Env) => env.ACCOUNTS.get(env.ACCOUNTS.idFromName('main'))
+const bearer = (req: Request): string | null => { const h = req.headers.get('authorization'); return h?.startsWith('Bearer ') ? h.slice(7) : null }
+const goodToken = (t: unknown): t is string => typeof t === 'string' && t.length >= 16 && t.length <= 64
+
+/**
+ * Who a request comes from: the account its session belongs to, or else the guest its browser's key makes it.
+ * Empty for nobody: no key, a session that is no longer good, or someone who is banned.
+ */
+async function whoIs(env: Env, body: { token?: unknown; session?: unknown } | null): Promise<string> {
+  if (!body || !goodToken(body.token)) return ''
+  return accounts(env).identify(body.session ?? null, await playerId(body.token)).catch(() => '')
+}
+
+/** False while the operator has stopped new rooms being made. If the accounts cannot be asked, rooms stay open. */
+const roomsOpen = (env: Env): Promise<boolean> => accounts(env).status().then(s => s.rooms, () => true)
+const shut = () => Response.json({ error: 'closed for now' }, { status: 503 })
+const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { 'cache-control': 'no-store' } })
+
+/** The operator's panel (public/admin.html). Every request carries an admin's session; anything else is told nothing. */
+async function admin(req: Request, env: Env, url: URL, parts: string[]): Promise<Response> {
+  const none = () => json({ error: 'not found' }, 404)
+  if (!(await allowed(env, req, 'admin', 2000))) return json({ error: 'too many, try later' }, 429)
+  const session = bearer(req), book = accounts(env)
+  const post = req.method === 'POST', get = req.method === 'GET'
+  const body = post ? (((await bodyOf(req)) ?? {}) as Record<string, unknown>) : {}
+  const str = (v: unknown) => (typeof v === 'string' ? v : '')
+  /** an action on the accounts themselves: they check the session and write the log */
+  const ask = async (op: string, arg: Parameters<Accounts['adminDo']>[2] = {}) => {
+    const got = await book.adminDo(session, op, arg)
+    if (!got) return json({ error: 'not an admin' }, 401)
+    return json(got, 'ok' in got && !got.ok ? 400 : 200)
+  }
+  /** an action somewhere else: checked here first, and written in the log when it changes something */
+  const may = (what?: string) => book.isAdmin(session, what)
+  const denied = () => json({ error: 'not an admin' }, 401)
+  const records = env.RECORDS.get(env.RECORDS.idFromName('main')), store = env.REPLAYS.get(env.REPLAYS.idFromName('main')), dir = env.DIRECTORY.get(env.DIRECTORY.idFromName('main'))
+  const id = str(parts[3]), ID = /^[0-9a-f]{16}$/
+
+  switch (parts[2]) {
+    case 'overview': {
+      if (!get) return none()
+      const mine = await book.adminDo(session, 'counts', {})
+      if (!mine) return denied()
+      const [players, live, maps] = await Promise.all([records.fetch('https://records/admin/stats').then(r => r.json()), dir.fetch('https://dir/live').then(r => r.json()), store.fetch('https://replays/allmaps').then(r => r.json())]) as [object, { rooms: { people: number; phase: string }[] }, { maps: { reports: number }[]; total: number; replays: number; matches: number }]
+      return json({ ...mine, players, rooms: { live: live.rooms.length, playing: live.rooms.filter(r => r.phase !== 'lobby' && r.phase !== 'over').length, people: live.rooms.reduce((n, r) => n + r.people, 0) }, maps: { shared: maps.total, reported: maps.maps.filter(m => m.reports > 0).length, replays: maps.replays, matches: maps.matches } })
+    }
+    case 'accounts': {
+      if (get && parts.length === 3) return ask('list', { q: url.searchParams.get('q') ?? '' })
+      if (post && parts.length === 3) return ask('create', { username: body.username, password: body.password, role: body.role })
+      if (!ID.test(id)) return none()
+      if (get && parts.length === 5 && parts[4] === 'progress') return ask('progress', { id })
+      if (post && parts.length === 4) {
+        const res = await ask('change', { id, action: body.action, value: body.value })
+        // an account that is deleted takes its place in the record books with it
+        if (res.ok && body.action === 'delete') await records.fetch(`https://records/forget?id=${id}`, { method: 'POST' }).catch(() => undefined)
+        return res
+      }
+      return none()
+    }
+    case 'players': {
+      if (get && parts.length === 3) {
+        if (!(await may())) return denied()
+        const got = (await (await records.fetch(`https://records/admin/players?q=${encodeURIComponent(url.searchParams.get('q') ?? '')}`)).json()) as { players: { id: string }[] }
+        const [names, bans] = await Promise.all([book.adminDo(session, 'names', { ids: got.players.map(p => p.id) }), book.adminDo(session, 'bans', {})])
+        const banned = new Set(bans && 'bans' in bans ? bans.bans.map(b => b.id) : []), known = names && 'names' in names ? names.names : {}
+        return json({ players: got.players.map(p => ({ ...p, username: known[p.id] ?? null, banned: banned.has(p.id) })) })
+      }
+      if (!post || parts.length !== 4 || !ID.test(id)) return none()
+      if (body.action === 'ban') return ask('ban', { id, why: body.value })
+      if (body.action === 'unban') return ask('unban', { id })
+      if (body.action === 'rating') {
+        if (!(await may(`set rating to ${Number(body.value)} for player ${id}`))) return denied()
+        return json({ ok: (await records.fetch(`https://records/admin/rating?id=${id}&rating=${Number(body.value)}`, { method: 'POST' })).ok })
+      }
+      if (body.action === 'rename') {
+        if (!(await may(`renamed player ${id}`))) return denied()
+        return json({ ok: (await records.fetch(`https://records/admin/rename?id=${id}&name=${encodeURIComponent(str(body.value))}`, { method: 'POST' })).ok })
+      }
+      if (body.action === 'erase') {
+        if (!(await may(`erased the records of player ${id}`))) return denied()
+        return json({ ok: (await records.fetch(`https://records/forget?id=${id}`, { method: 'POST' })).ok })
+      }
+      return none()
+    }
+    case 'bans': return get ? ask('bans') : none()
+    case 'rooms': {
+      if (get && parts.length === 3) return (await may()) ? dir.fetch('https://dir/live') : denied()
+      const code = id.toUpperCase()
+      if (!post || parts.length !== 5 || parts[4] !== 'close' || !CODE.test(code)) return none()
+      if (!(await may(`closed room ${code}`))) return denied()
+      const res = await room(env, code).fetch('https://room/close', { method: 'POST' })
+      // a room that had already gone is taken off the list all the same
+      if (!res.ok) await dir.fetch('https://dir/track', { method: 'POST', body: JSON.stringify({ code, live: null }) })
+      return json({ ok: true })
+    }
+    case 'matches': return get ? ((await may()) ? records.fetch('https://records/admin/matches') : denied()) : none()
+    case 'maps': {
+      if (get && parts.length === 3) return (await may()) ? store.fetch('https://replays/allmaps') : denied()
+      const code = id.toUpperCase()
+      if (!post || parts.length !== 5 || !REPLAY_CODE.test(code) || (parts[4] !== 'keep' && parts[4] !== 'remove')) return none()
+      if (!(await may(parts[4] === 'keep' ? `kept map ${code}` : `removed map ${code}`))) return denied()
+      const res = await store.fetch(`https://replays/settle?code=${code}&verdict=${parts[4]}`, { method: 'POST' })
+      return res.ok ? json({ ok: true }) : none()
+    }
+    case 'settings': return post ? ask('status', { status: body }) : none()
+    case 'audit': return get ? ask('audit') : none()
+    default: return none()
+  }
 }
 
 export default {
@@ -76,6 +187,7 @@ export default {
     // quick match: the code of an open room with a seat, or of a new public room
     if (parts[0] === 'api' && parts[1] === 'quick' && req.method === 'POST') {
       if (!(await allowed(env, req, 'quick', 120))) return Response.json({ error: 'too many, try later' }, { status: 429 })
+      if (!(await roomsOpen(env))) return shut()
       const body = (await bodyOf(req)) as { skip?: unknown } | null
       const skip = Array.isArray(body?.skip) ? body.skip.filter((c): c is string => typeof c === 'string' && CODE.test(c)).slice(0, 5) : []
       const found = (await (await env.DIRECTORY.get(env.DIRECTORY.idFromName('main')).fetch(`https://dir/pick?skip=${skip.join(',')}`)).json()) as { code: string | null }
@@ -91,6 +203,7 @@ export default {
       if (req.method === 'POST' && parts.length === 2) {
         // every room is storage and a timer until it empties: an address gets a generous number an hour, not an endless one
         if (!(await allowed(env, req, 'room', 90))) return Response.json({ error: 'too many, try later' }, { status: 429 })
+        if (!(await roomsOpen(env))) return shut()
         for (let attempt = 0; attempt < 5; attempt++) {
           const code = randomCode()
           const res = await room(env, code).fetch(`https://room/create?code=${code}`)
@@ -109,11 +222,11 @@ export default {
       // Who is asking is proved by their token, in the body and never in an address; the room knows them by its hash
       if (req.method === 'POST' && parts.length === 4 && parts[3] === 'replay') {
         const code = parts[2].toUpperCase()
-        const body = (await bodyOf(req)) as { token?: unknown } | null
-        if (!body || typeof body.token !== 'string' || body.token.length < 16 || body.token.length > 64) return Response.json({ error: 'bad request' }, { status: 400 })
+        const who = await whoIs(env, (await bodyOf(req)) as { token?: unknown; session?: unknown } | null)
+        if (!who) return Response.json({ error: 'bad request' }, { status: 400 })
         if (!CODE.test(code)) return Response.json({ error: 'no such room' }, { status: 404 })
         if (!(await allowed(env, req, 'matchreplay', 20))) return Response.json({ error: 'too many, try later' }, { status: 429 })
-        return room(env, code).fetch(`https://room/keepmatch?who=${await playerId(body.token)}`, { method: 'POST' })
+        return room(env, code).fetch(`https://room/keepmatch?who=${who}`, { method: 'POST' })
       }
       return new Response('not found', { status: 404 })
     }
@@ -131,8 +244,9 @@ export default {
       const store = env.REPLAYS.get(env.REPLAYS.idFromName('main'))
       if (req.method === 'POST' && parts.length === 2) {
         // a shared map has an owner (each may keep a few) and uploads are counted per address
-        const body = (await bodyOf(req)) as { token?: unknown; data?: unknown; name?: unknown } | null
-        if (!body || typeof body.token !== 'string' || body.token.length < 16 || body.token.length > 64) return Response.json({ error: 'bad request' }, { status: 400 })
+        const body = (await bodyOf(req)) as { token?: unknown; session?: unknown; data?: unknown; name?: unknown } | null
+        const owner = await whoIs(env, body)
+        if (!body || !owner) return Response.json({ error: 'bad request' }, { status: 400 })
         if (typeof body.data !== 'string' || body.data.length !== MAP_CHARS) return Response.json({ error: 'that is not a map' }, { status: 400 })
         if (!(await allowed(env, req, 'map', 10))) return Response.json({ error: 'too many, try later' }, { status: 429 })
         const code = randomReplayCode()
@@ -140,7 +254,7 @@ export default {
         const raw = typeof body.name === 'string' ? body.name.slice(0, 80) : '', named = mapName(raw)
         // judged as typed, before the punctuation is taken out, so a link cannot slip through as plain words
         const listed = named && publicName(raw) === raw && publicName(named) === named ? named : null
-        const res = await store.fetch(`https://replays/putmap?code=${code}&owner=${await playerId(body.token)}${listed ? `&name=${encodeURIComponent(listed)}` : ''}`, { method: 'POST', body: body.data })
+        const res = await store.fetch(`https://replays/putmap?code=${code}&owner=${owner}${listed ? `&name=${encodeURIComponent(listed)}` : ''}`, { method: 'POST', body: body.data })
         return res.ok ? Response.json({ code, listed: !!listed }) : Response.json({ error: res.status === 507 ? 'no room for more maps' : 'that is not a map' }, { status: res.status === 507 ? 507 : 400 })
       }
       if (req.method === 'GET' && parts.length === 2) return store.fetch(`https://replays/maps?sort=${url.searchParams.get('sort') === 'liked' ? 'liked' : 'new'}`)
@@ -159,32 +273,48 @@ export default {
       return res.ok ? res : Response.json({ error: 'no such map' }, { status: 404 })
     }
 
-    // the operator's page (public/keeper.html): see what was reported, and keep it or take it down
-    if (parts[0] === 'api' && parts[1] === 'keeper') {
-      const none = () => Response.json({ error: 'not found' }, { status: 404 })
-      if (!env.KEEPER_KEY) return none()
-      if (!(await allowed(env, req, 'keeper', 300))) return Response.json({ error: 'too many, try later' }, { status: 429 })
-      if (!(await isKeeper(env.KEEPER_KEY, req.headers.get('authorization')))) return Response.json({ error: 'wrong key' }, { status: 401 })
-      const store = env.REPLAYS.get(env.REPLAYS.idFromName('main')), code = (parts[3] ?? '').toUpperCase()
-      if (req.method === 'GET' && parts.length === 3 && parts[2] === 'maps') return store.fetch('https://replays/reported')
-      if (req.method === 'POST' && parts.length === 5 && parts[2] === 'maps' && REPLAY_CODE.test(code) && (parts[4] === 'keep' || parts[4] === 'remove')) {
-        const res = await store.fetch(`https://replays/settle?code=${code}&verdict=${parts[4]}`, { method: 'POST' })
-        return res.ok ? Response.json({ ok: true }) : none()
+    // how the game is being run just now: the operator's notice, and whether guests may play
+    if (parts[0] === 'api' && parts[1] === 'status' && req.method === 'GET') return json(await accounts(env).status())
+
+    // accounts: made by an admin only, so there is logging in and out here and no signing up
+    if (parts[0] === 'api' && parts[1] === 'account' && parts.length === 3) {
+      const book = accounts(env), session = bearer(req)
+      if (req.method === 'POST' && parts[2] === 'login') {
+        // every guess is a slow hash on the server: an address gets enough for a person who forgot, not for a list of passwords
+        if (!(await allowed(env, req, 'login', 40))) return json({ error: 'too many, try later' }, 429)
+        const body = (await bodyOf(req)) as { username?: unknown; password?: unknown } | null
+        const got = await book.login(body?.username, body?.password)
+        return json(got, got.ok ? 200 : got.why === 'wrong' ? 401 : 403)
       }
-      return none()
+      if (req.method === 'POST' && parts[2] === 'logout') { await book.logout(session); return json({ ok: true }) }
+      if (req.method === 'GET' && parts[2] === 'me') { const me = await book.me(session); return me ? json(me) : json({ error: 'not logged in' }, 401) }
+      if (req.method === 'POST' && parts[2] === 'data') {
+        const body = (await bodyOf(req, 400_000)) as { data?: unknown } | null
+        const got = await book.saveProgress(session, body?.data)
+        return json(got, got.ok ? 200 : got.why === 'session' ? 401 : 413)
+      }
+      if (req.method === 'POST' && parts[2] === 'password') {
+        if (!(await allowed(env, req, 'login', 40))) return json({ error: 'too many, try later' }, 429)
+        const body = (await bodyOf(req)) as { old?: unknown; next?: unknown } | null
+        const got = await book.changePassword(session, body?.old, body?.next)
+        return json(got, got.ok ? 200 : got.why === 'session' ? 401 : 400)
+      }
+      return json({ error: 'not found' }, 404)
     }
+
+    if (parts[0] === 'api' && parts[1] === 'admin') return admin(req, env, url, parts)
 
     // tournaments: make one, sign up, start it (the host), or look at the draw
     if (parts[0] === 'api' && parts[1] === 'tournaments') {
-      const body = req.method === 'POST' ? ((await bodyOf(req)) as { token?: unknown; name?: unknown; title?: unknown } | null) : null
-      // who is asking is proved by the secret token their browser holds, sent in the body and never in an address
-      const token = body?.token
-      const id = typeof token === 'string' && token.length >= 16 && token.length <= 64 ? await playerId(token) : ''
+      const body = req.method === 'POST' ? ((await bodyOf(req)) as { token?: unknown; session?: unknown; name?: unknown; title?: unknown } | null) : null
+      // who is asking is proved by their session, or by the secret token their browser holds: sent in the body and never in an address
+      const id = await whoIs(env, body)
       const cup = (code: string) => env.TOURNAMENT.get(env.TOURNAMENT.idFromName(code))
       const pass = (b: unknown) => ({ method: 'POST', body: JSON.stringify(b) })
       if (req.method === 'POST' && parts.length === 2) {
         if (!id) return Response.json({ error: 'bad request' }, { status: 400 })
         if (!(await allowed(env, req, 'cup', 6))) return Response.json({ error: 'too many, try later' }, { status: 429 })
+        if (!(await roomsOpen(env))) return shut()
         for (let attempt = 0; attempt < 5; attempt++) {
           const code = randomCode()
           const res = await cup(code).fetch(`https://cup/create?code=${code}&id=${id}`, pass({ name: body?.name, title: body?.title }))
@@ -212,9 +342,9 @@ export default {
       if (req.method === 'GET' && parts[1] === 'profile' && parts.length === 3 && /^[0-9a-f]{16}$/.test(parts[2])) return books.fetch(`https://records/profile?id=${parts[2]}`)
       if (req.method === 'POST' && parts[1] === 'forget' && parts.length === 2) {
         // proof of who is asking is the secret token only that browser holds; the books know players by its hash
-        const body = (await bodyOf(req)) as { token?: unknown } | null
-        if (!body || typeof body.token !== 'string' || body.token.length < 16 || body.token.length > 64) return Response.json({ error: 'bad request' }, { status: 400 })
-        return books.fetch(`https://records/forget?id=${await playerId(body.token)}`, { method: 'POST' })
+        const who = await whoIs(env, (await bodyOf(req)) as { token?: unknown; session?: unknown } | null)
+        if (!who) return Response.json({ error: 'bad request' }, { status: 400 })
+        return books.fetch(`https://records/forget?id=${who}`, { method: 'POST' })
       }
       return Response.json({ error: 'not found' }, { status: 404 })
     }

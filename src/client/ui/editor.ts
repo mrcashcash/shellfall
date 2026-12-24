@@ -7,7 +7,7 @@ import { flatTerrain, generateTerrain, heightAt } from '../../shared/terrain'
 import type { Terrain } from '../../shared/types'
 import type { Game } from '../game'
 import { h } from '../dom'
-import { token } from '../net'
+import { auth } from '../net'
 import { nm, t } from '../i18n'
 
 interface SavedMap { name: string; data: string }
@@ -131,7 +131,7 @@ export function editorScreen(game: Game, canvas: HTMLCanvasElement, act: { back(
   const share: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', onclick: async () => {
     share.disabled = true
     try {
-      const r = (await (await fetch('/api/maps', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: token(), data: encodeMap(terrain.h), ...(listIt.checked ? { name: name.value } : {}) }) })).json()) as { code?: string; listed?: boolean }
+      const r = (await (await fetch('/api/maps', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...auth(), data: encodeMap(terrain.h), ...(listIt.checked ? { name: name.value } : {}) }) })).json()) as { code?: string; listed?: boolean }
       say(r.code ? t(r.listed ? 'editor.shared.listed' : listIt.checked ? 'editor.shared.unlisted' : 'editor.shared', { code: r.code }) : t('editor.share.failed'))
     } catch { say(t('editor.share.failed')) }
     share.disabled = false
@@ -140,7 +140,7 @@ export function editorScreen(game: Game, canvas: HTMLCanvasElement, act: { back(
   // maps other people chose to list: open one, say you like it, or report it
   const shelf = h('div', { class: 'shelf', hidden: true })
   let sort: 'new' | 'liked' = 'new'
-  const vote = (code: string, kind: 'like' | 'report') => fetch(`/api/maps/${code}/${kind}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: token() }) })
+  const vote = (code: string, kind: 'like' | 'report') => fetch(`/api/maps/${code}/${kind}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(auth()) })
   async function loadShelf(): Promise<void> {
     try {
       const maps = ((await (await fetch(`/api/maps?sort=${sort}`)).json()) as { maps?: { code: string; name: string; likes: number }[] }).maps ?? []

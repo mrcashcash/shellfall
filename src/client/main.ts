@@ -15,6 +15,7 @@ import { LOOKS, readCounters, unlocked } from './looks'
 import { createGame } from './game'
 import { createInput } from './input'
 import { connect, type Link } from './net'
+import { account, dropSession, refresh, startSync } from './account'
 import { noteReplay, replayCodeOf, startReplay } from './replayPage'
 import { store } from './store'
 import { createChat } from './ui/chat'
@@ -186,6 +187,14 @@ function onMessage(m: ServerMsg): void {
   }
   else if (m.t === 'emote') game.emote(m.from, EMOTES[m.emote] ?? '')
   else if (m.t === 'error') { hud.toast(serverText(m.why)); game.unlock() }
+  else if (m.t === 'refused') {
+    // the room will not have us, and asking again would not change that: back to the first screen with the reason
+    if (m.why === 'session') dropSession()
+    notice = t(m.why === 'banned' ? 'account.banned' : m.why === 'login' ? 'account.needLogin' : 'account.expired')
+    cupOpen = null
+    leave()
+    render()
+  }
   else if (m.t !== 'pong') {
     queue.push(m)
     // nothing animates in a hidden tab, so a shot still playing there would block everything behind it
@@ -246,8 +255,8 @@ async function seat(name: string, code: string): Promise<string | null> {
 
 async function create(name: string): Promise<string | null> {
   try {
-    const r = (await (await fetch('/api/rooms', { method: 'POST' })).json()) as { code?: string }
-    if (!r.code) return t('net.cannotCreate')
+    const r = (await (await fetch('/api/rooms', { method: 'POST' })).json()) as { code?: string; error?: string }
+    if (!r.code) return t(r.error === 'closed for now' ? 'net.shut' : 'net.cannotCreate')
     enter(r.code, name)
     return null
   } catch {
@@ -302,6 +311,8 @@ function render(): void {
           fresh.forEach((id, i) => setTimeout(() => { audio.medal(); hud.toast(t('medal.won', { name: MEDALS.some(k => k.id === id) ? td(`medal.${id}.name`) : id })) }, 1200 + i * 2200))
         }
       }
+      // the match has paid into the bank: have the new figure ready for the first screen
+      if (account()) setTimeout(() => void refresh(), 1500)
       if (!mine || mine.score >= top) audio.win()
       else audio.lose()
     }
@@ -332,6 +343,7 @@ function render(): void {
 }
 
 store.subscribe(render)
+startSync()
 setInterval(() => {
   hud.tick()
   const c = screen.querySelector('[data-clock]')

@@ -87,6 +87,10 @@ export interface Player {
   stats?: { shots: number; hits: number; dmg: number; best: number; crates: number }
   /** money held when the round began; used to work out roundEarned */
   roundBank?: number
+  /** set for a logged-in player: the money their account holds, as the room last knew it */
+  bank?: number
+  /** the money they began this match with, when the match draws on their bank: what they hold above or below it is won or lost */
+  stake?: number
 }
 
 /** A supply crate lying on the ground at (x, z). */

@@ -10,6 +10,7 @@ import { makeRng } from './rng'
 import { blastAt, cellOf, driveTank, hurt, resolveShot, settleTanks, type World } from './sim'
 import { crater, flatten, generateTerrain, heightAt, mound, normalAt } from './terrain'
 import type { Aim, Crate, Field, GearId, ItemId, MapId, Mine, Pickup, Player, SimEvent, Struct, Tank, UpgradeId, Vec3, Weather, WeaponId } from './types'
+import { MAX_BANK } from './account'
 import { BODIES, FIRE_DAMAGE, FUEL_UNITS, ITEMS, REPAIR_POINTS, SHIELD_POINTS, UPGRADES, WEAPONS, WEAPON_IDS, DIRECT_CASH, TRACK_FUEL } from './weapons'
 import { botShop } from './bot'
 
@@ -25,7 +26,7 @@ export const MAPS: MapId[] = ['hills', 'islands', 'canyon', 'plains', 'peaks']
 export const MAP_NAMES: Record<MapId, string> = { hills: 'Rolling hills', islands: 'Islands', canyon: 'Canyon', plains: 'Open plains', peaks: 'High peaks' }
 export const TEAM_NAMES = ['Hawks', 'Wolves']
 export const GEAR: GearId[] = ['teleport', 'calm', 'decoy', 'mine']
-export interface Config { rounds: number; turnSecs: number; teams: boolean; map: MapId; size?: 'full' | 'compact'; cash?: number; /** shown in the public list while in the lobby */ open?: boolean; rules?: Rules; mode?: Mode; /** which campaign level this room is playing, if any */ campaign?: number | null; /** the day this room is playing as its daily challenge, if any */ daily?: string | null; /** true when the host has put their own drawn map on */ custom?: boolean; /** set when this room is one duel of a tournament */ tournament?: { code: string; round: number; slot: number } }
+export interface Config { rounds: number; turnSecs: number; teams: boolean; map: MapId; size?: 'full' | 'compact'; cash?: number; /** shown in the public list while in the lobby */ open?: boolean; rules?: Rules; mode?: Mode; /** which campaign level this room is playing, if any */ campaign?: number | null; /** the day this room is playing as its daily challenge, if any */ daily?: string | null; /** true when the host has put their own drawn map on */ custom?: boolean; /** set when this room is one duel of a tournament */ tournament?: { code: string; round: number; slot: number }; /** false when the host wants everyone on the room's starting money, whatever their accounts hold */ bank?: boolean }
 /** classic: last side standing. hill: points for holding the marked ground. bare: no shop, the same kit every round. */
 export type Mode = 'classic' | 'hill' | 'flag' | 'bare' | 'range'
 export const MODES: Mode[] = ['classic', 'hill', 'flag', 'bare', 'range']
@@ -62,6 +63,11 @@ const SUDDEN_RULE = { off: Infinity, early: 3, normal: SUDDEN_DEATH_CYCLES, late
 export const DEFAULT_RULES: Rules = { gravity: 'normal', wind: 'normal', crates: 'normal', sudden: 'normal', banned: [], weather: 'mixed', buildings: 'on', friendly: 'on' }
 const humansIn = (m: Match): number => m.players.filter(p => !p.bot).length
 export const rulesOf = (c: Config): Rules => ({ ...DEFAULT_RULES, ...c.rules })
+/**
+ * True when a match with these settings draws on the banks of logged-in players and pays into them. Never a match set for
+ * a public table or a cup, where everyone has to start level, and not the modes in which money buys nothing.
+ */
+export const bankOn = (c: Config): boolean => c.bank !== false && !c.daily && c.campaign == null && !c.tournament && c.mode !== 'range' && c.mode !== 'bare'
 
 /** Someone is back in time for their own turn: it gets the clock it had before the drop, never more. */
 function giveClockBack(m: Match, id: string): void {
@@ -176,6 +182,8 @@ export interface Match {
   lastTeam: number | null
   /** turns begun in this round; the sea rises once it has gone on long enough */
   turnsThisRound: number
+  /** set when a match starts with someone bringing more than the room's starting money from their bank: such a match is not rated */
+  banked?: boolean
   /** lobby seats of players who dropped out a moment ago, so a page reload does not cost them their setup */
   held?: Record<string, { color: number; body: number; team?: 0 | 1; host: boolean; at: number }>
 }
@@ -187,6 +195,8 @@ export type Action =
   | { a: 'map'; data: string | null }
   | { a: 'seed'; allow: string[]; tournament: { code: string; round: number; slot: number } }
   | { a: 'pick'; target: string; name?: string }
+  /** the room tells the match what a logged-in player's account holds; null for a seat that is nobody's account */
+  | { a: 'bank'; id: string; money: number | null }
   | { a: 'config'; config: Partial<Config> } | { a: 'addBot'; skill: 1 | 2 | 3 } | { a: 'kick'; target: string }
   | { a: 'start' } | { a: 'aim'; aim: Aim } | { a: 'drive'; dx: number; dz: number } | { a: 'fire'; aim: Aim }
   | { a: 'buy'; item: WeaponId | ItemId | UpgradeId } | { a: 'undo' } | { a: 'ready' } | { a: 'timeout' } | { a: 'resolved' } | { a: 'rematch' }
@@ -825,6 +835,15 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       fx.push({ e: 'state' })
       return null
     }
+    case 'bank': {
+      if (!sys || !inLobby) return 'not allowed'
+      const p = playerOf(m, action.id)
+      if (!p || p.bot) return 'not now'
+      if (typeof action.money === 'number' && Number.isFinite(action.money)) p.bank = Math.min(MAX_BANK, Math.max(0, Math.round(action.money)))
+      else delete p.bank
+      fx.push({ e: 'state' })
+      return null
+    }
     case 'seed': {
       // the server makes a fresh room into one duel of a tournament, for two named players
       if (!sys || !inLobby || m.players.length > 0 || m.config.tournament) return 'not allowed'
@@ -935,6 +954,7 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
         if (Array.isArray(given.banned)) next.banned = WEAPON_IDS.filter(id => id !== 'slug' && (given.banned as unknown[]).includes(id))
         m.config.rules = next
       }
+      if (typeof c.bank === 'boolean') m.config.bank = c.bank
       if (typeof c.cash === 'number' && CASH_CHOICES.includes(c.cash)) {
         m.config.cash = c.cash
         for (const p of m.players) p.money = c.cash
@@ -993,6 +1013,14 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       }
       if (m.config.mode === 'range' ? m.players.length !== 1 : m.players.length < 2) return m.config.mode === 'range' ? 'the range is for one player' : 'need at least two players'
       if (m.config.teams && new Set(m.players.map(p => p.team)).size < 2) return 'both sides need a tank'
+      // a logged-in player brings what their account holds, if that is more than the room gives everyone
+      delete m.banked
+      for (const p of m.players) {
+        delete p.stake
+        if (p.bot || p.bank === undefined || !bankOn(m.config)) continue
+        if (p.bank > p.money) { p.money = p.bank; m.banked = true }
+        p.stake = p.money
+      }
       m.round = 0
       startRound(m, now, fx)
       return null
@@ -1135,7 +1163,12 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
     case 'rematch': {
       if (!host || m.phase !== 'over') return 'only the host can do that'
       m.players = m.players.filter(p => p.bot || p.connected)
-      for (const p of m.players) freshLoadout(p, m.config.cash)
+      for (const p of m.players) {
+        // what the match won or lost goes with them into the next one
+        if (p.bank !== undefined && p.stake !== undefined) p.bank = Math.min(MAX_BANK, Math.max(0, p.bank + p.money - p.stake))
+        delete p.stake
+        freshLoadout(p, m.config.cash)
+      }
       Object.assign(m, { phase: 'lobby', world: null, round: 0, order: [], turn: 0, turnEndsAt: 0, fires: [], fields: [], ready: [], lastSurvivor: null, crates: [], mines: [], lastTeam: null, nextWind: undefined, bases: undefined, prize: undefined, hill: undefined, bolt: undefined })
       fx.push({ e: 'state' })
       return null

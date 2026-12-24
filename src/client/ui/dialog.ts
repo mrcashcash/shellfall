@@ -2,7 +2,7 @@ import { h } from '../dom'
 import { t } from '../i18n'
 
 /** Shows a box over everything else. Escape and a click outside it both count as closing it. */
-function open(label: string, body: (close: () => void) => (Node | string)[], closed: () => void): void {
+export function open(label: string, body: (close: () => void) => (Node | string)[], closed: () => void): void {
   let done = false
   const close = () => {
     if (done) return

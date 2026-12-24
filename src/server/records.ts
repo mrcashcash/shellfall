@@ -67,6 +67,38 @@ export class Records extends DurableObject<Env> {
       const above = this.sql.exec('SELECT COUNT(*) AS c FROM players WHERE ranked > 0 AND rating > ?', me.rating).one().c as number
       return Response.json({ ...me, rank: (me.ranked as number) > 0 ? above + 1 : null, matches })
     }
+    // ---------- for the operator's page only: the Worker checks who is asking before it asks ----------
+    if (req.method === 'GET' && url.pathname === '/admin/stats') {
+      const now = Date.now(), count = (sql: string, ...a: (string | number)[]) => this.sql.exec(sql, ...a).one().c as number
+      return Response.json({
+        players: count('SELECT COUNT(*) AS c FROM players'), rated: count('SELECT COUNT(*) AS c FROM players WHERE ranked > 0'),
+        seenDay: count('SELECT COUNT(*) AS c FROM players WHERE seen > ?', now - 86_400_000), seenWeek: count('SELECT COUNT(*) AS c FROM players WHERE seen > ?', now - 7 * 86_400_000),
+        matches: count('SELECT COUNT(*) AS c FROM matches'), matchesDay: count('SELECT COUNT(*) AS c FROM matches WHERE at > ?', now - 86_400_000), matchesWeek: count('SELECT COUNT(*) AS c FROM matches WHERE at > ?', now - 7 * 86_400_000),
+      })
+    }
+    if (req.method === 'GET' && url.pathname === '/admin/players') {
+      const find = (q.get('q') ?? '').trim().toLowerCase().replace(/[%_]/g, '').slice(0, 24)
+      const rows = this.sql.exec("SELECT id, name, rating, played, won, ranked, seen FROM players WHERE ? = '' OR LOWER(name) LIKE ? OR id LIKE ? ORDER BY seen DESC LIMIT 200", find, `%${find}%`, `${find}%`).toArray()
+      return Response.json({ players: rows })
+    }
+    if (req.method === 'GET' && url.pathname === '/admin/matches') {
+      const rows = this.sql.exec('SELECT n, at, mode, map, ranked, players FROM matches ORDER BY n DESC LIMIT 100').toArray()
+        .map(m => ({ ...m, ranked: !!m.ranked, players: JSON.parse(m.players as string) as unknown }))
+      return Response.json({ matches: rows })
+    }
+    if (req.method === 'POST' && url.pathname === '/admin/rating') {
+      const id = q.get('id') ?? '', rating = Math.round(Number(q.get('rating')))
+      if (!ID.test(id) || !Number.isFinite(rating) || rating < 0 || rating > 5000) return new Response('bad request', { status: 400 })
+      this.sql.exec('UPDATE players SET rating = ? WHERE id = ?', rating, id)
+      return new Response('ok')
+    }
+    if (req.method === 'POST' && url.pathname === '/admin/rename') {
+      const id = q.get('id') ?? '', name = (q.get('name') ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 24)
+      if (!ID.test(id) || !name) return new Response('bad request', { status: 400 })
+      this.sql.exec('UPDATE players SET name = ? WHERE id = ?', name, id)
+      this.sql.exec('UPDATE daily SET name = ? WHERE id = ?', name, id)
+      return new Response('ok')
+    }
     if (req.method === 'POST' && url.pathname === '/forget') {
       const id = q.get('id') ?? ''
       if (!ID.test(id)) return new Response('bad id', { status: 400 })

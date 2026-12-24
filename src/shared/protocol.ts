@@ -1,9 +1,10 @@
 import type { Action, Effect, MatchView } from './match'
 import type { Mine } from './types'
+import type { Refusal } from './account'
 
 export type ClientMsg =
   /** must be the first message; `token` is the secret that lets this browser reclaim its seat */
-  | { t: 'hello'; token: string; name: string }
+  | { t: 'hello'; token: string; name: string; /** set by a logged-in player: who they are is then their account, not this browser */ session?: string }
   | { t: 'act'; action: Action }
   | { t: 'chat'; text: string; /** only to my own team */ team?: boolean }
   | { t: 'emote'; emote: EmoteId }
@@ -20,6 +21,8 @@ export type ServerMsg =
   /** a player's emote, shown for a moment above their tank; never saved */
   | { t: 'emote'; from: string; emote: EmoteId }
   | { t: 'error'; why: string }
+  /** the room will not have this socket, and trying again would not help */
+  | { t: 'refused'; why: Refusal }
   | { t: 'pong' }
 
 export const MAX_MSG_BYTES = 2048

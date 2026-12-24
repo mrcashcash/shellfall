@@ -53,10 +53,19 @@ export class Room extends DurableObject<Env> {
           this.writes.push(this.env.REPLAYS.get(this.env.REPLAYS.idFromName('main')).fetch(`https://replays/put?code=${code}`, { method: 'POST', body: text }).catch(() => undefined))
           return code
         },
+        bank: changes => { this.writes.push(this.accounts().pay(changes).catch(() => undefined)) },
+        track: live => {
+          const code = this.core?.match.code ?? live?.code
+          if (code) this.writes.push(this.env.DIRECTORY.get(this.env.DIRECTORY.idFromName('main')).fetch('https://dir/track', { method: 'POST', body: JSON.stringify({ code, live }) }).catch(() => undefined))
+        },
       },
       saved,
     )
     return this.core
+  }
+
+  private accounts() {
+    return this.env.ACCOUNTS.get(this.env.ACCOUNTS.idFromName('main'))
   }
 
   private async flush(): Promise<void> {
@@ -97,6 +106,7 @@ export class Room extends DurableObject<Env> {
 
   private destroy(): void {
     const code = this.core?.match.code
+    if (code) this.writes.push(this.env.DIRECTORY.get(this.env.DIRECTORY.idFromName('main')).fetch('https://dir/track', { method: 'POST', body: JSON.stringify({ code, live: null }) }).catch(() => undefined))
     if (code && this.core?.match.config.open) this.writes.push(this.env.DIRECTORY.get(this.env.DIRECTORY.idFromName('main')).fetch('https://dir/set', { method: 'POST', body: JSON.stringify({ code, entry: null }) }).catch(() => undefined))
     this.core = null
     for (const ws of this.ctx.getWebSockets()) {
@@ -128,6 +138,13 @@ export class Room extends DurableObject<Env> {
       const core = await this.load()
       if (!core) return new Response('no such room', { status: 404 })
       return Response.json({ phase: core.match.phase, here: core.match.players.filter(p => p.connected && !p.bot).map(p => p.id) })
+    }
+    // the operator shuts a room: everyone in it is sent back to the first screen
+    if (url.pathname === '/close' && req.method === 'POST') {
+      if (!(await this.load())) return new Response('no such room', { status: 404 })
+      this.destroy()
+      await this.flush()
+      return new Response('ok')
     }
     if (url.pathname === '/exists') return Response.json({ exists: !!(await this.ctx.storage.get(KEY)) })
     // a player asks for the match that has just ended to be kept whole. `who` is their id as the room knows it, worked out by the Worker from their token
@@ -182,17 +199,26 @@ export class Room extends DurableObject<Env> {
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(hello.token))
       const hashed = [...new Uint8Array(digest)].slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('')
       // working out the hash let other messages in: this socket may have been turned away, closed, or have said hello twice meanwhile
+      // A logged-in player is their account, whatever key this browser holds; anyone else is the guest that key makes them.
+      // The accounts also say who is banned, and whether guests may play at all. If they cannot be asked, a guest plays on as
+      // before; a session is never taken on trust.
+      const pass = await this.accounts().admit(hello.session ?? null, hashed).catch(() => (hello.session === undefined ? { ok: true as const, id: hashed, bank: undefined } : { ok: false as const, why: 'session' as const }))
       const tag = this.tag(ws)
       if (tag.gone || tag.id || ws.readyState !== WebSocket.OPEN) return
-      ws.serializeAttachment({ net: tag.net, id: hashed } satisfies Tag)
-      core.hello(hashed, hello.name, now)
+      if (!pass.ok) {
+        try { ws.send(JSON.stringify({ t: 'refused', why: pass.why } satisfies ServerMsg)) } catch { /* socket is closing */ }
+        return this.shut(ws, 1008, pass.why)
+      }
+      const who = pass.id
+      ws.serializeAttachment({ net: tag.net, id: who } satisfies Tag)
+      core.hello(who, hello.name, now, pass.bank)
       // judged by what the join came to, not by a guess beforehand: whoever did not get a seat is watching,
       // and watchers are capped so they can never take the places the players need
       const seated = (p: string) => core.match.players.some(q => q.id === p)
-      const mine = this.live().filter(w => w !== ws && this.idOf(w) === hashed)
-      if (!seated(hashed)) {
+      const mine = this.live().filter(w => w !== ws && this.idOf(w) === who)
+      if (!seated(who)) {
         // counted in sockets: 8 players with 3 tabs each, plus these, is exactly what the room holds
-        const watching = this.live().filter(w => { const who = this.idOf(w); return !!who && !seated(who) }).length
+        const watching = this.live().filter(w => { const k = this.idOf(w); return !!k && !seated(k) }).length
         if (watching > MAX_WATCHERS) { this.shut(ws, 1013, 'room is busy'); await this.flush(); return }
       }
       // one person, a few tabs at most: the oldest are closed, so no single player can use up the room's sockets

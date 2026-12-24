@@ -4,7 +4,7 @@ import { dayOf, weekKey } from '../../shared/daily'
 import { audio } from '../audio'
 import { h } from '../dom'
 import { nm, t } from '../i18n'
-import { myId, token } from '../net'
+import { auth, myId } from '../net'
 
 interface Row { id: string; name: string; rating?: number; played?: number; won?: number; score?: number }
 type Tab = 'all' | 'week' | 'season' | 'daily' | 'twist'
@@ -44,7 +44,7 @@ export function tablesScreen(act: { back(): void }): HTMLElement {
     if (!(await confirmBox(t('tables.forget.confirm'), t('tables.forget'), { danger: true }))) return
     forget.disabled = true
     try {
-      const r = await fetch('/api/forget', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: token() }) })
+      const r = await fetch('/api/forget', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(auth()) })
       forget.textContent = t(r.ok ? 'tables.forget.done' : 'tables.failed')
       if (r.ok) void load()
     } catch { forget.textContent = t('tables.failed') }
@@ -65,7 +65,7 @@ export function cupScreen(code: string, act: { back(): void; play(room: string):
   const body = h('div', { class: 'cup-body', role: 'status' }, t('tables.loading'))
   const title = h('h1', null, t('cup.title'))
   const post = async (path: string): Promise<CupView | { error: string }> =>
-    (await (await fetch(`/api/tournaments/${code}/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: token(), name: act.name() }) })).json()) as CupView | { error: string }
+    (await (await fetch(`/api/tournaments/${code}/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...auth(), name: act.name() }) })).json()) as CupView | { error: string }
   const show = (v: CupView | { error: string }) => {
     if ('error' in v) { body.replaceChildren(h('p', { class: 'note' }, v.error === 'no such tournament' ? t('cup.gone') : t('cup.refused'))); return }
     title.textContent = v.title; audio.cup(v.code, v)
@@ -103,7 +103,7 @@ export function cupScreen(code: string, act: { back(): void; play(room: string):
 /** Starts a tournament with this player as its host. Returns its code, or null if it could not be made. */
 export async function createCup(name: string): Promise<string | null> {
   try {
-    const r = (await (await fetch('/api/tournaments', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: token(), name, title: t('cup.title.of', { name }) }) })).json()) as { code?: string }
+    const r = (await (await fetch('/api/tournaments', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...auth(), name, title: t('cup.title.of', { name }) }) })).json()) as { code?: string }
     return r.code ?? null
   } catch { return null }
 }

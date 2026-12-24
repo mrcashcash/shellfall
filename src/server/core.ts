@@ -18,7 +18,10 @@ export const BOT_QUICK_LEAD_MS = 350
 /** a bot swings its gun onto the target this long before it fires, so the shot can be seen coming */
 export const BOT_AIM_LEAD_MS = 900
 
-export interface Saved { match: Match; emptySince: number | null; /** the match being played, written down so that it can be kept whole once it ends */ rec?: Recording | null; /** the code the finished match was kept under, if a player asked */ kept?: string | null }
+export interface Saved { match: Match; emptySince: number | null; /** the match being played, written down so that it can be kept whole once it ends */ rec?: Recording | null; /** the code the finished match was kept under, if a player asked */ kept?: string | null; /** what this match has already paid into, or taken from, each account's bank */ paid?: { at: string; net: Record<string, number> } }
+
+/** What the operator is told about a room that is in use, open to the public or not. */
+export interface Live { code: string; phase: string; round: number; rounds: number; players: number; people: number; host: string; mode: string; open: boolean }
 
 /** What the public list shows about an open room. */
 export interface Listing { code: string; host: string; players: number; seats: number; map: string; teams: boolean; /** connected people, bots left out */ people: number; mode: string; rounds: number; /** a host has changed the rules */ custom: boolean }
@@ -45,6 +48,10 @@ export interface Transport {
   record?(result: MatchResult): void
   /** keep the shot that ended a round where anyone can watch it; returns its code, or null if it was not kept */
   keepReplay?(data: ReplayData): string | null
+  /** what a match has won or lost for logged-in players since the room last said */
+  bank?(changes: { id: string; delta: number }[]): void
+  /** tell the operator's list how the room stands, or with null that it is gone */
+  track?(live: Live | null): void
 }
 
 type Shot = Extract<Effect, { e: 'shot' }>
@@ -128,7 +135,10 @@ export class RoomCore {
     this.emptySince = saved.emptySince
     this.rec = saved.rec ?? null
     this.kept = saved.kept ?? null
+    this.paid = saved.paid ?? { at: '', net: {} }
   }
+
+  private paid: { at: string; net: Record<string, number> }
 
   /** the match being played, as it is written down; null in the lobby, and in a room that woke without one */
   private rec: Recording | null
@@ -187,18 +197,23 @@ export class RoomCore {
   }
 
   private saved(): Saved {
-    return { match: this.match, emptySince: this.emptySince, ...(this.rec ? { rec: this.rec } : {}), ...(this.kept ? { kept: this.kept } : {}) }
+    return { match: this.match, emptySince: this.emptySince, ...(this.rec ? { rec: this.rec } : {}), ...(this.kept ? { kept: this.kept } : {}), ...(this.paid.at ? { paid: this.paid } : {}) }
   }
 
-  static parseHello(raw: unknown): { token: string; name: string } | null {
+  static parseHello(raw: unknown): { token: string; name: string; session?: string } | null {
     const msg = parse(raw)
     if (!msg || msg.t !== 'hello' || typeof msg.token !== 'string' || msg.token.length < 16 || msg.token.length > 64) return null
-    return { token: msg.token, name: typeof msg.name === 'string' ? msg.name : '' }
+    return { token: msg.token, name: typeof msg.name === 'string' ? msg.name : '', ...(msg.session !== undefined ? { session: String(msg.session).slice(0, 80) } : {}) }
   }
 
-  /** A socket has identified itself. Unknown ids join in the lobby, or just watch once the match is on. */
-  hello(id: string, name: string, now: number): void {
+  /**
+   * A socket has identified itself. Unknown ids join in the lobby, or just watch once the match is on.
+   * `bank` is given for a logged-in player: what their account holds.
+   */
+  hello(id: string, name: string, now: number, bank?: number): void {
     const fx = this.apply(SYSTEM, { a: 'join', id, name }, now)
+    // only between matches: a match under way goes on with what it began with
+    if (bank !== undefined && this.match.phase === 'lobby') this.apply(SYSTEM, { a: 'bank', id, money: bank }, now)
     this.emptySince = null
     this.io.send(id, { t: 'welcome', you: id, view: publicView(this.match, now, true, id) })
     this.dispatch(fx.filter(e => e.e !== 'reject'), now)
@@ -367,8 +382,33 @@ export class RoomCore {
   // empty, so the first change after the room wakes always reports: what it last told the list is not remembered
   private lastListing = ''
 
+  private lastLive = ''
+
+  /**
+   * Tells the accounts what the match has won or lost for logged-in players. Said when a round has been paid out, when the
+   * shop shuts and when the match ends, and each time only the difference from what was said before.
+   */
+  private payBanks(): void {
+    const m = this.match
+    if (m.phase === 'lobby') { if (this.paid.at) this.paid = { at: '', net: {} }; return }
+    if (m.phase === 'resolving') return
+    const at = `${m.phase}:${m.round}`
+    if (at === this.paid.at) return
+    this.paid.at = at
+    const changes: { id: string; delta: number }[] = []
+    for (const p of m.players) {
+      if (p.bot || p.stake === undefined) continue
+      const net = Math.round(p.money - p.stake), delta = net - (this.paid.net[p.id] ?? 0)
+      if (delta) changes.push({ id: p.id, delta })
+      this.paid.net[p.id] = net
+    }
+    // the banks are a nicety: failing to write in them must never get in the way of the room
+    try { if (changes.length) this.io.bank?.(changes) } catch { /* not paid */ }
+  }
+
   /** After any change: note whether the room is empty, persist, and set the next alarm. */
   private settle(now: number, changed: boolean): void {
+    if (changed) this.payBanks()
     if (this.match.phase !== 'over') this.recorded = false
     else if (!this.recorded) {
       this.recorded = true
@@ -386,6 +426,9 @@ export class RoomCore {
       : null
     const key = JSON.stringify(entry)
     if (key !== this.lastListing) { this.lastListing = key; this.io.list?.(entry) }
+    const live: Live = { code: m.code, phase: m.phase, round: m.round, rounds: m.config.rounds, players: m.players.length, people: m.players.filter(p => !p.bot && p.connected).length, host: m.players.find(p => p.id === m.hostId)?.name ?? '', mode: m.config.mode ?? 'classic', open: !!m.config.open }
+    const liveKey = JSON.stringify(live)
+    if (liveKey !== this.lastLive) { this.lastLive = liveKey; try { this.io.track?.(live) } catch { /* not listed */ } }
     if (anyone) this.emptySince = null
     else if (this.emptySince === null) this.emptySince = now
     if (changed) this.io.save(this.saved())

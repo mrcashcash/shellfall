@@ -10,7 +10,7 @@ import { h } from './dom'
 import { nm, t } from './i18n'
 import type { Game } from './game'
 import { startMatchReplay } from './matchReplay'
-import { token } from './net'
+import { auth } from './net'
 import { store } from './store'
 
 /** The replay code in an address like /replay/ABCD2345, if that is what this page was opened on. */
@@ -72,7 +72,7 @@ export function matchShareButton(room: string): HTMLElement {
       button.disabled = true
       button.textContent = t('match.saving')
       try {
-        const res = await fetch(`/api/rooms/${room}/replay`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: token() }) })
+        const res = await fetch(`/api/rooms/${room}/replay`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(auth()) })
         if (res.status === 429) { button.textContent = t('match.slow'); return }
         const got = (await res.json()) as { code?: unknown }
         if (!res.ok || typeof got.code !== 'string' || !REPLAY_CODE.test(got.code)) throw new Error('not kept')

@@ -1,0 +1,73 @@
+import { DurableObject } from 'cloudflare:workers'
+import type { Progress, Status } from '../shared/account'
+import { AccountBook, view, type Admit, type AuditLine, type Ban, type Done, type LoginResult } from './accountBook'
+import type { AccountView } from '../shared/account'
+import type { Env } from './index'
+
+/**
+ * The accounts: who may log in, their sessions, their money and saved progress, the bans and the operator's settings.
+ * There is one of these. Every rule is in AccountBook; this class is storage and the door to it.
+ */
+export class Accounts extends DurableObject<Env> {
+  private book!: AccountBook
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env)
+    void ctx.blockConcurrencyWhile(async () => {
+      // everything but saved progress is small and is held in memory; progress is read when it is asked for
+      const stored: [string, unknown][] = []
+      for (const prefix of ['a:', 's:', 'b:', 'settings', 'audit']) for (const pair of await ctx.storage.list({ prefix })) stored.push(pair)
+      this.book = new AccountBook({
+        get: key => ctx.storage.get(key),
+        put: (key, value) => { void ctx.storage.put(key, value) },
+        delete: key => { void ctx.storage.delete(key) },
+      }, stored)
+    })
+  }
+
+  status(): Status { return this.book.getStatus() }
+  login(username: unknown, password: unknown): Promise<LoginResult> { return this.book.login(username, password, Date.now(), this.env.ADMIN_PASSWORD) }
+  logout(session: unknown): Promise<void> { return this.book.logout(session) }
+  async me(session: unknown): Promise<AccountView | null> { const a = await this.book.who(session, Date.now()); return a ? view(a) : null }
+  admit(session: unknown, guestId: string): Promise<Admit> { return this.book.admit(session, guestId, Date.now()) }
+  identify(session: unknown, guestId: string): Promise<string> { return this.book.identify(session, guestId, Date.now()) }
+  saveProgress(session: unknown, data: unknown): Promise<Done> { return this.book.saveProgress(session, data, Date.now()) }
+  changePassword(session: unknown, old: unknown, next: unknown): Promise<Done> { return this.book.changePassword(session, old, next, Date.now()) }
+  pay(changes: { id: string; delta: number }[]): void { this.book.pay(changes) }
+
+  /** Which of these ids are accounts, and under what username. An id that is missing from the answer is a guest's, or nobody's. */
+  usernames(ids: string[]): Record<string, string> { return this.book.names(ids.slice(0, 200)) }
+
+  /** True for an admin's session. With `what`, the thing they are about to do elsewhere is written in the log. */
+  async isAdmin(session: unknown, what?: string): Promise<boolean> { return !!(await this.book.admin(session, Date.now(), what)) }
+
+  /** Everything the admin panel does to accounts, bans and settings. Null when the session is not an admin's. */
+  async adminDo(session: unknown, op: string, arg: { id?: string; q?: string; username?: unknown; password?: unknown; role?: unknown; action?: unknown; value?: unknown; why?: unknown; status?: unknown; ids?: string[] }): Promise<AdminAnswer | null> {
+    const now = Date.now(), by = await this.book.admin(session, now)
+    if (!by) return null
+    switch (op) {
+      case 'counts': return { counts: this.book.counts(now), status: this.book.getStatus(), me: by.username }
+      case 'list': return { accounts: this.book.list(arg.q) }
+      case 'create': return this.book.create(by, arg.username, arg.password, arg.role, now)
+      case 'progress': { const data = await this.book.progressOf(arg.id ?? ''); return data ? { ok: true, data } : { ok: false, why: 'no such account' } }
+      case 'change': return this.book.change(by, arg.id ?? '', arg.action, arg.value, now)
+      case 'ban': return this.book.ban(by, arg.id, arg.why, now)
+      case 'unban': return this.book.unban(by, arg.id ?? '', now)
+      case 'bans': return { bans: this.book.bans() }
+      case 'status': return { status: this.book.setStatus(by, arg.status, now) }
+      case 'audit': return { audit: this.book.audit() }
+      case 'names': return { names: this.book.names(arg.ids ?? []) }
+      default: return { ok: false, why: 'no such action' }
+    }
+  }
+}
+
+export type AdminAnswer =
+  | { counts: ReturnType<AccountBook['counts']>; status: Status; me: string }
+  | { accounts: ReturnType<AccountBook['list']> }
+  | { ok: true; account?: AccountView; data?: Progress }
+  | { ok: false; why: string }
+  | { bans: (Ban & { username?: string })[] }
+  | { status: Status }
+  | { audit: AuditLine[] }
+  | { names: Record<string, string> }

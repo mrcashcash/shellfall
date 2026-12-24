@@ -1,5 +1,5 @@
 import { copyBox } from './dialog'
-import { CASH_CHOICES, DEFAULT_RULES, MODES, MAPS, PALETTE, RULE_CHOICES, rulesOf } from '../../shared/match'
+import { CASH_CHOICES, DEFAULT_RULES, MODES, MAPS, PALETTE, RULE_CHOICES, bankOn, rulesOf } from '../../shared/match'
 import type { Mode, Rules } from '../../shared/match'
 import type { MapId } from '../../shared/types'
 import { WEAPON_IDS } from '../../shared/weapons'
@@ -111,6 +111,7 @@ export function lobbyScreen(link: Link, leave: () => void): HTMLElement {
             (['full', 'compact'] as const).map(id => h('option', { value: id, selected: id === (v.config.size ?? 'full') }, t(`lobby.size.${id}`))))),
           pick(t('lobby.cash'), v.config.cash ?? 1500, CASH_CHOICES.map(n => [n, `$${n}`]), n => link.act({ a: 'config', config: { cash: n } })),
         ),
+        bankOn({ ...v.config, bank: true }) && h('label', { class: 'pick check' }, h('input', { type: 'checkbox', checked: v.config.bank !== false, onchange: (e: Event) => link.act({ a: 'config', config: { bank: (e.target as HTMLInputElement).checked } }) }), t('lobby.bank')),
         h('label', { class: 'pick check' }, h('input', { type: 'checkbox', checked: !!v.config.open, onchange: (e: Event) => link.act({ a: 'config', config: { open: (e.target as HTMLInputElement).checked } }) }), t('lobby.open')),
         h('details', { class: 'rules', open: rulesOpen, ontoggle: (e: Event) => { rulesOpen = (e.target as HTMLDetailsElement).open } },
           h('summary', null, t('lobby.rules'), changed && h('span', { class: 'note' }, ` (${changed})`)),
@@ -139,9 +140,16 @@ export function lobbyScreen(link: Link, leave: () => void): HTMLElement {
        mode === 'range' ? v.players.length !== 1 && h('p', { class: 'note' }, t('lobby.range.one')) : v.players.length < 2 && h('p', { class: 'note' }, t('lobby.needTwo'))]
     : h('p', { class: 'note' }, cup ? t('cup.waiting') : me ? (hostName ? t('lobby.waiting', { host: nm(hostName) }) : t('lobby.waiting.host')) : t('lobby.full'))
 
+  // a logged-in player is told what they will start with, and that bringing more than the room gives makes the match unrated
+  const cash = v.config.cash ?? 1500
+  const bank = me?.bank !== undefined && !cup
+    ? h('p', { class: 'note bank-note' }, !bankOn(v.config) ? t('lobby.bank.off', { money: me.bank.toLocaleString('en-US') })
+      : t(me.bank > cash ? 'lobby.bank.more' : 'lobby.bank.less', { money: me.bank.toLocaleString('en-US'), start: Math.max(cash, me.bank).toLocaleString('en-US') }))
+    : null
+
   return h('aside', { class: 'panel lobby' },
     h('header', null, h('div', null, h('h2', null, t('lobby.room'), ' ', h('span', { class: 'code', dir: 'ltr' }, v.code)), h('p', { class: 'note' }, t('lobby.seats', { n: v.players.length }))), copy),
-    seats, mine, settings, start,
+    seats, mine, settings, bank, start,
     h('button', { type: 'button', class: 'link', onclick: leave }, t('leave.room')),
   )
 }

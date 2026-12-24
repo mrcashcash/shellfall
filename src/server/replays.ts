@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import { MAX_MATCH_REPLAYS, MAX_MATCH_REPLAY_CHARS, MAX_REPLAY_CHARS, REPLAY_CODE, admitReplay } from '../shared/replay'
-import { MAP_LIFE_MS, admitMap, clearReports, decodeMap, mapName, publicMaps, reportedMaps, vote, type SharedMap } from '../shared/custommap'
+import { MAP_LIFE_MS, admitMap, clearReports, decodeMap, mapName, publicMaps, reportedAway, reportedMaps, vote, type SharedMap } from '../shared/custommap'
 import { hit, prune } from '../shared/limit'
 import type { Env } from './index'
 
@@ -27,6 +27,12 @@ export class Replays extends DurableObject<Env> {
     // for the operator's page only: the Worker checks the key before it asks
     if (url.pathname === '/reported' && req.method === 'GET') {
       return Response.json({ maps: reportedMaps((await this.ctx.storage.get<SharedMap[]>('mapindex')) ?? []) }, { headers: { 'cache-control': 'no-store' } })
+    }
+    if (url.pathname === '/allmaps' && req.method === 'GET') {
+      const index = (await this.ctx.storage.get<SharedMap[]>('mapindex')) ?? []
+      const maps = index.map(m => ({ code: m.code, owner: m.owner, name: m.name ?? '', likes: m.likes ?? 0, reports: (m.reports ?? 0) - (m.forgiven ?? 0), at: m.at, hidden: !!m.name && reportedAway(m) }))
+        .sort((a, b) => Number(b.hidden) - Number(a.hidden) || b.reports - a.reports || b.at - a.at).slice(0, 300)
+      return Response.json({ maps, total: index.length, replays: ((await this.ctx.storage.get<string[]>(ORDER)) ?? []).length, matches: ((await this.ctx.storage.get<string[]>(MATCH_ORDER)) ?? []).length }, { headers: { 'cache-control': 'no-store' } })
     }
     // a counter others ask before letting the public make something: so many per key per hour. Kept in memory only
     if (url.pathname === '/allow') {

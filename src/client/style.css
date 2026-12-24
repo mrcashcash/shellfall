@@ -762,3 +762,19 @@ img.art, img.thumb, img.shot { display: block; object-fit: cover; user-select: n
 /* with a picture beside each name the rack is two shells wide on a desktop and three on a phone, so no name is cut short */
 @media (min-width: 861px) and (min-height: 521px) { .weapons { grid-template-columns: repeat(2, 1fr); max-height: 176px; } }
 @media (max-width: 860px) { .weapons { grid-template-columns: repeat(3, 1fr); } .weapons button { font-size: 13px; } }
+
+/* ---------- accounts: who is playing, at the head of the first screen ---------- */
+.account-bar { display: grid; gap: 6px; padding-bottom: 10px; margin-bottom: 2px; border-bottom: 1px solid var(--line); }
+.account { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.account > .note { flex: 1 1 180px; font-size: 13px; }
+.account .who { font-weight: 600; }
+.account .bank { font: 700 20px/1 var(--display); letter-spacing: 0.03em; color: var(--mint); font-variant-numeric: tabular-nums; }
+.account .acts { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-inline-start: auto; }
+.account .acts .link { font-size: 13px; align-self: center; color: rgba(243, 234, 216, 0.7); text-underline-offset: 3px; }
+.account-bar .notice { background: rgba(255, 200, 87, 0.14); border: 1px solid rgba(255, 200, 87, 0.45); border-radius: 8px; padding: 8px 10px; font-size: 14px; }
+.box-form { display: grid; gap: 12px; }
+.box-form h2 { font-size: 28px; }
+.box-form .note { font-size: 14px; }
+.box-form .field { display: grid; gap: 4px; font-size: 14px; }
+.box-form .err { min-height: 0; }
+.bank-note { color: var(--mint); }

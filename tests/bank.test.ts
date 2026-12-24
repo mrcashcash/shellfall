@@ -1,0 +1,115 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { SYSTEM, apply, bankOn, createMatch, type Match } from '../src/shared/match'
+import { resultOf } from '../src/shared/ranking'
+import { RoomCore, type Live, type Saved } from '../src/server/core'
+import { mergeProgress } from '../src/client/sync'
+
+const ok = (m: Match, by: string, action: Parameters<typeof apply>[2]) => { const fx = apply(m, by, action, 1000); expect(fx.filter(e => e.e === 'reject')).toEqual([]) }
+function lobby(): Match {
+  const m = createMatch('ABCDE', 7)
+  ok(m, SYSTEM, { a: 'join', id: 'a', name: 'Ann' })
+  ok(m, SYSTEM, { a: 'join', id: 'b', name: 'Bob' })
+  return m
+}
+const money = (m: Match, id: string) => m.players.find(p => p.id === id)!.money
+
+describe('a bank in a match', () => {
+  it('is only the room that says what an account holds', () => {
+    const m = lobby()
+    expect(apply(m, 'a', { a: 'bank', id: 'a', money: 99999 }, 1000)[0]).toMatchObject({ e: 'reject' })
+    ok(m, SYSTEM, { a: 'bank', id: 'a', money: 5000 })
+    expect(m.players[0].bank).toBe(5000)
+  })
+  it('comes into an ordinary match when it is more than the room gives, and makes that match unrated', () => {
+    const m = lobby()
+    ok(m, SYSTEM, { a: 'bank', id: 'a', money: 5000 })
+    ok(m, 'a', { a: 'start' })
+    expect(money(m, 'a')).toBe(5000)
+    expect(money(m, 'b')).toBe(1500)
+    expect(m.players[0].stake).toBe(5000)
+    expect(m.players[1].stake).toBeUndefined()
+    m.phase = 'over'
+    expect(resultOf(m, 2000)!.ranked).toBe(false)
+  })
+  it('leaves a match rated when nobody brings more than the room gives', () => {
+    const m = lobby()
+    ok(m, SYSTEM, { a: 'bank', id: 'a', money: 300 })
+    ok(m, 'a', { a: 'start' })
+    expect(money(m, 'a')).toBe(1500)
+    expect(m.players[0].stake).toBe(1500)
+    m.phase = 'over'
+    expect(resultOf(m, 2000)!.ranked).toBe(true)
+  })
+  it('stays out when the host says so, and out of the set matches', () => {
+    const m = lobby()
+    ok(m, SYSTEM, { a: 'bank', id: 'a', money: 5000 })
+    ok(m, 'a', { a: 'config', config: { bank: false } })
+    ok(m, 'a', { a: 'start' })
+    expect(money(m, 'a')).toBe(1500)
+    expect(m.players[0].stake).toBeUndefined()
+    expect(m.banked).toBeUndefined()
+    const base = createMatch('A', 1).config
+    expect(bankOn(base)).toBe(true)
+    for (const c of [{ daily: '2026-12-24' }, { campaign: 0 }, { mode: 'range' as const }, { mode: 'bare' as const }, { tournament: { code: 'A', round: 0, slot: 0 } }, { bank: false }]) expect(bankOn({ ...base, ...c })).toBe(false)
+  })
+  it('carries what was won or lost into the rematch', () => {
+    const m = lobby()
+    ok(m, SYSTEM, { a: 'bank', id: 'a', money: 5000 })
+    ok(m, 'a', { a: 'start' })
+    m.players[0].money = 5600
+    m.phase = 'over'
+    ok(m, 'a', { a: 'rematch' })
+    expect(m.players[0]).toMatchObject({ bank: 5600, money: 1500 })
+    expect(m.players[0].stake).toBeUndefined()
+  })
+})
+
+describe('a room and the banks', () => {
+  let paid: { id: string; delta: number }[][], lives: (Live | null)[], core: RoomCore, saved: Saved | null
+  beforeEach(() => {
+    paid = []; lives = []; saved = null
+    core = new RoomCore({ send: () => {}, broadcast: () => {}, setAlarm: () => {}, save: s => { saved = s }, bank: c => { paid.push(c) }, track: l => { lives.push(l) } }, { match: createMatch('ABCDE', 42), emptySince: 0 })
+    core.hello('a', 'Ann', 1000, 4000)
+    core.hello('b', 'Bob', 1000)
+  })
+  it('takes a logged-in player with their bank and a guest without one', () => {
+    expect(core.match.players.map(p => p.bank)).toEqual([4000, undefined])
+  })
+  it('pays the difference each time a round has been settled, and never the same money twice', () => {
+    core.receive('a', JSON.stringify({ t: 'act', action: { a: 'start' } }), 2000)
+    expect(paid).toEqual([])
+    const ann = core.match.players[0]
+    ann.money += 700
+    core.match.phase = 'shop'; core.match.round = 1
+    core.receive('a', JSON.stringify({ t: 'act', action: { a: 'ready' } }), 3000)
+    expect(paid).toEqual([[{ id: 'a', delta: 700 }]])
+    core.receive('b', JSON.stringify({ t: 'chat', text: 'hi' }), 3001)
+    expect(paid).toHaveLength(1)
+    ann.money -= 1000
+    core.match.phase = 'over'
+    core.close('b', 4000)
+    expect(paid[1]).toEqual([{ id: 'a', delta: -1000 }])
+    expect(saved!.paid!.net).toEqual({ a: -300 })
+  })
+  it('tells the operator how the room stands', () => {
+    expect(lives.at(-1)).toMatchObject({ code: 'ABCDE', phase: 'lobby', players: 2, people: 2, host: 'Ann' })
+  })
+})
+
+describe('joining a device to an account', () => {
+  it('keeps the best of each', () => {
+    const device = { name: 'Guest', campaign: '[3,1]', medals: '["a","b"]', record: '{"played":4,"won":3}', daily: '{"day":"2026-12-24","best":90}' }
+    const account = { name: 'Dana', campaign: '[1,2,3]', medals: '["b","c"]', record: '{"played":9,"won":1}', daily: '{"day":"2026-12-24","best":120}', weekly: '{"day":"wk-2970","best":5}' }
+    const got = mergeProgress(device, account)
+    expect(got.name).toBe('Dana')
+    expect(JSON.parse(got.campaign!)).toEqual([3, 2, 3])
+    expect(JSON.parse(got.medals!).sort()).toEqual(['a', 'b', 'c'])
+    expect(JSON.parse(got.record!)).toEqual({ played: 9, won: 3 })
+    expect(JSON.parse(got.daily!).best).toBe(120)
+    expect(got.weekly).toBe(account.weekly)
+  })
+  it('makes nothing out of nothing, and shrugs off damaged notes', () => {
+    expect(mergeProgress({}, {})).toEqual({})
+    expect(mergeProgress({ campaign: 'not json', medals: '{}' }, { record: '[]' })).toEqual({})
+  })
+})

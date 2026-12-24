@@ -1,5 +1,6 @@
 import type { Action } from '../shared/match'
 import type { ClientMsg, ServerMsg } from '../shared/protocol'
+import { account } from './account'
 
 export type LinkStatus = 'connecting' | 'open' | 'lost' | 'gone'
 
@@ -10,8 +11,13 @@ export interface Link {
   close(): void
 }
 
-/** The id the server knows this browser by: a hash of its secret token, as the server makes it. */
+/** Who is asking, for a request's body: this browser's key, and the session of whoever is logged in. */
+export const auth = (): { token: string; session?: string } => ({ token: token(), ...(account() ? { session: account()!.session } : {}) })
+
+/** The id the server knows this player by: their account's, or for a guest a hash of the browser's secret token, as the server makes it. */
 export async function myId(): Promise<string> {
+  const a = account()
+  if (a) return a.id
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token()))
   return [...new Uint8Array(digest)].slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('')
 }
@@ -41,7 +47,7 @@ export function connect(code: string, name: string, on: (m: ServerMsg) => void, 
     sock.onopen = () => {
       everOpened = true
       delay = 500
-      sock.send(JSON.stringify({ t: 'hello', token: token(), name } satisfies ClientMsg))
+      sock.send(JSON.stringify({ t: 'hello', ...auth(), name } satisfies ClientMsg))
       status('open')
       ping = window.setInterval(() => sock.readyState === 1 && sock.send('{"t":"ping"}'), 25000)
     }

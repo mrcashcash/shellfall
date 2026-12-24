@@ -11,7 +11,7 @@ export interface MatchResult {
   mode: string
   map: string
   rounds: number
-  /** counts toward ratings: two or more people, no bots, an ordinary match */
+  /** counts toward ratings: two or more people, no bots, an ordinary match that everyone began on the same money */
   ranked: boolean
   /** the day, when this was that day's challenge */
   daily?: string
@@ -28,7 +28,7 @@ export function resultOf(m: Match, now: number): MatchResult | null {
   const people = players.filter(p => !p.bot).length, mode = m.config.mode ?? 'classic'
   return {
     at: now, mode, map: m.config.custom ? 'custom' : m.config.map ?? 'hills', rounds: m.config.rounds,
-    ranked: people >= 2 && people === players.length && mode !== 'range' && !m.config.daily && m.config.campaign == null,
+    ranked: people >= 2 && people === players.length && mode !== 'range' && !m.config.daily && m.config.campaign == null && !m.banked,
     ...(m.config.daily ? { daily: m.config.daily } : {}),
     // a duel must have a winner: level on score, the one with more kills goes through, then whoever is listed first
     ...(m.config.tournament && players.length ? { tournament: { ...m.config.tournament, winner: [...players].sort((a, b) => a.place - b.place || b.kills - a.kills)[0].id } } : {}),

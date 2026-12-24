@@ -387,9 +387,10 @@ Nothing here needs a deploy. It comes first because every later feature is judge
 ## Phase 10: Going live, then accounts (L, needs your word)
 
 ### 10.1 Before deploy (S)
-- **Reported maps, done 2026-12-24:** `/keeper` lists maps people reported; the operator keeps one (its reports so far
-  stop counting) or removes it for good. It is shut until a secret of at least 24 characters is set at deploy:
-  `npx wrangler secret put KEEPER_KEY`. For local use put `KEEPER_KEY=...` in `.dev.vars`, which git ignores.
+- **Reported maps, done 2026-12-24:** the Maps tab of the admin panel (`/admin`) lists shared maps, reported ones first;
+  an admin keeps one (its reports so far stop counting) or removes it for good. The panel replaced the earlier `/keeper`
+  page and its `KEEPER_KEY`: it is opened with an admin account, the first being `admin` with the secret
+  `ADMIN_PASSWORD` (see the README).
 - One whole review of room admission and public uploads (four review rounds each found gaps in the last).
 - A privacy notice and a terms page; the "erase my records" route already exists.
 - Cloudflare's own rate limiting and bot protection in front of the public routes.

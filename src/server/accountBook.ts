@@ -1,0 +1,343 @@
+import { DEFAULT_STATUS, MAX_BANK, PASSWORD_MAX, PASSWORD_MIN, SESSION_MS, USERNAME, cleanProgress, type AccountView, type Progress, type Refusal, type Role, type Status } from '../shared/account'
+
+/** One account as it is stored. `key` is the username in lower case: what it is looked up by. */
+export interface Account {
+  id: string; username: string; key: string; role: Role; bank: number; disabled: boolean; created: number; lastLogin: number; savedAt: number
+  /** the password, never kept: only a slow salted hash of it */
+  salt: string; hash: string
+  /** wrong passwords in a row, and until when the account takes no more tries */
+  fails: number; lockedUntil: number
+}
+interface Session { account: string; expires: number }
+export interface Ban { id: string; why: string; at: number; by: string }
+export interface AuditLine { at: number; by: string; what: string }
+
+/** Where the book keeps its records. Writes are handed over and not waited for; only an account's saved progress is read back. */
+export interface BookStore {
+  get(key: string): Promise<unknown>
+  put(key: string, value: unknown): void
+  delete(key: string): void
+}
+
+export type LoginResult =
+  | { ok: true; session: string; account: AccountView; data: Progress; /** nothing has been saved to this account yet */ fresh: boolean }
+  | { ok: false; why: 'wrong' | 'locked' | 'disabled' }
+/** Who a socket turned out to be, or why it is turned away. */
+export type Admit = { ok: true; id: string; /** set for an account: the money it brings */ bank?: number } | { ok: false; why: Refusal }
+export type Done<T = object> = ({ ok: true } & T) | { ok: false; why: string }
+
+const MAX_FAILS = 8
+const LOCK_MS = 15 * 60_000
+const MAX_SESSIONS_EACH = 10
+const KEEP_AUDIT = 400
+/** as many rounds as the Workers runtime will do */
+const ROUNDS = 100_000
+/** the shortest deployment secret that is accepted as the built-in admin's password */
+export const MASTER_MIN = 10
+
+const hex = (bytes: Uint8Array): string => [...bytes].map(b => b.toString(16).padStart(2, '0')).join('')
+const unhex = (s: string): Uint8Array<ArrayBuffer> => { const out = new Uint8Array(s.length >> 1); for (let i = 0; i < out.length; i++) out[i] = parseInt(s.substr(i * 2, 2), 16); return out }
+const random = (n: number): string => hex(crypto.getRandomValues(new Uint8Array(n)))
+const sha = async (s: string): Promise<string> => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))))
+
+/** A password stretched with its salt, so a stolen book does not give the passwords away. */
+export async function hashPassword(password: string, salt: string): Promise<string> {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits'])
+  return hex(new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-512', salt: unhex(salt), iterations: ROUNDS }, key, 256)))
+}
+
+/** Compared in a time that does not depend on where two strings first differ. */
+function same(a: string, b: string): boolean {
+  let off = a.length ^ b.length
+  for (let i = 0; i < a.length; i++) off |= a.charCodeAt(i) ^ (b.charCodeAt(i % (b.length || 1)) || 0)
+  return off === 0
+}
+
+export const view = (a: Account): AccountView => ({ id: a.id, username: a.username, role: a.role, bank: a.bank, disabled: a.disabled, created: a.created, lastLogin: a.lastLogin, savedAt: a.savedAt })
+const goodPassword = (p: unknown): p is string => typeof p === 'string' && p.length >= PASSWORD_MIN && p.length <= PASSWORD_MAX
+const money = (n: unknown): number | null => (typeof n === 'number' && Number.isFinite(n) ? Math.min(MAX_BANK, Math.max(0, Math.round(n))) : null)
+
+/**
+ * Every account, session, ban and setting, with no Workers APIs in it, so it can be tested with a fake clock and a plain map.
+ * The Durable Object in accounts.ts is a thin shell around this. Accounts are made by an admin only: there is no way to sign up.
+ */
+export class AccountBook {
+  private accounts = new Map<string, Account>()
+  private byName = new Map<string, string>()
+  private sessions = new Map<string, Session>()
+  private banned = new Map<string, Ban>()
+  private status: Status = { ...DEFAULT_STATUS }
+  private log: AuditLine[] = []
+
+  /** `stored` is everything the store held when the book was opened, saved progress left out. */
+  constructor(private store: BookStore, stored: Iterable<[string, unknown]> = []) {
+    for (const [key, value] of stored) {
+      if (key.startsWith('a:')) { const a = value as Account; this.accounts.set(a.id, a); this.byName.set(a.key, a.id) }
+      else if (key.startsWith('s:')) this.sessions.set(key.slice(2), value as Session)
+      else if (key.startsWith('b:')) this.banned.set(key.slice(2), value as Ban)
+      else if (key === 'settings') this.status = { ...DEFAULT_STATUS, ...(value as Partial<Status>) }
+      else if (key === 'audit') this.log = value as AuditLine[]
+    }
+  }
+
+  private keep(a: Account): void { this.store.put(`a:${a.id}`, a) }
+
+  private note(by: string, what: string, now: number): void {
+    this.log.push({ at: now, by, what })
+    if (this.log.length > KEEP_AUDIT) this.log = this.log.slice(-KEEP_AUDIT)
+    this.store.put('audit', this.log)
+  }
+
+  private endSessions(id: string): void {
+    for (const [hash, s] of this.sessions) if (s.account === id) { this.sessions.delete(hash); this.store.delete(`s:${hash}`) }
+  }
+
+  private make(username: string, role: Role, salt: string, hash: string, now: number): Account {
+    let id = random(8)
+    while (this.accounts.has(id)) id = random(8)
+    const a: Account = { id, username, key: username.toLowerCase(), role, bank: 0, disabled: false, created: now, lastLogin: 0, savedAt: 0, salt, hash, fails: 0, lockedUntil: 0 }
+    this.accounts.set(id, a)
+    this.byName.set(a.key, id)
+    this.keep(a)
+    return a
+  }
+
+  // ---------- anyone ----------
+
+  getStatus(): Status { return { ...this.status } }
+
+  /**
+   * A username and a password for a session. `master` is the deployment's admin secret: it always opens the built-in
+   * `admin` account, making it the first time, so there is a way in on a new server and a way back for an admin who is locked out.
+   */
+  async login(username: unknown, password: unknown, now: number, master?: string): Promise<LoginResult> {
+    if (typeof username !== 'string' || typeof password !== 'string' || password.length > PASSWORD_MAX) return { ok: false, why: 'wrong' }
+    const key = username.trim().toLowerCase()
+    let a = this.accounts.get(this.byName.get(key) ?? '')
+    const byMaster = key === 'admin' && !!master && master.length >= MASTER_MIN && same(await sha(password), await sha(master))
+    if (byMaster) {
+      if (!a) { const salt = random(16); a = this.make('admin', 'admin', salt, await hashPassword(password, salt), now); this.note('server', 'made the built-in admin account', now) }
+      a.role = 'admin'; a.disabled = false
+    } else {
+      // an unknown name takes as long to refuse as a wrong password, so the answer does not say which names exist
+      if (!a) { await hashPassword(password, '00'.repeat(16)); return { ok: false, why: 'wrong' } }
+      if (a.lockedUntil > now) return { ok: false, why: 'locked' }
+      if (!same(await hashPassword(password, a.salt), a.hash)) {
+        if (++a.fails >= MAX_FAILS) { a.fails = 0; a.lockedUntil = now + LOCK_MS }
+        this.keep(a)
+        return { ok: false, why: 'wrong' }
+      }
+      if (a.disabled) return { ok: false, why: 'disabled' }
+    }
+    a.fails = 0; a.lockedUntil = 0; a.lastLogin = now
+    this.keep(a)
+    // sessions that have run out go, and an account that logs in on too many devices loses its oldest
+    for (const [hash, s] of this.sessions) if (s.expires <= now) { this.sessions.delete(hash); this.store.delete(`s:${hash}`) }
+    const mine = [...this.sessions].filter(([, s]) => s.account === a.id).sort((x, y) => x[1].expires - y[1].expires)
+    for (const [hash] of mine.slice(0, Math.max(0, mine.length - MAX_SESSIONS_EACH + 1))) { this.sessions.delete(hash); this.store.delete(`s:${hash}`) }
+    const session = random(32), hash = await sha(session), kept: Session = { account: a.id, expires: now + SESSION_MS }
+    this.sessions.set(hash, kept)
+    this.store.put(`s:${hash}`, kept)
+    const data = cleanProgress(await this.store.get(`d:${a.id}`)) ?? {}
+    return { ok: true, session, account: view(a), data, fresh: a.savedAt === 0 }
+  }
+
+  /** The account a session belongs to, if the session is still good and the account still open. */
+  async who(session: unknown, now: number): Promise<Account | null> {
+    if (typeof session !== 'string' || session.length !== 64) return null
+    const s = this.sessions.get(await sha(session))
+    if (!s || s.expires <= now) return null
+    const a = this.accounts.get(s.account)
+    return a && !a.disabled ? a : null
+  }
+
+  async logout(session: unknown): Promise<void> {
+    if (typeof session !== 'string') return
+    const hash = await sha(session)
+    if (this.sessions.delete(hash)) this.store.delete(`s:${hash}`)
+  }
+
+  /**
+   * A socket says who it is. With a session it is that account, whatever key its browser holds; without one it is the
+   * guest its browser's key makes it, as before there were accounts.
+   */
+  async admit(session: unknown, guestId: string, now: number): Promise<Admit> {
+    if (session !== undefined && session !== null) {
+      const a = await this.who(session, now)
+      if (!a) return { ok: false, why: 'session' }
+      return this.banned.has(a.id) ? { ok: false, why: 'banned' } : { ok: true, id: a.id, bank: a.bank }
+    }
+    if (this.banned.has(guestId)) return { ok: false, why: 'banned' }
+    return this.status.guests ? { ok: true, id: guestId } : { ok: false, why: 'login' }
+  }
+
+  /** Who is asking, for the requests that are not sockets: an account's id, a guest's, or nobody if they are banned or their session is no good. */
+  async identify(session: unknown, guestId: string, now: number): Promise<string> {
+    const got = await this.admit(session, guestId, now)
+    // these are small requests about things already made (a map, a cup, a replay): a guest is not turned away from them
+    return got.ok ? got.id : got.why === 'login' ? guestId : ''
+  }
+
+  async saveProgress(session: unknown, raw: unknown, now: number): Promise<Done> {
+    const a = await this.who(session, now), data = cleanProgress(raw)
+    if (!a) return { ok: false, why: 'session' }
+    if (!data) return { ok: false, why: 'too big' }
+    this.store.put(`d:${a.id}`, data)
+    a.savedAt = now
+    this.keep(a)
+    return { ok: true }
+  }
+
+  async changePassword(session: unknown, old: unknown, next: unknown, now: number): Promise<Done> {
+    const a = await this.who(session, now)
+    if (!a) return { ok: false, why: 'session' }
+    if (!goodPassword(next)) return { ok: false, why: 'short' }
+    if (typeof old !== 'string' || old.length > PASSWORD_MAX || !same(await hashPassword(old, a.salt), a.hash)) return { ok: false, why: 'wrong' }
+    a.salt = random(16)
+    a.hash = await hashPassword(next, a.salt)
+    this.keep(a)
+    // every other device is logged out: whoever else held a session held it under the old password
+    const mine = await sha(session as string)
+    for (const [hash, s] of this.sessions) if (s.account === a.id && hash !== mine) { this.sessions.delete(hash); this.store.delete(`s:${hash}`) }
+    return { ok: true }
+  }
+
+  /** Rooms report what their matches won or lost for each account. A bank never goes below nothing. */
+  pay(changes: { id: string; delta: number }[]): void {
+    for (const c of changes.slice(0, 16)) {
+      const a = this.accounts.get(c.id)
+      if (!a || !Number.isFinite(c.delta)) continue
+      a.bank = money(a.bank + c.delta) ?? a.bank
+      this.keep(a)
+    }
+  }
+
+  // ---------- admins ----------
+
+  /** The admin a session belongs to, or null. With `what`, the thing they are about to do is written in the log. */
+  async admin(session: unknown, now: number, what?: string): Promise<Account | null> {
+    const a = await this.who(session, now)
+    if (!a || a.role !== 'admin') return null
+    if (what) this.note(a.username, what, now)
+    return a
+  }
+
+  async create(by: Account, username: unknown, password: unknown, role: unknown, now: number): Promise<Done<{ account: AccountView }>> {
+    if (typeof username !== 'string' || !USERNAME.test(username.trim())) return { ok: false, why: 'bad username' }
+    if (!goodPassword(password)) return { ok: false, why: 'short' }
+    const name = username.trim()
+    if (this.byName.has(name.toLowerCase())) return { ok: false, why: 'taken' }
+    const salt = random(16)
+    const a = this.make(name, role === 'admin' ? 'admin' : 'user', salt, await hashPassword(password, salt), now)
+    this.note(by.username, `created ${a.role} ${a.username}`, now)
+    return { ok: true, account: view(a) }
+  }
+
+  list(q = ''): (AccountView & { banned: boolean; sessions: number })[] {
+    const find = q.trim().toLowerCase()
+    return [...this.accounts.values()].filter(a => !find || a.key.includes(find) || a.id.startsWith(find))
+      .sort((a, b) => b.lastLogin - a.lastLogin || b.created - a.created)
+      .map(a => ({ ...view(a), banned: this.banned.has(a.id), sessions: [...this.sessions.values()].filter(s => s.account === a.id).length }))
+  }
+
+  async progressOf(id: string): Promise<Progress | null> {
+    return this.accounts.has(id) ? cleanProgress(await this.store.get(`d:${id}`)) ?? {} : null
+  }
+
+  /** One change to one account. The last admin can not be removed, disabled or made an ordinary user: someone has to hold the keys. */
+  async change(by: Account, id: string, action: unknown, value: unknown, now: number): Promise<Done> {
+    const a = this.accounts.get(id)
+    if (!a) return { ok: false, why: 'no such account' }
+    const admins = [...this.accounts.values()].filter(k => k.role === 'admin' && !k.disabled).length
+    const lastAdmin = a.role === 'admin' && !a.disabled && admins <= 1
+    switch (action) {
+      case 'password':
+        if (!goodPassword(value)) return { ok: false, why: 'short' }
+        a.salt = random(16); a.hash = await hashPassword(value, a.salt); a.fails = 0; a.lockedUntil = 0
+        // whoever was using the old password is out
+        this.endSessions(id)
+        break
+      case 'disable':
+        if (lastAdmin) return { ok: false, why: 'last admin' }
+        a.disabled = true
+        this.endSessions(id)
+        break
+      case 'enable': a.disabled = false; a.fails = 0; a.lockedUntil = 0; break
+      case 'role':
+        if (value !== 'admin' && value !== 'user') return { ok: false, why: 'no such role' }
+        if (value === 'user' && lastAdmin) return { ok: false, why: 'last admin' }
+        a.role = value
+        break
+      case 'bank': {
+        const n = money(value)
+        if (n === null) return { ok: false, why: 'not a number' }
+        a.bank = n
+        break
+      }
+      case 'signout': this.endSessions(id); break
+      case 'wipe': this.store.delete(`d:${id}`); a.savedAt = 0; break
+      case 'delete':
+        if (lastAdmin) return { ok: false, why: 'last admin' }
+        this.endSessions(id)
+        this.accounts.delete(id); this.byName.delete(a.key)
+        this.store.delete(`a:${id}`); this.store.delete(`d:${id}`)
+        this.note(by.username, `deleted account ${a.username}`, now)
+        return { ok: true }
+      default: return { ok: false, why: 'no such action' }
+    }
+    this.keep(a)
+    this.note(by.username, `${action === 'bank' ? `set bank to ${a.bank} for` : action === 'role' ? `made ${a.role}:` : `${String(action)}:`} ${a.username}`, now)
+    return { ok: true }
+  }
+
+  /** A ban is on an id: an account's, or the one a guest's browser key makes. */
+  ban(by: Account, id: unknown, why: unknown, now: number): Done {
+    if (typeof id !== 'string' || !/^[0-9a-f]{16}$/.test(id)) return { ok: false, why: 'bad id' }
+    if (id === by.id) return { ok: false, why: 'that is you' }
+    const b: Ban = { id, why: typeof why === 'string' ? why.slice(0, 120) : '', at: now, by: by.username }
+    this.banned.set(id, b)
+    this.store.put(`b:${id}`, b)
+    this.endSessions(id)
+    this.note(by.username, `banned ${this.accounts.get(id)?.username ?? id}`, now)
+    return { ok: true }
+  }
+
+  unban(by: Account, id: string, now: number): Done {
+    if (!this.banned.delete(id)) return { ok: false, why: 'not banned' }
+    this.store.delete(`b:${id}`)
+    this.note(by.username, `lifted the ban on ${this.accounts.get(id)?.username ?? id}`, now)
+    return { ok: true }
+  }
+
+  bans(): (Ban & { username?: string })[] {
+    return [...this.banned.values()].sort((a, b) => b.at - a.at).map(b => ({ ...b, ...(this.accounts.get(b.id) ? { username: this.accounts.get(b.id)!.username } : {}) }))
+  }
+
+  setStatus(by: Account, raw: unknown, now: number): Status {
+    const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof Status, unknown>>
+    if (typeof r.notice === 'string') this.status.notice = r.notice.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200)
+    if (typeof r.guests === 'boolean') this.status.guests = r.guests
+    if (typeof r.rooms === 'boolean') this.status.rooms = r.rooms
+    this.store.put('settings', this.status)
+    this.note(by.username, `settings: guests ${this.status.guests ? 'on' : 'off'}, new rooms ${this.status.rooms ? 'on' : 'off'}, notice ${this.status.notice ? `"${this.status.notice}"` : 'none'}`, now)
+    return this.getStatus()
+  }
+
+  audit(): AuditLine[] { return [...this.log].reverse() }
+
+  counts(now: number): { accounts: number; admins: number; disabled: number; banned: number; sessions: number; bank: number; activeWeek: number } {
+    const all = [...this.accounts.values()]
+    return {
+      accounts: all.length, admins: all.filter(a => a.role === 'admin').length, disabled: all.filter(a => a.disabled).length, banned: this.banned.size,
+      sessions: [...this.sessions.values()].filter(s => s.expires > now).length, bank: all.reduce((sum, a) => sum + a.bank, 0),
+      activeWeek: all.filter(a => now - a.lastLogin < 7 * 86_400_000).length,
+    }
+  }
+
+  /** usernames for a list of ids, for the screens that show players by id */
+  names(ids: string[]): Record<string, string> {
+    const out: Record<string, string> = {}
+    for (const id of ids) { const a = this.accounts.get(id); if (a) out[id] = a.username }
+    return out
+  }
+}

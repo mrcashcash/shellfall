@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Admin | Shellfall</title>
+<style>
+  :root { --ink: #12151b; --panel: #1b2029; --well: #0e1116; --line: #2e3643; --text: #e7e3d8; --soft: #9aa3b0; --amber: #e8b04a; --red: #e2694f; --green: #6fcf97; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--ink); color: var(--text); font: 15px/1.45 system-ui, 'Segoe UI', Arial, sans-serif; }
+  header.top { display: flex; align-items: center; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 2; }
+  header.top h1 { font-size: 17px; margin: 0; letter-spacing: 0.08em; text-transform: uppercase; }
+  header.top h1 span { color: var(--amber); }
+  header.top .who { margin-inline-start: auto; color: var(--soft); font-size: 14px; }
+  nav { display: flex; flex-wrap: wrap; gap: 2px; padding: 0 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  nav button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--soft); padding: 10px 14px; }
+  nav button[aria-selected='true'] { color: var(--text); border-bottom-color: var(--amber); }
+  main { padding: 20px; max-width: 1180px; margin: 0 auto; }
+  h2 { font-size: 18px; margin: 0 0 12px; }
+  h3 { font-size: 14px; margin: 22px 0 8px; color: var(--soft); text-transform: uppercase; letter-spacing: 0.06em; }
+  input, select, button, textarea { font: inherit; color: inherit; }
+  input, select, textarea { background: var(--well); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; min-height: 36px; }
+  button { cursor: pointer; background: #262d39; border: 1px solid var(--line); border-radius: 6px; padding: 7px 12px; min-height: 36px; }
+  button:hover:not(:disabled) { background: #303847; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  button.go { background: var(--amber); border-color: var(--amber); color: #1a1405; font-weight: 600; }
+  button.go:hover:not(:disabled) { background: #f0bd60; }
+  button.stop { border-color: #7a3a2d; color: #f0a08d; }
+  button.small { min-height: 28px; padding: 2px 8px; font-size: 13px; }
+  :focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-bottom: 14px; }
+  .bar label { display: grid; gap: 3px; font-size: 13px; color: var(--soft); }
+  .bar .grow { flex: 1 1 220px; }
+  .bar .grow input { width: 100%; }
+  .wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { text-align: start; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; white-space: nowrap; }
+  th { color: var(--soft); font-weight: 500; font-size: 13px; background: #171b23; }
+  tr:last-child td { border-bottom: 0; }
+  td.num, th.num { text-align: end; font-variant-numeric: tabular-nums; }
+  td.acts { display: flex; flex-wrap: wrap; gap: 4px; white-space: normal; min-width: 260px; }
+  td.words { white-space: normal; }
+  code { font: 13px ui-monospace, Consolas, monospace; color: var(--soft); }
+  .tag { display: inline-block; font-size: 12px; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--line); color: var(--soft); margin-inline-start: 6px; }
+  .tag.bad { border-color: #7a3a2d; color: #f0a08d; }
+  .tag.good { border-color: #2f6b4a; color: var(--green); }
+  .tag.gold { border-color: #7a5d22; color: var(--amber); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+  .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  .tile b { display: block; font-size: 26px; font-variant-numeric: tabular-nums; }
+  .tile span { color: var(--soft); font-size: 13px; }
+  .empty { color: var(--soft); padding: 18px; }
+  #say { position: fixed; inset-inline: 0; bottom: 18px; margin: 0 auto; width: fit-content; max-width: 90vw; background: #262d39; border: 1px solid var(--line); border-radius: 8px; padding: 9px 16px; z-index: 5; }
+  #say.bad { border-color: #7a3a2d; color: #f0a08d; }
+  #sign { max-width: 340px; margin: 12vh auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 22px; display: grid; gap: 12px; }
+  #sign label { display: grid; gap: 4px; font-size: 13px; color: var(--soft); }
+  #sign p { margin: 0; color: var(--soft); font-size: 13px; }
+  .set { display: grid; gap: 14px; max-width: 620px; }
+  .set label.line { display: flex; gap: 10px; align-items: center; }
+  .set textarea { width: 100%; min-height: 70px; resize: vertical; }
+  pre { background: var(--well); border: 1px solid var(--line); border-radius: 8px; padding: 12px; overflow: auto; max-height: 50vh; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+  canvas.map { width: 64px; height: 64px; border-radius: 4px; background: var(--well); display: block; }
+  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 20px; width: min(520px, calc(100vw - 32px)); }
+  dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+  dialog form { display: grid; gap: 12px; }
+  dialog label { display: grid; gap: 4px; font-size: 13px; color: var(--soft); }
+  dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<form id="sign" hidden>
+  <h2>Shellfall admin</h2>
+  <label>Username <input id="user" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+  <label>Password <input id="pass" type="password" autocomplete="current-password" required></label>
+  <button class="go">Log in</button>
+  <p id="signsay" role="alert"></p>
+</form>
+<div id="app" hidden>
+  <header class="top"><h1>Shellfall <span>admin</span></h1><a href="/" style="color:var(--soft)">Open the game</a><span class="who" id="who"></span><button id="out" class="small">Log out</button></header>
+  <nav id="tabs" role="tablist" aria-label="Sections"></nav>
+  <main id="view"></main>
+</div>
+<p id="say" role="status" hidden></p>
+<script>
+// Every word a player typed goes onto the page as text, never as markup.
+const $ = id => document.getElementById(id)
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.flat().filter(k => k !== null && k !== undefined && k !== false)); return e }
+const when = at => (at ? new Date(at).toLocaleString() : 'never')
+const ago = at => { if (!at) return 'never'; const m = Math.round((Date.now() - at) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' d ago' }
+const cash = n => '$' + Number(n || 0).toLocaleString('en-US')
+const WHY = { 'bad username': 'A username is 3 to 20 letters, digits, dots, dashes or underscores.', short: 'A password needs at least 6 characters.', taken: 'That username is taken.', 'last admin': 'This is the last admin. Make another admin first.', 'not a number': 'That is not a number.', 'that is you': 'You cannot ban yourself.', 'not banned': 'That player is not banned.' }
+
+// The session lives in this tab only, unless the game in this browser is already logged in as an admin.
+let session = sessionStorage.getItem('shellfall.admin') || ''
+if (!session) { try { session = JSON.parse(localStorage.getItem('shellfall.session') || 'null')?.session || '' } catch { session = '' } }
+
+let sayTimer = 0
+function say(text, bad = false) {
+  const s = $('say')
+  s.textContent = text; s.className = bad ? 'bad' : ''; s.hidden = false
+  clearTimeout(sayTimer); sayTimer = setTimeout(() => { s.hidden = true }, bad ? 6000 : 2600)
+}
+
+async function api(path, body) {
+  const res = await fetch('/api/admin/' + path, { method: body === undefined ? 'GET' : 'POST', headers: { authorization: 'Bearer ' + session, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
+  if (res.status === 401) { signOut(); throw new Error('Log in as an admin.') }
+  const got = await res.json().catch(() => ({}))
+  if (!res.ok || got.ok === false) throw new Error(WHY[got.why] || got.why || got.error || 'That did not work.')
+  return got
+}
+/** Runs a change, says how it went, then draws the tab again. */
+async function act(path, body, done) {
+  try { await api(path, body); say(done); show(tab) } catch (e) { say(e.message, true) }
+}
+
+/** A question in a box. Gives the answers by field name, or null if it was closed. */
+function ask(title, fields, ok = 'Save', danger = false) {
+  return new Promise(resolve => {
+    const inputs = fields.map(f => {
+      const input = f.options ? el('select', { name: f.name }, f.options.map(o => el('option', { value: o, textContent: o, selected: o === f.value })))
+        : f.long ? el('textarea', { name: f.name, value: f.value ?? '', maxLength: f.max ?? 200 })
+        : el('input', { name: f.name, type: f.type ?? 'text', value: f.value ?? '', required: f.required !== false, autocomplete: 'off', minLength: f.min ?? 0, maxLength: f.max ?? 200 })
+      return el('label', {}, f.label, input)
+    })
+    let answer = null
+    const box = el('dialog', {}, el('form', { method: 'dialog', onsubmit: () => { answer = Object.fromEntries(new FormData(box.querySelector('form'))) } },
+      el('h2', { textContent: title }), inputs,
+      el('div', { className: 'row' }, el('button', { type: 'button', textContent: 'Cancel', onclick: () => box.close() }), el('button', { className: danger ? 'stop' : 'go', textContent: ok }))))
+    box.onclose = () => { box.remove(); resolve(answer) }
+    document.body.append(box)
+    box.showModal()
+  })
+}
+const sure = (text, ok) => ask(text, [], ok, true).then(a => a !== null)
+const randomPassword = () => { const set = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789', b = crypto.getRandomValues(new Uint8Array(12)); return [...b].map(x => set[x % set.length]).join('') }
+
+function table(heads, rows, empty) {
+  if (!rows.length) return el('p', { className: 'empty', textContent: empty })
+  return el('div', { className: 'wrap' }, el('table', {}, el('thead', {}, el('tr', {}, heads.map(h => el('th', { textContent: h.replace(/^#/, ''), className: h.startsWith('#') ? 'num' : '' })))), el('tbody', {}, rows)))
+}
+const td = (v, cls = '') => el('td', { className: cls }, v)
+const btn = (text, onclick, cls = 'small') => el('button', { type: 'button', className: cls, textContent: text, onclick })
+
+const TABS = {
+  Overview: async () => {
+    const o = await api('overview')
+    $('who').textContent = 'Logged in as ' + o.me
+    const tile = (n, label) => el('div', { className: 'tile' }, el('b', { textContent: n }), el('span', { textContent: label }))
+    return [
+      el('h3', { textContent: 'Right now' }), el('div', { className: 'tiles' }, tile(o.rooms.live, 'rooms in use'), tile(o.rooms.playing, 'matches under way'), tile(o.rooms.people, 'people in rooms'), tile(o.maps.reported, 'reported maps to look at')),
+      el('h3', { textContent: 'Accounts' }), el('div', { className: 'tiles' }, tile(o.counts.accounts, 'accounts'), tile(o.counts.activeWeek, 'logged in this week'), tile(o.counts.sessions, 'devices logged in'), tile(o.counts.disabled, 'switched off'), tile(o.counts.banned, 'bans'), tile(cash(o.counts.bank), 'held in all banks')),
+      el('h3', { textContent: 'Players and matches' }), el('div', { className: 'tiles' }, tile(o.players.players, 'players on record, guests included'), tile(o.players.seenDay, 'played today'), tile(o.players.seenWeek, 'played this week'), tile(o.players.matchesDay, 'matches today'), tile(o.players.matchesWeek, 'matches this week'), tile(o.players.matches, 'matches on record')),
+      el('h3', { textContent: 'Stored' }), el('div', { className: 'tiles' }, tile(o.maps.shared, 'shared maps'), tile(o.maps.replays, 'round replays'), tile(o.maps.matches, 'whole-match replays')),
+      el('h3', { textContent: 'Running the game' }), el('p', { className: 'empty', textContent: (o.status.guests ? 'Guests may play. ' : 'Guests are shut out. ') + (o.status.rooms ? 'New rooms may be made. ' : 'New rooms are closed. ') + (o.status.notice ? 'Notice: ' + o.status.notice : 'No notice is shown.') }),
+    ]
+  },
+
+  Accounts: async () => {
+    const find = el('input', { type: 'search', placeholder: 'Search by username or id', value: TABS.Accounts.q || '' })
+    const { accounts } = await api('accounts?q=' + encodeURIComponent(TABS.Accounts.q || ''))
+    const create = async () => {
+      const a = await ask('New account', [{ name: 'username', label: 'Username (3 to 20: letters, digits, . - _)', max: 20, min: 3 }, { name: 'password', label: 'Password (at least 6). Give it to the player yourself.', value: randomPassword(), max: 128, min: 6 }, { name: 'role', label: 'Role', options: ['user', 'admin'], value: 'user' }], 'Create account')
+      if (a) act('accounts', a, 'Account ' + a.username + ' created. Password: ' + a.password)
+    }
+    const change = (a, action, value, done) => act('accounts/' + a.id, { action, value }, done)
+    const rows = accounts.map(a => el('tr', {},
+      td([el('strong', { textContent: a.username }), a.role === 'admin' && el('span', { className: 'tag gold', textContent: 'admin' }), a.disabled && el('span', { className: 'tag bad', textContent: 'off' }), a.banned && el('span', { className: 'tag bad', textContent: 'banned' })]),
+      td(el('code', { textContent: a.id })), td(cash(a.bank), 'num'), td(ago(a.lastLogin)), td(String(a.sessions), 'num'), td(a.savedAt ? ago(a.savedAt) : 'never'), td(new Date(a.created).toLocaleDateString()),
+      td([
+        btn('Password', async () => { const r = await ask('New password for ' + a.username, [{ name: 'value', label: 'Password (at least 6). Every device is logged out.', value: randomPassword(), max: 128, min: 6 }]); if (r) change(a, 'password', r.value, 'Password for ' + a.username + ' is now: ' + r.value) }),
+        btn('Bank', async () => { const r = await ask('Bank of ' + a.username, [{ name: 'value', label: 'Money', type: 'number', value: a.bank }]); if (r) change(a, 'bank', Number(r.value), 'Bank set.') }),
+        btn(a.role === 'admin' ? 'Make user' : 'Make admin', async () => { if (await sure((a.role === 'admin' ? 'Take admin rights from ' : 'Give admin rights to ') + a.username + '?', 'Yes')) change(a, 'role', a.role === 'admin' ? 'user' : 'admin', 'Role changed.') }),
+        btn(a.disabled ? 'Switch on' : 'Switch off', () => change(a, a.disabled ? 'enable' : 'disable', null, a.disabled ? 'Account switched on.' : 'Account switched off and logged out.')),
+        btn('Log out', () => change(a, 'signout', null, a.username + ' is logged out everywhere.')),
+        btn('Progress', async () => { try { const { data } = await api('accounts/' + a.id + '/progress'); showProgress(a, data) } catch (e) { say(e.message, true) } }),
+        a.banned ? btn('Lift ban', () => act('players/' + a.id, { action: 'unban' }, 'Ban lifted.')) : btn('Ban', async () => { const r = await ask('Ban ' + a.username + '?', [{ name: 'value', label: 'Why (for your own notes)', required: false }], 'Ban', true); if (r) act('players/' + a.id, { action: 'ban', value: r.value }, a.username + ' is banned.') }, 'small stop'),
+        btn('Delete', async () => { if (await sure('Delete ' + a.username + ' for good? Their money, saved progress and records go too.', 'Delete account')) change(a, 'delete', null, 'Account deleted.') }, 'small stop'),
+      ], 'acts')))
+    return [
+      el('form', { className: 'bar', onsubmit: e => { e.preventDefault(); TABS.Accounts.q = find.value; show('Accounts') } }, el('label', { className: 'grow' }, 'Find', find), el('button', { textContent: 'Search' }), btn('New account', create, 'go')),
+      table(['Username', 'Id', '#Bank', 'Last login', '#Devices', 'Progress saved', 'Created', 'Actions'], rows, 'No accounts yet. Make the first with "New account": there is no way for players to sign up themselves.'),
+    ]
+  },
+
+  Players: async () => {
+    const find = el('input', { type: 'search', placeholder: 'Search by name or id', value: TABS.Players.q || '' })
+    const [{ players }, { bans }] = await Promise.all([api('players?q=' + encodeURIComponent(TABS.Players.q || '')), api('bans')])
+    const on = (p, action, value, done) => act('players/' + p.id, { action, value }, done)
+    const rows = players.map(p => el('tr', {},
+      td([el('strong', { textContent: p.name }), p.username ? el('span', { className: 'tag good', textContent: 'account ' + p.username }) : el('span', { className: 'tag', textContent: 'guest' }), p.banned && el('span', { className: 'tag bad', textContent: 'banned' })]),
+      td(el('code', { textContent: p.id })), td(String(p.rating), 'num'), td(String(p.played), 'num'), td(String(p.won), 'num'), td(String(p.ranked), 'num'), td(ago(p.seen)),
+      td([
+        btn('Rating', async () => { const r = await ask('Rating of ' + p.name, [{ name: 'value', label: 'Rating (1000 is where everyone starts)', type: 'number', value: p.rating }]); if (r) on(p, 'rating', Number(r.value), 'Rating set.') }),
+        btn('Rename', async () => { const r = await ask('Name shown for ' + p.name, [{ name: 'value', label: 'Name on the tables', value: p.name, max: 24 }]); if (r) on(p, 'rename', r.value, 'Renamed on the tables.') }),
+        p.banned ? btn('Lift ban', () => on(p, 'unban', null, 'Ban lifted.')) : btn('Ban', async () => { const r = await ask('Ban ' + p.name + '?', [{ name: 'value', label: 'Why (for your own notes)', required: false }], 'Ban', true); if (r) on(p, 'ban', r.value, p.name + ' is banned.') }, 'small stop'),
+        btn('Erase records', async () => { if (await sure('Erase the rating, table entries and name of ' + p.name + '? This cannot be undone.', 'Erase')) on(p, 'erase', null, 'Records erased.') }, 'small stop'),
+      ], 'acts')))
+    const banRows = bans.map(b => el('tr', {}, td([el('code', { textContent: b.id }), b.username && el('span', { className: 'tag', textContent: b.username })]), td(b.why || '-', 'words'), td(b.by), td(when(b.at)), td(btn('Lift ban', () => act('players/' + b.id, { action: 'unban' }, 'Ban lifted.')))))
+    return [
+      el('form', { className: 'bar', onsubmit: e => { e.preventDefault(); TABS.Players.q = find.value; show('Players') } }, el('label', { className: 'grow' }, 'Find', find), el('button', { textContent: 'Search' })),
+      table(['Name', 'Id', '#Rating', '#Played', '#Won', '#Rated', 'Last seen', 'Actions'], rows, 'Nobody has finished a match yet.'),
+      el('h3', { textContent: 'Bans' }), table(['Who', 'Why', 'By', 'When', ''], banRows, 'Nobody is banned.'),
+    ]
+  },
+
+  Rooms: async () => {
+    const { rooms } = await api('rooms')
+    const rows = rooms.map(r => el('tr', {},
+      td([el('strong', { textContent: r.code }), r.open && el('span', { className: 'tag good', textContent: 'listed' })]), td(r.host || '-'), td(r.phase === 'lobby' ? 'lobby' : r.phase === 'over' ? 'finished' : 'round ' + Math.min(r.rounds, r.round + 1) + ' of ' + r.rounds), td(r.mode),
+      td(String(r.people), 'num'), td(String(r.players), 'num'), td(ago(r.at)),
+      td([el('a', { href: '/r/' + r.code, target: '_blank', rel: 'noopener', textContent: 'Watch', style: 'color:var(--amber);align-self:center' }), btn('Close room', async () => { if (await sure('Close room ' + r.code + '? Everyone in it is sent back to the first screen.', 'Close room')) act('rooms/' + r.code + '/close', {}, 'Room closed.') }, 'small stop')], 'acts')))
+    return [el('div', { className: 'bar' }, btn('Refresh', () => show('Rooms'), '')), table(['Room', 'Host', 'Stage', 'Mode', '#People here', '#Seats taken', 'Last news', 'Actions'], rows, 'No room is in use.')]
+  },
+
+  Matches: async () => {
+    const { matches } = await api('matches')
+    const rows = matches.map(m => el('tr', {}, td(when(m.at)), td(m.mode), td(m.map), td(m.ranked ? 'yes' : 'no'),
+      td(m.players.map(p => p.place + '. ' + (p.name || 'A player') + (p.bot ? ' (bot)' : '') + ' ' + p.score).join('   '), 'words')))
+    return [table(['When', 'Mode', 'Map', 'Rated', 'Result'], rows, 'No match has been finished yet.')]
+  },
+
+  Maps: async () => {
+    const { maps, total } = await api('maps')
+    const rows = maps.map(m => {
+      const canvas = el('canvas', { className: 'map', ariaLabel: 'Heights of the map, bright is high' })
+      drawMap(canvas, m.code)
+      return el('tr', {}, td(canvas), td([el('strong', { textContent: m.name || '(shared by code only)' }), m.hidden && el('span', { className: 'tag bad', textContent: 'hidden by reports' })]), td(el('code', { textContent: m.code })), td(el('code', { textContent: m.owner })),
+        td(String(m.likes), 'num'), td(String(m.reports), 'num'), td(new Date(m.at).toLocaleDateString()),
+        td([m.reports > 0 && btn('Keep, clear reports', () => act('maps/' + m.code + '/keep', {}, 'Map kept.')), btn('Remove', async () => { if (await sure('Remove this map for good?', 'Remove map')) act('maps/' + m.code + '/remove', {}, 'Map removed.') }, 'small stop')], 'acts'))
+    })
+    return [el('p', { className: 'empty', style: 'padding:0 0 10px', textContent: total + ' shared maps in all. Reported ones come first.' }), table(['', 'Name', 'Code', 'Owner', '#Likes', '#Open reports', 'Shared', 'Actions'], rows, 'No map has been shared.')]
+  },
+
+  Settings: async () => {
+    const { status } = await api('overview')
+    const notice = el('textarea', { value: status.notice, maxLength: 200 }), guests = el('input', { type: 'checkbox', checked: status.guests }), rooms = el('input', { type: 'checkbox', checked: status.rooms })
+    return [el('form', { className: 'set', onsubmit: e => { e.preventDefault(); act('settings', { notice: notice.value, guests: guests.checked, rooms: rooms.checked }, 'Settings saved.') } },
+      el('label', {}, 'Notice on the first screen (up to 200 characters; leave empty for none)', notice),
+      el('label', { className: 'line' }, guests, 'Guests may play without logging in'),
+      el('label', { className: 'line' }, rooms, 'New rooms and tournaments may be made (switch off before maintenance; rooms in use carry on)'),
+      el('div', {}, el('button', { className: 'go', textContent: 'Save settings' })))]
+  },
+
+  Log: async () => {
+    const { audit } = await api('audit')
+    return [table(['When', 'Admin', 'What'], audit.map(a => el('tr', {}, td(when(a.at)), td(a.by), td(a.what, 'words'))), 'Nothing has been done yet.')]
+  },
+}
+
+function showProgress(a, data) {
+  const lines = Object.keys(data).length ? Object.entries(data).map(([k, v]) => k + ': ' + (k === 'maps' ? (() => { try { return JSON.parse(v).length + ' drawn maps' } catch { return '?' } })() : v)).join('\n') : 'Nothing saved yet.'
+  const box = el('dialog', {}, el('h2', { textContent: 'Saved progress of ' + a.username }), el('pre', { textContent: lines }),
+    el('div', { className: 'row' }, btn('Wipe progress', async () => { box.close(); if (await sure('Wipe the saved progress of ' + a.username + '? Their money stays.', 'Wipe')) act('accounts/' + a.id, { action: 'wipe' }, 'Progress wiped.') }, 'stop'), btn('Close', () => box.close(), '')))
+  box.onclose = () => box.remove()
+  document.body.append(box); box.showModal()
+}
+
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+async function drawMap(canvas, code) {
+  const res = await fetch('/api/maps/' + code)
+  if (!res.ok) return
+  const text = (await res.json()).data, bytes = []
+  for (let i = 0; i < text.length; i += 4) {
+    let n = 0
+    for (let k = 0; k < 4; k++) n = (n << 6) | Math.max(0, B64.indexOf(text[i + k] || 'A'))
+    bytes.push(n >> 16, (n >> 8) & 255, n & 255)
+  }
+  const side = Math.floor(Math.sqrt(bytes.length)), g = canvas.getContext('2d')
+  canvas.width = canvas.height = side
+  const img = g.createImageData(side, side)
+  for (let i = 0; i < side * side; i++) img.data.set([bytes[i], bytes[i], bytes[i], 255], i * 4)
+  g.putImageData(img, 0, 0)
+}
+
+let tab = 'Overview'
+async function show(name) {
+  tab = name
+  for (const b of $('tabs').children) b.setAttribute('aria-selected', String(b.textContent === name))
+  try { const kids = await TABS[name](); if (tab === name) $('view').replaceChildren(el('h2', { textContent: name }), ...kids) }
+  catch (e) { if (session) $('view').replaceChildren(el('p', { className: 'empty', textContent: e.message })) }
+}
+
+function signOut() {
+  session = ''
+  sessionStorage.removeItem('shellfall.admin')
+  $('app').hidden = true; $('sign').hidden = false
+}
+async function enter() {
+  try { await api('overview') } catch { return signOut() }
+  $('sign').hidden = true; $('app').hidden = false
+  $('tabs').replaceChildren(...Object.keys(TABS).map(name => el('button', { type: 'button', role: 'tab', textContent: name, onclick: () => show(name) })))
+  show('Overview')
+}
+$('sign').onsubmit = async e => {
+  e.preventDefault()
+  $('signsay').textContent = ''
+  try {
+    const res = await fetch('/api/account/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: $('user').value.trim(), password: $('pass').value }) })
+    const got = await res.json().catch(() => ({}))
+    if (!got.ok) { $('signsay').textContent = res.status === 429 ? 'Too many tries. Wait an hour.' : got.why === 'locked' ? 'Too many wrong tries. Wait 15 minutes.' : got.why === 'disabled' ? 'This account is switched off.' : 'That username or password is not right.'; return }
+    if (got.account.role !== 'admin') { $('signsay').textContent = 'That account is not an admin.'; fetch('/api/account/logout', { method: 'POST', headers: { authorization: 'Bearer ' + got.session } }); return }
+    session = got.session
+    sessionStorage.setItem('shellfall.admin', session)
+    $('pass').value = ''
+    enter()
+  } catch { $('signsay').textContent = 'Could not reach the server.' }
+}
+$('out').onclick = async () => {
+  // a session borrowed from the game in this browser is left alone: logging out here would log the game out too
+  if (sessionStorage.getItem('shellfall.admin')) await fetch('/api/account/logout', { method: 'POST', headers: { authorization: 'Bearer ' + session } }).catch(() => {})
+  signOut()
+}
+if (session) enter(); else signOut()
+</script>
+</body>
+</html>
