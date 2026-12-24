@@ -385,7 +385,8 @@ export default {
       const id = await whoIs(env, (await bodyOf(req)) as { token?: unknown; session?: unknown } | null)
       if (!id) return Response.json({ error: 'bad request' }, { status: 400 })
       const books = env.RECORDS.get(env.RECORDS.idFromName('main'))
-      const [profile, met] = await Promise.all([books.fetch(`https://records/profile?id=${id}`), books.fetch(`https://records/met?id=${id}`)])
+      // own=1: the links to replays they kept are for the player themselves, never on the page anyone can ask for
+      const [profile, met] = await Promise.all([books.fetch(`https://records/profile?id=${id}&own=1`), books.fetch(`https://records/met?id=${id}`)])
       // someone who has not finished a match yet has no page in the books: they stand at the start
       const me = profile.ok ? ((await profile.json()) as Record<string, unknown>) : { id, name: '', rating: null, played: 0, won: 0, rank: null, matches: [], xp: 0, ...levelOf(0) }
       return Response.json({ ...me, met: ((await met.json()) as { rows: unknown[] }).rows })

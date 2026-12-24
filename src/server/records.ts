@@ -122,7 +122,7 @@ export class Records extends DurableObject<Env> {
       const me = ID.test(id) ? this.sql.exec('SELECT id, name, rating, rd, tier, peak, played, won, ranked FROM players WHERE id = ?', id).toArray()[0] : null
       if (!me) return Response.json({ error: 'no such player' }, { status: 404 })
       // what each match did to their rank points rides along; an unrated match has no row in the log and so no change
-      const matches = this.sql.exec('SELECT m.at, m.mode, m.map, m.ranked, m.players, m.replay, l.delta FROM seats s JOIN matches m ON m.n = s.n LEFT JOIN rating_log l ON l.id = s.id AND l.n = s.n WHERE s.id = ? ORDER BY m.n DESC LIMIT 10', id).toArray()
+      const matches = this.sql.exec(`SELECT m.at, m.mode, m.map, m.ranked, m.players, ${q.get('own') === '1' ? 'm.replay' : 'NULL AS replay'}, l.delta FROM seats s JOIN matches m ON m.n = s.n LEFT JOIN rating_log l ON l.id = s.id AND l.n = s.n WHERE s.id = ? ORDER BY m.n DESC LIMIT 10`, id).toArray()
         .map(m => ({ ...m, ranked: !!m.ranked, players: JSON.parse(m.players as string) as unknown }))
       const rated = me.ranked as number, mine = (me.rating as number) - 2 * (me.rd as number)
       const above = this.sql.exec('SELECT COUNT(*) AS c FROM players WHERE ranked >= ? AND (rating - 2 * rd) > ?', PLACEMENT, mine).one().c as number
@@ -246,7 +246,8 @@ export class Records extends DurableObject<Env> {
         // old matches stay for the others who played in them, with this player's name and id taken out
         for (const m of this.sql.exec("SELECT n, players FROM matches WHERE players LIKE ?", `%"${id}"%`).toArray()) {
           const players = (JSON.parse(m.players as string) as { id: string; name: string }[]).map(p => (p.id === id ? { ...p, id: '', name: 'A player' } : p))
-          this.sql.exec('UPDATE matches SET players = ? WHERE n = ?', JSON.stringify(players), m.n)
+          // the link to a kept replay goes too: it would lead back to the match they asked to be taken out of
+          this.sql.exec('UPDATE matches SET players = ?, replay = NULL WHERE n = ?', JSON.stringify(players), m.n)
         }
       })
       return new Response('ok')
