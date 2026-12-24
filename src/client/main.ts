@@ -1,7 +1,7 @@
 import { MEDALS, earned } from '../shared/achievements'
 import type { Action } from '../shared/match'
 import { levelActions, stars } from '../shared/campaign'
-import { dailyActions, dayOf } from '../shared/daily'
+import { dailyActions, dayOf, isWeek, weekKey } from '../shared/daily'
 import { editorScreen } from './ui/editor'
 import { createCup, cupScreen, tablesScreen } from './ui/tables'
 import { campaignStars, dailyBest, medalsWon } from './progress'
@@ -145,8 +145,8 @@ function startPractice(): void {
   const v = store.view
   if (!v || v.phase !== 'lobby' || v.hostId !== store.you || v.players.length !== 1) return
   if (pendingLevel !== null) {
-    // -1 is the target range, -2 today's challenge; anything else is a campaign level
-    const acts: Action[] = pendingLevel === -2 ? dailyActions(dayOf(Date.now())) : pendingLevel < 0 ? [{ a: 'config', config: { mode: 'range', rounds: 3, turnSecs: 90 } }, { a: 'start' }] : levelActions(pendingLevel)
+    // -1 is the target range, -2 today's challenge, -3 this week's twist; anything else is a campaign level
+    const acts: Action[] = pendingLevel === -3 ? dailyActions(weekKey(Date.now())) : pendingLevel === -2 ? dailyActions(dayOf(Date.now())) : pendingLevel < 0 ? [{ a: 'config', config: { mode: 'range', rounds: 3, turnSecs: 90 } }, { a: 'start' }] : levelActions(pendingLevel)
     for (const act of acts) link?.act(act)
     pendingLevel = null
     return
@@ -171,7 +171,7 @@ function onMessage(m: ServerMsg): void {
   if (m.t === 'chat') {
     // what a person typed is shown as typed; a bot's line is one of a few set phrases, sent in English
     const text = store.player(m.from)?.bot ? botText(m.text) : m.text
-    chat.add(m.name, text, m.from === store.you)
+    chat.add(m.name, text, m.from === store.you, m.team)
     // during a match the chat box is usually shut, so the line is also shown for a moment
     if (m.from !== store.you && !hud.el.hidden) hud.toast(`${nm(m.name)}: ${nm(text.slice(0, 60))}`)
   }
@@ -249,6 +249,7 @@ function render(): void {
   const inMatch = !!v && (v.phase === 'playing' || v.phase === 'resolving')
   hud.el.hidden = !inMatch
   chat.el.hidden = !v
+  chat.setTeams(!!v?.config.teams && store.me()?.team !== undefined)
   document.body.dataset.phase = v?.phase ?? 'home'
   if (!inMatch) document.title = 'Shellfall'
   if (v && v.phase !== lastPhase) {
@@ -265,8 +266,8 @@ function render(): void {
       if (mine && lastPhase && v.config.daily) {
         // today's challenge: the best score of the day, kept on this device
         const before = dailyBest(v.config.daily), best = Math.max(before ?? 0, mine.score)
-        localStorage.setItem('shellfall.daily', JSON.stringify({ day: v.config.daily, best }))
-        setTimeout(() => hud.toast(before !== null && mine.score <= before ? t('daily.same', { score: mine.score, best: before }) : t('daily.best', { score: mine.score })), 600)
+        localStorage.setItem(isWeek(v.config.daily) ? 'shellfall.weekly' : 'shellfall.daily', JSON.stringify({ day: v.config.daily, best }))
+        setTimeout(() => hud.toast(t(`${isWeek(v.config.daily) ? 'weekly' : 'daily'}.${before !== null && mine.score <= before ? 'same' : 'best'}`, { score: mine.score, best: before ?? mine.score })), 600)
       }
       if (mine && lastPhase && v.config.campaign != null) {
         // the best stars for each level, kept on this device
@@ -279,7 +280,7 @@ function render(): void {
         const have = medalsWon(), fresh = earned(v, store.you, campaignStars()).filter(id => !have.includes(id))
         if (fresh.length) {
           localStorage.setItem('shellfall.medals', JSON.stringify([...have, ...fresh]))
-          fresh.forEach((id, i) => setTimeout(() => hud.toast(t('medal.won', { name: MEDALS.some(k => k.id === id) ? td(`medal.${id}.name`) : id })), 1200 + i * 2200))
+          fresh.forEach((id, i) => setTimeout(() => { audio.medal(); hud.toast(t('medal.won', { name: MEDALS.some(k => k.id === id) ? td(`medal.${id}.name`) : id })) }, 1200 + i * 2200))
         }
       }
       if (!mine || mine.score >= top) audio.win()
@@ -292,7 +293,7 @@ function render(): void {
     lastPhase = ''
     if (editorEl) return
     if (!link && !homeEl) {
-      homeEl = homeScreen({ create, join, practice, campaign, range: name => campaign(name, -1), daily: name => campaign(name, -2), editor: openEditor, tables: openTables, cup: startCup }, invitedCode(), notice)
+      homeEl = homeScreen({ create, join, practice, campaign, range: name => campaign(name, -1), daily: name => campaign(name, -2), weekly: name => campaign(name, -3), editor: openEditor, tables: openTables, cup: startCup }, invitedCode(), notice)
       notice = null
       screen.replaceChildren(homeEl)
     } else if (link && !homeEl) screen.replaceChildren(h('p', { class: 'joining' }, t('net.joining')))

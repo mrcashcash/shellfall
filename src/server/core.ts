@@ -1,5 +1,5 @@
 import { botAim, botBanter, botDrive, botGear } from '../shared/bot'
-import { SYSTEM, apply, currentPlayerId, minesFor, publicView, type Action, type Effect, type Match } from '../shared/match'
+import { DEFAULT_RULES, SYSTEM, apply, currentPlayerId, minesFor, publicView, rulesOf, type Action, type Effect, type Match } from '../shared/match'
 import { EMOTE_GAP_MS, MAX_CHAT, MAX_MSGS_PER_SEC, MAX_MSG_BYTES, isEmote, type ClientMsg, type ServerMsg } from '../shared/protocol'
 import { makeRng } from '../shared/rng'
 import { resultOf, type MatchResult } from '../shared/ranking'
@@ -20,7 +20,7 @@ export const BOT_AIM_LEAD_MS = 900
 export interface Saved { match: Match; emptySince: number | null }
 
 /** What the public list shows about an open room. */
-export interface Listing { code: string; host: string; players: number; seats: number; map: string; teams: boolean }
+export interface Listing { code: string; host: string; players: number; seats: number; map: string; teams: boolean; mode: string; rounds: number; /** a host has changed the rules */ custom: boolean }
 
 // whole words only (after undoing the usual digit-for-letter swaps), so place names and surnames are left alone
 const RUDE = /\b(fuck\w*|shit\w*|cunt\w*|bitch\w*|asshole\w*|nigg\w*|fag\w*|rape\w*|nazi\w*|whore\w*|dick|cock|pussy|slut\w*)\b/
@@ -139,7 +139,12 @@ export class RoomCore {
     if (msg.t === 'chat') {
       const text = typeof msg.text === 'string' ? msg.text.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, MAX_CHAT) : ''
       if (!text) return
-      const name = this.match.players.find(p => p.id === id)?.name ?? 'Spectator'
+      const me = this.match.players.find(p => p.id === id), name = me?.name ?? 'Spectator'
+      // a team line goes to the sender's own side and nobody else; without teams it is an ordinary line
+      if (msg.team === true && this.match.config.teams && me?.team !== undefined) {
+        for (const p of this.match.players) if (p.team === me.team && !p.bot) this.io.send(p.id, { t: 'chat', from: id, name, text, team: true })
+        return
+      }
       return this.io.broadcast({ t: 'chat', from: id, name, text })
     }
     if (msg.t === 'emote') {
@@ -282,7 +287,7 @@ export class RoomCore {
     // an open room is listed only while it is a lobby with someone in it and a seat to spare
     const m = this.match
     const entry: Listing | null = m.config.open && m.phase === 'lobby' && anyone && m.players.length < MAX_PLAYERS
-      ? { code: m.code, host: publicName(m.players.find(p => p.id === m.hostId)?.name ?? ''), players: m.players.length, seats: MAX_PLAYERS, map: m.config.map ?? 'hills', teams: !!m.config.teams }
+      ? { code: m.code, host: publicName(m.players.find(p => p.id === m.hostId)?.name ?? ''), players: m.players.length, seats: MAX_PLAYERS, map: m.config.map ?? 'hills', teams: !!m.config.teams, mode: m.config.mode ?? 'classic', rounds: m.config.rounds, custom: JSON.stringify(rulesOf(m.config)) !== JSON.stringify(DEFAULT_RULES) || !!m.config.custom }
       : null
     const key = JSON.stringify(entry)
     if (key !== this.lastListing) { this.lastListing = key; this.io.list?.(entry) }

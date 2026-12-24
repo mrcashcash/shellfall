@@ -1,5 +1,5 @@
 import { decodeMap } from './custommap'
-import { dailySeed, dailySetup, dayOf, isDay } from './daily'
+import { dailySeed, dailySetup, dayOf, isDay, isWeek, weekKey } from './daily'
 import {
   CRATES_PER_ROUND, CRATE_CASH, CRATE_CHANCE, CRATE_MAX, CRATE_REACH, CRATE_SCORE, WATER_LEVEL, HALF,
   IDLE_TURN_SECS, CAPTURE_POINTS, CAPTURE_REACH, PRIZE_REACH, RANGE_SHOTS, RANGE_SHOT_BONUS, RANGE_TARGETS, HILL_FUEL, HILL_POINTS, HILL_RADIUS, BOLT_DAMAGE, BOLT_EVERY, BOLT_RADIUS, MAGNET_ROUNDS, SMOKE_ROUNDS, SEAT_HOLD_MS, DECOY_HP, DECOY_RANGE, DROWN_DAMAGE, MINE_BLAST, MINE_DAMAGE, MINE_TRIGGER, SEA_RISE, SUDDEN_DEATH_CYCLES, TANK_RADIUS, WIND_GUST, WIND_SWING,
@@ -48,17 +48,27 @@ export interface Rules {
   /** 'mixed' picks afresh each round */
   weather: 'mixed' | Weather
   buildings: 'on' | 'off'
+  /** what a blast does to the shooter's own team-mates */
+  friendly: 'on' | 'half' | 'off'
 }
 export const RULE_CHOICES = {
-  gravity: ['low', 'normal', 'high'], wind: ['none', 'normal', 'wild'], crates: ['none', 'normal', 'many'], sudden: ['off', 'early', 'normal', 'late'], weather: ['mixed', 'clear', 'rain', 'storm', 'fog'], buildings: ['on', 'off'],
+  gravity: ['low', 'normal', 'high'], wind: ['none', 'normal', 'wild'], crates: ['none', 'normal', 'many'], sudden: ['off', 'early', 'normal', 'late'], weather: ['mixed', 'clear', 'rain', 'storm', 'fog'], buildings: ['on', 'off'], friendly: ['on', 'half', 'off'],
 } as const
+const FRIENDLY_MULT = { on: 1, half: 0.5, off: 0 }
 export const GRAVITY_MULT = { low: 0.6, normal: 1, high: 1.5 }
 const WIND_MULT = { none: 0, normal: 1, wild: 1.6 }
 const CRATE_RULE = { none: { start: 0, chance: 0, max: 0 }, normal: { start: CRATES_PER_ROUND, chance: CRATE_CHANCE, max: CRATE_MAX }, many: { start: 4, chance: 0.4, max: 6 } }
 const SUDDEN_RULE = { off: Infinity, early: 3, normal: SUDDEN_DEATH_CYCLES, late: 10 }
-export const DEFAULT_RULES: Rules = { gravity: 'normal', wind: 'normal', crates: 'normal', sudden: 'normal', banned: [], weather: 'mixed', buildings: 'on' }
+export const DEFAULT_RULES: Rules = { gravity: 'normal', wind: 'normal', crates: 'normal', sudden: 'normal', banned: [], weather: 'mixed', buildings: 'on', friendly: 'on' }
 const humansIn = (m: Match): number => m.players.filter(p => !p.bot).length
 export const rulesOf = (c: Config): Rules => ({ ...DEFAULT_RULES, ...c.rules })
+
+/** Someone is back in time for their own turn: it gets the clock it had before the drop, never more. */
+function giveClockBack(m: Match, id: string): void {
+  if (m.phase !== 'playing' || m.order[m.turn] !== id) return
+  if (m.turnWas !== undefined && m.turnWas > m.turnEndsAt) m.turnEndsAt = m.turnWas
+  m.turnWas = undefined
+}
 
 /** Sets a fresh prize down on dry ground near the middle, away from every tank. */
 function placePrize(m: Match): void {
@@ -157,6 +167,8 @@ export interface Match {
   nextWind?: Vec3
   mines: Mine[]
   nextMine: number
+  /** when the turn would have ended, had its player not dropped: given back if they return in time */
+  turnWas?: number
   /** the side that won the last round, in a team match */
   lastTeam: number | null
   /** turns begun in this round; the sea rises once it has gone on long enough */
@@ -480,6 +492,10 @@ function startRound(m: Match, now: number, fx: Effect[]): void {
     [m.order[i], m.order[j]] = [m.order[j], m.order[i]]
   }
   m.world.gravity = GRAVITY * GRAVITY_MULT[rules.gravity]
+  if (m.config.teams) {
+    m.world.sides = Object.fromEntries(m.players.filter(p => p.team !== undefined).map(p => [p.id, p.team!]))
+    m.world.friendly = FRIENDLY_MULT[rules.friendly]
+  }
   m.hill = undefined
   m.prize = undefined
   m.bases = undefined
@@ -695,6 +711,7 @@ function advance(m: Match, now: number, fx: Effect[]): void {
     }
     m.phase = 'playing'
     // someone who is not playing their turns does not get to hold everyone up for the full clock
+    m.turnWas = undefined
     m.turnEndsAt = now + ((player.idle ?? 0) >= 2 && !player.bot ? Math.min(IDLE_TURN_SECS, m.config.turnSecs) : m.config.turnSecs) * 1000
     fx.push({ e: 'state' })
     return
@@ -749,6 +766,7 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       if (known) {
         known.connected = true
         if (wasEmpty) resume(m, now, fx)
+        giveClockBack(m, known.id)
       } else if (!inLobby) return 'match already started'
       else if (m.players.length >= MAX_PLAYERS) return 'room is full'
       else if (m.config.daily && humansIn(m) >= 1) return 'that room is a daily challenge'
@@ -782,6 +800,7 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       if (on) {
         p.connected = true
         if (wasEmpty && !p.bot) resume(m, now, fx)
+        giveClockBack(m, p.id)
       }
       else if (inLobby) {
         if (!p.bot) (m.held ??= {})[p.id] = { color: p.color, body: p.body, team: p.team, host: p.id === m.hostId, at: now }
@@ -791,6 +810,7 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       fixHost(m)
       if (!on && m.phase === 'playing' && currentPlayerId(m) === p.id) {
         // a reload or a network blip must not cost the turn: shorten the clock instead of skipping
+        if (m.turnEndsAt > now + DROP_GRACE_MS) m.turnWas ??= m.turnEndsAt
         m.turnEndsAt = Math.min(m.turnEndsAt, now + DROP_GRACE_MS)
         fx.push({ e: 'state' })
       }
@@ -827,11 +847,13 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       // the daily challenge is today's (or, around midnight, yesterday's): never a day picked to suit
       if (c.daily === null) m.config.daily = null
       else if (isDay(c.daily) && (c.daily === dayOf(now) || c.daily === dayOf(now - 86_400_000)) && humansIn(m) <= 1) m.config.daily = c.daily
+      // the weekly twist likewise: this week's, or last week's for a day after it turns
+      else if (isWeek(c.daily) && (c.daily === weekKey(now) || c.daily === weekKey(now - 86_400_000)) && humansIn(m) <= 1) m.config.daily = c.daily
       if (c.campaign === null) m.config.campaign = null
       else if (Number.isInteger(c.campaign) && c.campaign! >= 0 && c.campaign! < 10) m.config.campaign = c.campaign
       if (c.rules && typeof c.rules === 'object') {
         const next = rulesOf(m.config), given = c.rules as Partial<Record<keyof Rules, unknown>>
-        for (const key of ['gravity', 'wind', 'crates', 'sudden', 'weather', 'buildings'] as const) {
+        for (const key of ['gravity', 'wind', 'crates', 'sudden', 'weather', 'buildings', 'friendly'] as const) {
           if ((RULE_CHOICES[key] as readonly unknown[]).includes(given[key])) (next[key] as string) = given[key] as string
         }
         // the plain shell can never be banned, or a tank could be left with nothing to fire

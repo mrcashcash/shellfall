@@ -1,6 +1,6 @@
 import { LEVELS } from '../../shared/campaign'
 import { MEDALS } from '../../shared/achievements'
-import { dayOf } from '../../shared/daily'
+import { dayOf, twistOf, weekKey } from '../../shared/daily'
 import { campaignStars, dailyBest, medalsWon } from '../progress'
 import { h } from '../dom'
 import { LANGS, lang, nm, setLang, t, td, type Lang } from '../i18n'
@@ -14,6 +14,7 @@ export interface HomeActions {
   campaign(name: string, level: number): Promise<string | null>
   /** today's challenge: one set match a day, the same for everyone */
   daily(name: string): Promise<string | null>
+  weekly(name: string): Promise<string | null>
   /** draw your own map */
   editor(): void
   /** the record books */
@@ -52,7 +53,19 @@ export function homeScreen(act: HomeActions, invited: string | null, notice: str
     if (problem) err.textContent = problem
     btn.disabled = false
   }
-  const createBtn: HTMLButtonElement = h('button', { type: 'button', class: invited ? 'quiet' : 'primary', onclick: () => go(createBtn, () => act.create(who())) }, t('home.create'))
+  const createBtn: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', onclick: () => go(createBtn, () => act.create(who())) }, t('home.create'))
+  // quick match: join a room with a seat, or open a public one and wait there. A room can fill between the pick and the join, so it asks again
+  const quickBtn: HTMLButtonElement = h('button', { type: 'button', class: 'primary', onclick: () => go(quickBtn, async () => {
+    const skip: string[] = []
+    for (let tries = 0; tries < 3; tries++) {
+      const r = (await (await fetch('/api/quick', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ skip }) })).json().catch(() => ({}))) as { code?: string }
+      if (!r.code) break
+      const problem = await act.join(who(), r.code)
+      if (!problem) return null
+      skip.push(r.code)
+    }
+    return t('home.quick.none')
+  }) }, t('home.quick'))
   const practiceBtn: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', onclick: () => go(practiceBtn, () => act.practice(who())) }, t('home.practice'))
   // the campaign: ten set matches, each opened by winning the one before
   const best = campaignStars(), open = (i: number) => i === 0 || (best[i - 1] ?? 0) > 0
@@ -72,7 +85,16 @@ export function homeScreen(act: HomeActions, invited: string | null, notice: str
   const medals = h('details', { class: 'medals' },
     h('summary', null, t('home.medals', { won: got.filter(id => MEDALS.some(k => k.id === id)).length, total: MEDALS.length })),
     h('ul', null, MEDALS.map(k => h('li', { class: got.includes(k.id) ? 'won' : '' }, h('strong', null, td(`medal.${k.id}.name`)), h('span', null, td(`medal.${k.id}.how`))))))
+  // the walk-through again: the target range, with the step-by-step pointers switched back on
+  const howBtn: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', onclick: () => go(howBtn, () => {
+    localStorage.removeItem('shellfall.coached')
+    window.dispatchEvent(new Event('shellfall:tutorial'))
+    return act.range(who())
+  }) }, t('home.how'))
   const rangeBtn: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', onclick: () => go(rangeBtn, () => act.range(who())) }, t('home.range'))
+  const week = weekKey(Date.now()), weeks = dailyBest(week)
+  const weeklyBtn: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', title: t(`twist.${twistOf(week)}.desc`), onclick: () => go(weeklyBtn, () => act.weekly(who())) },
+    t(weeks === null ? 'home.weekly' : 'home.weekly.best', { twist: t(`twist.${twistOf(week)}`), best: weeks ?? 0 }))
   const todays = dailyBest(dayOf(Date.now()))
   const dailyBtn: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', onclick: () => go(dailyBtn, () => act.daily(who())) },
     todays === null ? t('home.daily') : t('home.daily.best', { best: todays }))
@@ -93,12 +115,13 @@ export function homeScreen(act: HomeActions, invited: string | null, notice: str
     if (!rooms.isConnected && rooms.dataset.ready) return clearInterval(timer)
     rooms.dataset.ready = '1'
     try {
-      const r = (await (await fetch('/api/rooms')).json()) as { rooms?: { code: string; host: string; players: number; seats: number; map: string; teams: boolean }[] }
+      const r = (await (await fetch('/api/rooms')).json()) as { rooms?: { code: string; host: string; players: number; seats: number; map: string; teams: boolean; mode?: string; rounds?: number; custom?: boolean }[] }
       const list = r.rooms ?? []
       rooms.hidden = list.length === 0
       rooms.replaceChildren(h('h2', null, t('home.rooms')), h('ul', null, list.map(o => {
         const btn: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', onclick: () => go(btn, () => act.join(who(), o.code)) }, t('home.rooms.join'))
-        return h('li', null, h('span', null, h('b', null, t('home.rooms.host', { name: nm(o.host) })), h('small', null, ' ' + t(o.teams ? 'home.rooms.count.teams' : 'home.rooms.count', { players: o.players, seats: o.seats }))), btn)
+        return h('li', null, h('span', null, h('b', null, t('home.rooms.host', { name: nm(o.host) })), h('small', null, ' ' + t(o.teams ? 'home.rooms.count.teams' : 'home.rooms.count', { players: o.players, seats: o.seats })),
+          o.mode ? h('small', { class: 'detail' }, t(o.custom ? 'home.rooms.detail.custom' : 'home.rooms.detail', { mode: td(`mode.${o.mode}.name`), rounds: o.rounds ?? 0 })) : null), btn)
       })))
     } catch { /* the list is a nicety; the code box still works */ }
   }
@@ -117,10 +140,12 @@ export function homeScreen(act: HomeActions, invited: string | null, notice: str
     h('p', { class: 'pitch' }, t('home.pitch')),
     h('div', { class: 'card' },
       h('label', { for: 'name' }, t('home.name')), name,
-      invited ? [form, h('p', { class: 'or' }, t('home.or.own')), createBtn] : [createBtn, h('p', { class: 'or' }, t('home.or.join')), form],
+      invited ? [form, h('p', { class: 'or' }, t('home.or.own')), createBtn] : [quickBtn, createBtn, h('p', { class: 'or' }, t('home.or.join')), form],
       practiceBtn,
+      howBtn,
       rangeBtn,
       dailyBtn,
+      weeklyBtn,
       campaignBtn,
       h('button', { type: 'button', class: 'quiet', onclick: () => act.editor() }, t('home.editor')),
       cupBtn,

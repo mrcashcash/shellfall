@@ -6,7 +6,7 @@ import { crater, heightAt, inBounds, mound, normalAt } from './terrain'
 import type { Aim, FieldKind, ShellKind, Struct, SimEvent, Tank, Terrain, Vec3 } from './types'
 import { FIRE_CELLS, FIRE_DAMAGE, WEAPONS, type WeaponDef } from './weapons'
 
-export interface World { terrain: Terrain; tanks: Tank[]; wind: Vec3; /** height of the sea, once it has started to rise */ water?: number; /** pull on shells, when the host has changed it */ gravity?: number; /** magnets in the ground, which pull at shells */ magnets?: { x: number; y: number; z: number }[]; /** rain: slopes are harder to climb */ wet?: boolean; structs?: Struct[] }
+export interface World { /** which side each player is on, in a team match */ sides?: Record<string, number>; /** how much of a blast a team-mate takes: 1 unless the rules say less */ friendly?: number; terrain: Terrain; tanks: Tank[]; wind: Vec3; /** height of the sea, once it has started to rise */ water?: number; /** pull on shells, when the host has changed it */ gravity?: number; /** magnets in the ground, which pull at shells */ magnets?: { x: number; y: number; z: number }[]; /** rain: slopes are harder to climb */ wet?: boolean; structs?: Struct[] }
 
 const DEG = Math.PI / 180
 const PATH_EVERY = 3
@@ -32,6 +32,12 @@ export function cellOf(t: Terrain, x: number, z: number): number {
   const ix = Math.min(max, Math.max(0, Math.round((x + HALF) / t.cell)))
   const iz = Math.min(max, Math.max(0, Math.round((z + HALF) / t.cell)))
   return iz * t.n + ix
+}
+
+/** A blast's damage to this tank, less whatever the rules spare a team-mate of the shooter. Your own shell always hurts you. */
+function blastOn(w: World, tank: Tank, by: string, amount: number): number {
+  const mates = tank.id !== by && w.sides !== undefined && w.sides[by] !== undefined && w.sides[by] === w.sides[tank.decoy ?? tank.id]
+  return mates ? Math.round(amount * (w.friendly ?? 1)) : amount
 }
 
 function damage(tank: Tank, amount: number, by: string, t: number, out: SimEvent[]): void {
@@ -60,7 +66,7 @@ export function blastAt(w: World, at: Vec3, r: number, dmg: number, dig: number,
   for (const tank of w.tanks) {
     if (!tank.alive) continue
     const dist = Math.hypot(tank.pos.x - at.x, tank.pos.y + 1 - at.y, tank.pos.z - at.z)
-    if (dist < r) damage(tank, Math.round(dmg * (1 - dist / r)), by, 0, out)
+    if (dist < r) damage(tank, blastOn(w, tank, by, Math.round(dmg * (1 - dist / r))), by, 0, out)
   }
   out.push(...settleTanks(w, 0, by))
   return out
@@ -182,7 +188,7 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
       for (const tank of w.tanks) {
         if (!tank.alive) continue
         const dist = Math.hypot(tank.pos.x - at.x, tank.pos.y + 1 - at.y, tank.pos.z - at.z)
-        if (dist < d.blast) damage(tank, Math.round(d.dmg * (1 - dist / d.blast)), shooterId, t, out)
+        if (dist < d.blast) damage(tank, blastOn(w, tank, shooterId, Math.round(d.dmg * (1 - dist / d.blast))), shooterId, t, out)
       }
     }
     if (d.dmg > 0) {

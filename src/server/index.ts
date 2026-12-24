@@ -48,6 +48,20 @@ export default {
     const url = new URL(req.url)
     const parts = url.pathname.split('/').filter(Boolean)
 
+    // quick match: the code of an open room with a seat, or of a new public room
+    if (parts[0] === 'api' && parts[1] === 'quick' && req.method === 'POST') {
+      if (!(await allowed(env, req, 'quick', 120))) return Response.json({ error: 'too many, try later' }, { status: 429 })
+      const body = (await req.json().catch(() => null)) as { skip?: unknown } | null
+      const skip = Array.isArray(body?.skip) ? body.skip.filter((c): c is string => typeof c === 'string' && CODE.test(c)).slice(0, 5) : []
+      const found = (await (await env.DIRECTORY.get(env.DIRECTORY.idFromName('main')).fetch(`https://dir/pick?skip=${skip.join(',')}`)).json()) as { code: string | null }
+      if (found.code) return Response.json({ code: found.code, made: false })
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const code = randomCode()
+        const res = await room(env, code).fetch(`https://room/create?code=${code}&open=1`)
+        if (res.ok) return Response.json({ code, made: true })
+      }
+      return Response.json({ error: 'could not create a room' }, { status: 503 })
+    }
     if (parts[0] === 'api' && parts[1] === 'rooms') {
       if (req.method === 'POST' && parts.length === 2) {
         for (let attempt = 0; attempt < 5; attempt++) {
@@ -128,7 +142,7 @@ export default {
     if (parts[0] === 'api' && ['leaderboard', 'daily', 'profile', 'forget'].includes(parts[1])) {
       const books = env.RECORDS.get(env.RECORDS.idFromName('main'))
       if (req.method === 'GET' && parts[1] === 'leaderboard' && parts.length === 2) return books.fetch(`https://records/board?span=${url.searchParams.get('span') === 'week' ? 'week' : 'all'}`)
-      if (req.method === 'GET' && parts[1] === 'daily' && parts.length === 3 && /^\d{4}-\d{2}-\d{2}$/.test(parts[2])) return books.fetch(`https://records/daily?day=${parts[2]}`)
+      if (req.method === 'GET' && parts[1] === 'daily' && parts.length === 3 && /^(\d{4}-\d{2}-\d{2}|wk-\d{4,5})$/.test(parts[2])) return books.fetch(`https://records/daily?day=${parts[2]}`)
       if (req.method === 'GET' && parts[1] === 'profile' && parts.length === 3 && /^[0-9a-f]{16}$/.test(parts[2])) return books.fetch(`https://records/profile?id=${parts[2]}`)
       if (req.method === 'POST' && parts[1] === 'forget' && parts.length === 2) {
         // proof of who is asking is the secret token only that browser holds; the books know players by its hash

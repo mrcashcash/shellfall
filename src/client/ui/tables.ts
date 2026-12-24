@@ -1,18 +1,19 @@
 import type { CupView } from '../../shared/tournament'
-import { dayOf } from '../../shared/daily'
+import { dayOf, weekKey } from '../../shared/daily'
+import { audio } from '../audio'
 import { h } from '../dom'
 import { nm, t } from '../i18n'
 import { myId, token } from '../net'
 
 interface Row { id: string; name: string; rating?: number; played?: number; won?: number; score?: number }
-type Tab = 'all' | 'week' | 'daily'
+type Tab = 'all' | 'week' | 'daily' | 'twist'
 
 /** The record books: ratings of all time, this week's table, and today's challenge. */
 export function tablesScreen(act: { back(): void }): HTMLElement {
   let tab: Tab = 'all', me = ''
   void myId().then(id => { me = id; void load() })
   const body = h('div', { class: 'table-body', role: 'status' }, t('tables.loading'))
-  const tabs = h('div', { class: 'tools', role: 'group', 'aria-label': t('tables.title') }, (['all', 'week', 'daily'] as Tab[]).map(id => {
+  const tabs = h('div', { class: 'tools', role: 'group', 'aria-label': t('tables.title') }, (['all', 'week', 'daily', 'twist'] as Tab[]).map(id => {
     const b: HTMLButtonElement = h('button', { type: 'button', class: id === tab ? 'on' : '', 'aria-pressed': String(id === tab), onclick: () => {
       tab = id
       for (const el of tabs.children) { el.classList.toggle('on', el === b); el.setAttribute('aria-pressed', String(el === b)) }
@@ -23,15 +24,15 @@ export function tablesScreen(act: { back(): void }): HTMLElement {
   async function load(): Promise<void> {
     const asked = tab
     try {
-      const url = tab === 'daily' ? `/api/daily/${dayOf(Date.now())}` : `/api/leaderboard${tab === 'week' ? '?span=week' : ''}`
+      const url = tab === 'twist' ? `/api/daily/${weekKey(Date.now())}` : tab === 'daily' ? `/api/daily/${dayOf(Date.now())}` : `/api/leaderboard${tab === 'week' ? '?span=week' : ''}`
       const rows = ((await (await fetch(url)).json()) as { rows?: Row[] }).rows ?? []
       if (asked !== tab) return
-      if (!rows.length) { body.replaceChildren(h('p', { class: 'note' }, t(tab === 'daily' ? 'tables.empty.daily' : 'tables.empty'))); return }
+      if (!rows.length) { body.replaceChildren(h('p', { class: 'note' }, t(tab === 'daily' || tab === 'twist' ? 'tables.empty.daily' : 'tables.empty'))); return }
       body.replaceChildren(h('table', null,
         h('thead', null, h('tr', null, h('th', null, '#'), h('th', null, t('tables.player')),
-          tab === 'daily' ? h('th', { class: 'num' }, t('tables.score')) : [h('th', { class: 'num' }, t('tables.rating')), h('th', { class: 'num' }, t('tables.won')), h('th', { class: 'num' }, t('tables.played'))])),
+          tab === 'daily' || tab === 'twist' ? h('th', { class: 'num' }, t('tables.score')) : [h('th', { class: 'num' }, t('tables.rating')), h('th', { class: 'num' }, t('tables.won')), h('th', { class: 'num' }, t('tables.played'))])),
         h('tbody', null, rows.map((r, i) => h('tr', { class: r.id === me ? 'you' : '' }, h('td', null, String(i + 1)), h('td', null, nm(r.name)),
-          tab === 'daily' ? h('td', { class: 'num' }, String(r.score ?? 0)) : [h('td', { class: 'num' }, String(r.rating ?? 0)), h('td', { class: 'num' }, String(r.won ?? 0)), h('td', { class: 'num' }, String(r.played ?? 0))])))))
+          tab === 'daily' || tab === 'twist' ? h('td', { class: 'num' }, String(r.score ?? 0)) : [h('td', { class: 'num' }, String(r.rating ?? 0)), h('td', { class: 'num' }, String(r.won ?? 0)), h('td', { class: 'num' }, String(r.played ?? 0))])))))
     } catch { if (asked === tab) body.replaceChildren(h('p', { class: 'note' }, t('tables.failed'))) }
   }
   const forget: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', onclick: async () => {
@@ -62,7 +63,7 @@ export function cupScreen(code: string, act: { back(): void; play(room: string):
     (await (await fetch(`/api/tournaments/${code}/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: token(), name: act.name() }) })).json()) as CupView | { error: string }
   const show = (v: CupView | { error: string }) => {
     if ('error' in v) { body.replaceChildren(h('p', { class: 'note' }, v.error === 'no such tournament' ? t('cup.gone') : t('cup.refused'))); return }
-    title.textContent = v.title
+    title.textContent = v.title; audio.cup(v.code, v)
     const link = `${location.origin}/t/${v.code}`
     const copy: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', onclick: async () => {
       try { await navigator.clipboard.writeText(link); copy.textContent = t('lobby.copied') } catch { prompt(t('lobby.copy.prompt'), link) }

@@ -5,7 +5,7 @@ export type ClientMsg =
   /** must be the first message; `token` is the secret that lets this browser reclaim its seat */
   | { t: 'hello'; token: string; name: string }
   | { t: 'act'; action: Action }
-  | { t: 'chat'; text: string }
+  | { t: 'chat'; text: string; /** only to my own team */ team?: boolean }
   | { t: 'emote'; emote: EmoteId }
   | { t: 'ping' }
 
@@ -16,7 +16,7 @@ export type ServerMsg =
   | { t: 'mines'; mines: Mine[] }
   /** `replay` comes with the shot that ends a round: the code its replay can be watched under */
   | { t: 'fx'; effect: Effect; replay?: string }
-  | { t: 'chat'; from: string; name: string; text: string }
+  | { t: 'chat'; from: string; name: string; text: string; team?: true }
   /** a player's emote, shown for a moment above their tank; never saved */
   | { t: 'emote'; from: string; emote: EmoteId }
   | { t: 'error'; why: string }

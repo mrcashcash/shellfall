@@ -239,7 +239,7 @@ body[data-phase='lobby'] .chat, body[data-phase='over'] .chat, body[data-phase='
 }
 
 /* which side a player is on, in a team match */
-.side { display: inline-block; margin-inline-start: 6px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 1.5; color: #14122b; }
+span.side { display: inline-block; margin-inline-start: 6px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 1.5; color: #14122b; }
 .side0 { background: #ffc857; }
 .side1 { background: #7fd6ff; }
 .pick.check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
@@ -399,15 +399,15 @@ input[type='range'] { direction: ltr; }
 :lang(he) h2, :lang(he) .banner, :lang(he) .fire, :lang(he) .goods strong { letter-spacing: 0; }
 
 .home .medals { pointer-events: auto; }
-.side { pointer-events: auto; position: absolute; top: 16px; max-height: calc(100vh - 32px); inset-inline-start: 16px; width: min(560px, calc(100vw - 32px)); overflow: auto; display: grid; gap: 10px; align-content: start; padding: 18px; background: var(--glass); border: 1px solid var(--line); border-radius: 16px; backdrop-filter: blur(12px); pointer-events: auto; }
-.side h1 { margin: 0; font-size: 24px; }
-.side .tools { display: flex; flex-wrap: wrap; gap: 6px; }
-.side .tools button.on { background: var(--sun, #ffc857); color: #1a1830; }
-.side .note { margin: 0; font-size: 13px; opacity: 0.85; }
-.side table { width: 100%; border-collapse: collapse; font-size: 14px; }
-.side th, .side td { text-align: start; padding: 5px 8px; border-bottom: 1px solid var(--line); }
-.side .num { text-align: end; font-variant-numeric: tabular-nums; }
-.side tr.you td { color: var(--sun, #ffc857); font-weight: 600; }
+aside.side { pointer-events: auto; position: absolute; top: 16px; max-height: calc(100vh - 32px); inset-inline-start: 16px; width: min(560px, calc(100vw - 32px)); overflow: auto; display: grid; gap: 10px; align-content: start; padding: 18px; background: var(--glass); border: 1px solid var(--line); border-radius: 16px; backdrop-filter: blur(12px); pointer-events: auto; }
+aside.side h1 { margin: 0; font-size: 24px; }
+aside.side .tools { display: flex; flex-wrap: wrap; gap: 6px; }
+aside.side .tools button.on { background: var(--sun, #ffc857); color: #1a1830; }
+aside.side .note { margin: 0; font-size: 13px; opacity: 0.85; }
+aside.side table { width: 100%; border-collapse: collapse; font-size: 14px; }
+aside.side th, aside.side td { text-align: start; padding: 5px 8px; border-bottom: 1px solid var(--line); }
+aside.side .num { text-align: end; font-variant-numeric: tabular-nums; }
+aside.side tr.you td { color: var(--sun, #ffc857); font-weight: 600; }
 .cup-in { display: grid; gap: 10px; }
 .cup .entrants { margin: 0; padding-inline-start: 20px; columns: 2; font-size: 14px; }
 .cup .champion { margin: 0; font-size: 18px; font-weight: 700; color: var(--sun, #ffc857); }
@@ -420,3 +420,103 @@ input[type='range'] { direction: ltr; }
 .bracket .seat { padding: 4px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0.8; }
 .bracket .seat + .seat { border-top: 1px solid var(--line); }
 .bracket .seat.won { opacity: 1; font-weight: 700; color: var(--sun, #ffc857); }
+
+/* ---------- phones: 360 to 430 wide upright, about 740 by 360 sideways ---------- */
+/* the first screen is taller than a phone: it scrolls inside itself, since the page never does */
+@media (max-width: 860px), (max-height: 520px) {
+  .home { max-height: 100%; overflow-y: auto; overscroll-behavior: contain; pointer-events: auto; }
+  .home > * { flex-shrink: 0; }
+}
+.chat .team-only { display: flex; align-items: center; gap: 4px; font-size: 12px; white-space: nowrap; }
+.chat .team-only[hidden] { display: none; }
+.chat .log p.team { color: var(--sun, #ffc857); }
+.strip li.team-total { cursor: default; font-weight: 700; }
+.home h1 { padding-top: 0.12em; }
+@media (max-width: 520px) {
+  /* players and wind share the first row; the small buttons get a row of their own, so names are not squeezed */
+  .topbar { grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+  .topright { display: contents; }
+  .wind { grid-column: 2; grid-row: 1; justify-self: end; pointer-events: auto; }
+  .corner { grid-column: 1 / -1; grid-row: 2; justify-content: flex-end; flex-wrap: wrap; }
+  .banner { grid-row: 3; }
+  .strip li { max-width: 100%; }
+  /* gear you have none of is left out, which keeps your tank's state to one line */
+  .kit li.none { display: none; }
+  /* the chat opens over the aiming controls: nothing should show through it */
+  .chatbox { background: rgba(21, 18, 58, 0.96); }
+  .home .join input { width: 6em; }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  /* the sliders need room to be dragged: a wider aiming box with narrower labels */
+  .gunner { width: 40vw; max-width: 40vw; }
+  .ctl { grid-template-columns: 56px 30px minmax(0, 1fr) 30px 40px; }
+  .ctl .name { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ctl output { font-size: 18px; }
+  .nudge { min-height: 30px; }
+  input[type='range'] { height: 30px; }
+  .weapons { max-height: 84px; }
+  .chatbox { background: rgba(21, 18, 58, 0.96); }
+}
+.corner button { white-space: nowrap; }
+@media (max-width: 860px) {
+  /* the host's Start stays in reach under the thumb while the long list of settings scrolls behind it */
+  .lobby > button.primary.big { position: sticky; bottom: 0; z-index: 1; flex-shrink: 0; box-shadow: 0 -10px 14px 4px rgba(21, 18, 58, 0.85); }
+}
+@media (max-width: 860px), (max-height: 520px) {
+  /* the supply stop and the results fill a phone, so the chat button gets a strip of its own above them */
+  body[data-phase='shop'] .chat, body[data-phase='over'] .chat { top: 6px; bottom: auto; left: auto; inset-inline-start: 8px; transform: none; align-items: flex-start; flex-direction: column-reverse; z-index: 3; }
+  .panel.shop, .panel.over { margin-block: 46px 8px; max-height: calc(100% - 54px); }
+}
+@media (max-width: 520px) {
+  /* one item to a line, its price button beside it: half the scrolling of a card each */
+  .goods { grid-template-columns: 1fr; gap: 6px; }
+  .goods li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 10px; padding: 8px 10px; }
+  .goods .top, .goods p { grid-column: 1; }
+  .goods p { font-size: 13px; }
+  .goods strong { font-size: 18px; }
+  .goods li > button { grid-column: 2; grid-row: 1 / span 2; max-width: 118px; padding: 6px 10px; font-size: 14px; line-height: 1.2; }
+}
+/* the list of controls has no close button of its own: it opens under the top rows, so the Keys button
+   that closes it is never covered, and that button stays on top of it whatever happens */
+.corner { position: relative; z-index: 6; }
+@media (max-width: 860px) {
+  .help { top: auto; bottom: 8px; transform: translateX(-50%); max-height: calc(100% - 132px); }
+  /* the first-match pointer sits just above the aiming controls instead of on them */
+  .coach { position: static; order: 1; margin-top: auto; width: auto; flex-shrink: 0; padding: 10px 14px; }
+  .coach p { font-size: 14px; margin-bottom: 6px; }
+  .deck { order: 2; }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .help { top: auto; bottom: 6px; transform: translateX(-50%); max-height: calc(100% - 96px); }
+  .coach { position: absolute; order: 0; margin: 0; left: auto; transform: none; inset-inline-start: 8px; top: 46px; bottom: auto; width: 44vw; padding: 8px 12px; }
+  .coach p { font-size: 13px; line-height: 1.35; margin-bottom: 4px; }
+  .deck { order: 0; }
+}
+@media (max-width: 520px) {
+  /* six columns of last round's figures in 320 pixels */
+  .recap th, .recap td { padding: 4px 3px; }
+  .recap thead th { font-size: 11px; }
+  .recap .dot { margin-inline-end: 4px; }
+  .panel { overflow-x: hidden; }
+}
+@media (max-height: 520px) {
+  .shop footer { padding-top: 12px; gap: 12px; }
+  .shop footer .big { min-height: 42px; font-size: 16px; }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .weapons button { min-height: 38px; }
+  .kit li.none { display: none; }
+}
+@media (max-width: 520px) {
+  /* just under the turn banner, clear of the first-match pointer and the aiming controls */
+  body[data-phase='playing'] .chat, body[data-phase='resolving'] .chat { top: 172px; }
+  /* five players or more: smaller name plates, so the top rows keep their height */
+  .strip:has(li:nth-child(5)) li { padding: 2px 6px; font-size: 11px; gap: 2px; }
+  .strip:has(li:nth-child(5)) .who { font-size: 12px; gap: 4px; max-width: 5.5em; white-space: nowrap; overflow: hidden; }
+  .strip:has(li:nth-child(5)) .dot { width: 8px; height: 8px; }
+  .strip:has(li:nth-child(5)) { gap: 4px; }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .kit li span { display: inline; }
+  .kit li { font-size: 11px; }
+}

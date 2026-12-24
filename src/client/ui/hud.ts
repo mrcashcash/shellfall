@@ -1,3 +1,4 @@
+import { STEPS, stepDone, type Snap } from '../../shared/tutorial'
 import { ELEV_MAX, ELEV_MIN, POWER_MAX, POWER_MIN, RANGE_SHOTS, WIND_MAX } from '../../shared/constants'
 import { GEAR } from '../../shared/match'
 import type { WeaponId } from '../../shared/types'
@@ -114,7 +115,12 @@ export function createHud(game: Game, leave: () => void): Hud {
   const corner = h('div', { class: 'corner' }, h('button', { type: 'button', class: 'quiet', title: t('hud.keys.key'), onclick: toggleHelp }, t('hud.keys')), mute, tune, h('button', { type: 'button', class: 'quiet', onclick: leave }, t('hud.leave')))
 
   // a few pointers on a player's first turn ever, one at a time
-  const TIPS = [t('tip.1'), t('tip.2'), t('tip.3'), t('tip.4')]
+  // each step waits for the player to do the thing; reading the wind is the one they tick off themselves
+  const TIPS = STEPS.map(s => t(`tip.${s.id}`))
+  let fired = 0, seenShots = 0
+  const snap = (): Snap => ({ heading: headingDeg(), elevation: game.aim.elevation, power: game.aim.power, fired })
+  let stepFrom: Snap | null = null
+  window.addEventListener('shellfall:tutorial', () => { tip = 0; stepFrom = null })
   let tip = localStorage.getItem('shellfall.coached') ? TIPS.length : 0
   const tipText = h('p', null, '')
   const tipCount = h('span', null, '')
@@ -122,7 +128,7 @@ export function createHud(game: Game, leave: () => void): Hud {
   const coach = h('div', { class: 'coach', hidden: true, role: 'status' }, tipText,
     h('div', null, tipCount,
       h('span', null, h('button', { type: 'button', class: 'link', onclick: endTips }, t('tip.skip')), ' ',
-        h('button', { type: 'button', class: 'quiet', onclick: () => { tip++; if (tip >= TIPS.length) endTips(); else hud.update() } }, t('tip.next')))))
+        h('button', { type: 'button', class: 'quiet', onclick: () => { tip++; stepFrom = snap(); if (tip >= TIPS.length) endTips(); else hud.update() } }, t('tip.next')))))
 
   const watchNote = h('p', { class: 'watch-note', hidden: true }, t('hud.watchNote'))
   const el = h('div', { class: 'hud' }, watchNote, h('div', { class: 'topbar' }, strip, banner, h('div', { class: 'topright' }, wind, corner)), h('div', { class: 'deck' }, gunner, rack), help, coach)
@@ -147,7 +153,11 @@ export function createHud(game: Game, leave: () => void): Hud {
       el.classList.toggle('watching', watching)
       watchNote.hidden = !watching
 
-      strip.replaceChildren(...v.order.map(id => {
+      // in a team match the two sides' totals lead the list
+      const totals = v.config.teams ? ([0, 1] as const).map(side =>
+        h('li', { class: 'team-total' }, h('span', { class: 'who' }, h('span', { class: `side side${side}` }, td(`team.${side}`))),
+          h('span', { class: 'pts' }, t('hud.pts', { n: v.players.filter(p => p.team === side).reduce((sum, p) => sum + p.score, 0) })))) : []
+      strip.replaceChildren(...totals, ...v.order.map(id => {
         const p = store.player(id), unit = v.tanks.find(k => k.id === id)
         if (!p || !unit) return ''
         return h('li', { class: [id === v.turn ? 'now' : '', unit.alive ? '' : 'dead', p.connected || p.bot ? '' : 'away'].join(' '), title: t('hud.lookAt', { name: nm(p.name) }), onclick: () => game.lookAt(id) },
@@ -170,6 +180,15 @@ export function createHud(game: Game, leave: () => void): Hud {
       banner.classList.toggle('mine', v.turn === store.you && v.phase === 'playing' && !game.busy())
 
       el.classList.toggle('idle', !can)
+      // my tank counts its own shots each round: every rise in that count is a shot of mine
+      const shots = v.tanks.find(k => k.id === store.you)?.shots ?? 0
+      if (shots > seenShots) fired += shots - seenShots
+      seenShots = shots
+      if (tip < TIPS.length && v.tanks.some(k => k.id === store.you)) {
+        stepFrom ??= snap()
+        // the next step is measured from this very moment, so the move that finished one cannot be missed by the next
+        if (stepDone(STEPS[tip].id, stepFrom, snap())) { tip++; stepFrom = snap(); if (tip >= TIPS.length) endTips() }
+      }
       coach.hidden = !(can && tip < TIPS.length)
       if (!coach.hidden) { tipText.textContent = TIPS[tip]; tipCount.textContent = t('tip.count', { n: tip + 1, total: TIPS.length }) }
       for (const c of controls) {

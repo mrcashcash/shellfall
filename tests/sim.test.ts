@@ -266,3 +266,32 @@ describe('driveTank', () => {
     expect(w.tanks[0].fuel).toBe(100)
   })
 })
+
+describe('friendly fire', () => {
+  const hitOn = (friendly: number | undefined, sides: Record<string, number> | undefined, victim = 'b') => {
+    const w = flatWorld(['a', 0, 0])
+    w.tanks.push(flatWorld(['b', landingX(w, 50), 0]).tanks[0])
+    if (sides) w.sides = sides
+    if (friendly !== undefined) w.friendly = friendly
+    const evs = resolveShot(w, 'a', aim('slug', 50), makeRng(1))
+    return of(evs, 'hit').find(h => h.tank === victim)?.dmg ?? 0
+  }
+  it('does full damage to a team-mate unless the rule says otherwise', () => {
+    expect(hitOn(undefined, { a: 0, b: 0 })).toBe(hitOn(undefined, undefined))
+  })
+  it('halves or removes damage to a team-mate by rule', () => {
+    const full = hitOn(undefined, undefined)
+    expect(hitOn(0.5, { a: 0, b: 0 })).toBe(Math.round(full / 2))
+    // the blast is spared; the short drop into the crater it digs is not
+    expect(hitOn(0, { a: 0, b: 0 })).toBeLessThan(6)
+  })
+  it('never spares the other side', () => {
+    expect(hitOn(0, { a: 0, b: 1 })).toBe(hitOn(undefined, undefined))
+  })
+  it('never spares the shooter from their own shell', () => {
+    const w = flatWorld(['a', 0, 0])
+    w.sides = { a: 0 }; w.friendly = 0
+    const evs = resolveShot(w, 'a', { heading: 0, elevation: 89, power: 8, weapon: 'slug' }, makeRng(1))
+    expect(of(evs, 'hit').some(h => h.tank === 'a' && h.dmg > 0)).toBe(true)
+  })
+})

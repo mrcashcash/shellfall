@@ -1194,3 +1194,50 @@ describe('whole matches in every mode', () => {
     }
   })
 })
+
+describe('bots that play the mode', () => {
+  const setup = () => {
+    const m = lobby('a', 'c')
+    apply(m, 'a', { a: 'addBot', skill: 3 }, T0)
+    apply(m, 'a', { a: 'start' }, T0)
+    const bot = m.players.find(p => p.bot)!.id
+    // a is close to the west, c is far to the east
+    arena(m, bot, { a: [-50, 0], c: [110, 0], [bot]: [0, 0] })
+    m.crates = []
+    return { m, bot }
+  }
+  const eastShots = (m: Match, bot: string) => {
+    let east = 0
+    for (let i = 0; i < 40; i++) if (Math.cos(botAim(m, bot, makeRng(i + 1)).heading) > 0.5) east++
+    return east
+  }
+  it('goes for the near tank when nothing else is at stake', () => {
+    const { m, bot } = setup()
+    expect(eastShots(m, bot)).toBeLessThan(8)
+  })
+  it('shoots at whoever is carrying the prize, even when someone else is nearer', () => {
+    const { m, bot } = setup()
+    m.prize = { x: 110, z: 0, holder: 'c' }
+    expect(eastShots(m, bot)).toBeGreaterThan(30)
+  })
+  it('shoots at whoever is standing on the hill, even when someone else is nearer', () => {
+    const { m, bot } = setup()
+    m.hill = { x: 110, z: 0, r: 12 }
+    expect(eastShots(m, bot)).toBeGreaterThan(30)
+  })
+})
+
+describe('friendly fire rule', () => {
+  it('reaches the round only in a team match, and refuses a made-up value', () => {
+    const m = lobby('a', 'b')
+    apply(m, 'a', { a: 'config', config: { teams: true, rules: { friendly: 'off' } as never } }, T0)
+    apply(m, 'a', { a: 'config', config: { rules: { friendly: 'sometimes' } as never } }, T0)
+    apply(m, 'a', { a: 'start' }, T0)
+    expect(m.world!.friendly).toBe(0)
+    expect(Object.keys(m.world!.sides ?? {}).sort()).toEqual(['a', 'b'])
+    const solo = lobby('a', 'b')
+    apply(solo, 'a', { a: 'config', config: { rules: { friendly: 'off' } as never } }, T0)
+    apply(solo, 'a', { a: 'start' }, T0)
+    expect(solo.world!.sides).toBeUndefined()
+  })
+})

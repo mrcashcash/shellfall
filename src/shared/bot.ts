@@ -26,7 +26,10 @@ export function botAim(m: Match, botId: string, rng: Rng): Aim {
 
   const dist = (t: { pos: { x: number; z: number } }) => Math.hypot(t.pos.x - me.pos.x, t.pos.z - me.pos.z)
   // near and weakened tanks are preferred, with enough chance in it that bots do not all gang up on one
-  const scored = foes.map(t => ({ t, s: dist(t) * (0.6 + (0.4 * (t.hp + t.shield)) / 100) * rng.range(0.8, 1.2) }))
+  // whoever is about to score matters most: the one carrying the prize, or standing on the hill
+  const scoring = (t: { id: string; decoy?: string; pos: { x: number; z: number } }) =>
+    !t.decoy && (m.prize?.holder === t.id || (!!m.hill && Math.hypot(t.pos.x - m.hill.x, t.pos.z - m.hill.z) <= m.hill.r))
+  const scored = foes.map(t => ({ t, s: dist(t) * (0.6 + (0.4 * (t.hp + t.shield)) / 100) * rng.range(0.8, 1.2) * (scoring(t) ? 0.2 : 1) }))
   let target: { pos: { x: number; y: number; z: number }; hp: number; shield: number } = scored.reduce((a, b) => (b.s < a.s ? b : a)).t
   // a crate is worth a shot now and then, when nobody is close to finished
   if (skill >= 2 && m.crates?.length && rng.next() < 0.25 && target.hp + target.shield > 40) {

@@ -3,7 +3,7 @@ import { t } from '../i18n'
 import type { Link } from '../net'
 import { EMOTES, EMOTE_GAP_MS, type EmoteId } from '../../shared/protocol'
 
-export interface Chat { el: HTMLElement; add(name: string, text: string, mine: boolean): void; setLink(l: Link | null): void }
+export interface Chat { el: HTMLElement; add(name: string, text: string, mine: boolean, team?: boolean): void; setLink(l: Link | null): void; /** shows the team-only switch while I am on a team */ setTeams(on: boolean): void }
 
 export function createChat(): Chat {
   let link: Link | null = null
@@ -25,14 +25,16 @@ export function createChat(): Chat {
       },
     }, EMOTES[id]))
   }
+  const teamOnly: HTMLInputElement = h('input', { type: 'checkbox' })
+  const teamRow = h('label', { class: 'team-only', hidden: true }, teamOnly, ' ', t('chat.teamOnly'))
   const box = h('div', { class: 'chatbox', hidden: true }, log, quick, emotes, h('form', {
     onsubmit: (e: Event) => {
       e.preventDefault()
       const text = input.value.trim()
-      if (text) link?.send({ t: 'chat', text })
+      if (text) link?.send({ t: 'chat', text, ...(teamOnly.checked && !teamRow.hidden ? { team: true } : {}) })
       input.value = ''
     },
-  }, input, h('button', { type: 'submit', class: 'quiet' }, t('chat.send'))))
+  }, teamRow, input, h('button', { type: 'submit', class: 'quiet' }, t('chat.send'))))
   const toggle = h('button', {
     type: 'button', class: 'quiet chat-toggle', 'aria-expanded': 'false',
     onclick: () => {
@@ -46,9 +48,10 @@ export function createChat(): Chat {
   return {
     el: h('div', { class: 'chat' }, box, toggle),
     setLink: l => { link = l; if (!l) { log.replaceChildren(); box.hidden = true } },
-    add(name, text, mine) {
+    setTeams: on => { teamRow.hidden = !on; if (!on) teamOnly.checked = false },
+    add(name, text, mine, team) {
       // names and lines are whatever people typed: each keeps its own direction
-      log.append(h('p', { class: mine ? 'mine' : '' }, h('b', null, h('bdi', null, name)), ' ', h('bdi', null, text)))
+      log.append(h('p', { class: (mine ? 'mine' : '') + (team ? ' team' : '') }, h('b', null, h('bdi', null, name)), team ? h('i', null, ' ' + t('chat.teamTag')) : null, ' ', h('bdi', null, text)))
       while (log.childElementCount > 60) log.firstElementChild!.remove()
       log.scrollTop = log.scrollHeight
       if (box.hidden && !mine) { unread++; badge.textContent = String(unread); badge.hidden = false }

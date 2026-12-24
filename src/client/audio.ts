@@ -8,6 +8,8 @@
  *   fire, music) ────────────────────────────────┘
  */
 
+import { CUES, TRACKS, boltCue, cupCue, prizeCue, trackForMood, type CueId, type CupState, type Note, type PrizeState, type TrackId } from './soundPlan'
+
 // ───────────────────────────────────────── settings ─────────────────────────────────────────
 
 const KEY_MUTED = 'shellfall.muted'
@@ -241,8 +243,6 @@ function hiss(
   return g
 }
 
-type Note = [type: OscillatorType, f0: number, f1: number, at: number, dur: number, vol: number]
-
 /** Interface sounds and jingles: a few plain notes, right at the listener. */
 function notes(list: Note[], priority = NORMAL, send = 0.04, attack = 0.004): void {
   safe(() => {
@@ -407,20 +407,15 @@ function applyFire(): void {
 
 type MusicMode = 'menu' | 'battle' | 'off'
 
-/** Slow D minor wander; four notes per chord, low to high. */
-const CHORDS: readonly (readonly number[])[] = [
-  [73.42, 110.0, 146.83, 174.61], // Dm
-  [58.27, 87.31, 146.83, 220.0], // Bb maj7
-  [49.0, 98.0, 146.83, 233.08], // Gm
-  [55.0, 82.41, 130.81, 164.81], // Am
-  [87.31, 130.81, 174.61, 220.0], // F
-  [65.41, 98.0, 164.81, 196.0], // C
-]
-const CHORD_SECONDS = 12
+/** how fast the old track leaves and the new one arrives when the sky changes (time constants, seconds) */
+const CROSSFADE_OUT = 0.5
+const CROSSFADE_IN = 0.8
 
-interface Music extends Loop { pairs: OscillatorNode[][]; chord: number; stepper: number }
+interface Music extends Loop { track: TrackId; pairs: OscillatorNode[][]; chord: number; stepper: number }
 let pad: Music | null = null
 let musicMode: MusicMode = 'off'
+/** the wanted track (the chords and colour are in soundPlan.ts) */
+let track: TrackId = 'valley'
 
 function applyMusic(): void {
   const c = musicOn && musicMode !== 'off' ? live() : null
@@ -433,7 +428,17 @@ function applyMusic(): void {
     return
   }
   safe(() => {
+    // a different track is wanted: the old pad fades out on its own while the new one comes in over it
+    let crossing = false
+    if (pad && pad.track !== track) {
+      const old = pad
+      if (old.stepper) { window.clearInterval(old.stepper); old.stepper = 0 }
+      fade(old, CROSSFADE_OUT, () => { /* nothing refers to it any more */ })
+      pad = null
+      crossing = true
+    }
     if (!pad) {
+      const tr = TRACKS[track]
       const out = c.createGain()
       out.gain.value = 0
       out.connect(master!)
@@ -443,19 +448,19 @@ function applyMusic(): void {
       const sources: AudioScheduledSourceNode[] = []
       const nodes: AudioNode[] = [echo]
       const pairs: OscillatorNode[][] = []
-      const chord = Math.floor(Math.random() * CHORDS.length)
-      CHORDS[chord]!.forEach((freq, i) => {
+      const chord = Math.floor(Math.random() * tr.chords.length)
+      tr.chords[chord]!.forEach((freq, i) => {
         const lp = c.createBiquadFilter()
         lp.type = 'lowpass'
-        lp.frequency.value = 600
+        lp.frequency.value = tr.cutoff
         lp.Q.value = 0.7
         const g = c.createGain()
-        g.gain.value = 0.03
+        g.gain.value = tr.level
         lp.connect(g).connect(out)
-        // two saws a few cents apart: the slow beating is what makes it a pad
-        const pair = [-6, 6].map(cents => {
+        // two oscillators a few cents apart: the slow beating is what makes it a pad
+        const pair = [-tr.detune, tr.detune].map(cents => {
           const o = c.createOscillator()
-          o.type = 'sawtooth'
+          o.type = tr.wave
           o.frequency.value = freq
           o.detune.value = cents
           o.connect(lp)
@@ -463,16 +468,16 @@ function applyMusic(): void {
           return o
         })
         // each voice breathes at a slightly different rate so they drift apart
-        const [breath, depth] = lfo(c, 0.05 + i * 0.007, 220, lp.frequency)
+        const [breath, depth] = lfo(c, 0.05 + i * 0.007, tr.breath, lp.frequency)
         pairs.push(pair)
         sources.push(...pair, breath)
         nodes.push(lp, g, depth)
       })
-      pad = { out, sources, nodes, pairs, chord, stepper: 0, dying: 0 }
+      pad = { out, sources, nodes, pairs, chord, stepper: 0, dying: 0, track }
     }
     revive(pad)
-    if (!pad.stepper) pad.stepper = window.setInterval(nextChord, CHORD_SECONDS * 1000)
-    pad.out.gain.setTargetAtTime(musicMode === 'battle' ? 0.3 : 1, c.currentTime, pad.out.gain.value < 0.01 ? 1.5 : 0.8)
+    if (!pad.stepper) pad.stepper = window.setInterval(nextChord, TRACKS[pad.track].chordSeconds * 1000)
+    pad.out.gain.setTargetAtTime(musicMode === 'battle' ? 0.3 : 1, c.currentTime, crossing ? CROSSFADE_IN : pad.out.gain.value < 0.01 ? 1.5 : 0.8)
   })
 }
 
@@ -481,9 +486,10 @@ function nextChord(): void {
   const p = pad
   if (!p || p.dying || !ctx || ctx.state !== 'running') return
   // step to a neighbouring chord, never the same one twice
-  p.chord = (p.chord + 1 + Math.floor(Math.random() * 2)) % CHORDS.length
+  const chords = TRACKS[p.track].chords
+  p.chord = (p.chord + 1 + Math.floor(Math.random() * 2)) % chords.length
   const t = ctx.currentTime
-  const chord = CHORDS[p.chord]!
+  const chord = chords[p.chord]!
   safe(() => {
     p.pairs.forEach((pair, i) => {
       for (const o of pair) o.frequency.setTargetAtTime(chord[i]!, t, 2)
@@ -502,6 +508,16 @@ function sync(): void {
 
 let lastServo = 0
 let lastEngine = 0
+let lastEmote = 0
+// what was last seen of the things that are watched for a change
+let lastBolt: { x: number; z: number } | null = null
+let lastPrize: PrizeState | null = null
+let lastCup: { code: string; state: CupState } | null = null
+
+/** Play one of the jingles written out in soundPlan.ts. */
+function cue(id: CueId, priority = NORMAL, send = 0.12): void {
+  notes(CUES[id], priority, send)
+}
 
 export const audio = {
   // weapons ──────────────────────────────────────────────────────────────────────────────────
@@ -781,11 +797,77 @@ export const audio = {
     notes(list, HIGH, 0.3, 0.01)
   },
 
+  // events ───────────────────────────────────────────────────────────────────────────────────
+
+  /** An emote bubble pops up over a tank. */
+  emote(): void {
+    const now = performance.now()
+    if (now - lastEmote < 250) return
+    lastEmote = now
+    cue('emote', LOW, 0.05)
+  },
+  /** A medal is announced. */
+  medal(): void { cue('medal', NORMAL, 0.2) },
+  /** A target on the range is hit. */
+  targetHit(dist = 0): void {
+    safe(() => {
+      const v = voice(NORMAL, 0.5, dist, 0.2)
+      if (!v) return
+      for (const [type, f0, f1, at, dur, vol] of CUES.targetHit) osc(v, type, f0, f1, at, dur, vol, 0.002)
+    })
+  },
+  /**
+   * Lightning warning. Call with the marked strike (or none) whenever the match is seen again;
+   * it sounds once when a new mark appears: two short pips and a rising crackle of static.
+   */
+  boltWarning(mark: { x: number; z: number } | null | undefined): void {
+    const fresh = boltCue(lastBolt, mark)
+    lastBolt = mark ? { x: mark.x, z: mark.z } : null
+    if (!fresh) return
+    safe(() => {
+      const v = voice(NORMAL, 0.8, 0, 0.15)
+      if (!v) return
+      osc(v, 'square', 740, 740, 0, 0.08, 0.06, 0.003)
+      osc(v, 'square', 740, 740, 0.14, 0.08, 0.06, 0.003)
+      hiss(v, 'highpass', 2500, 6000, 0.24, 0.5, 0.07, 0.7, 0.2) // static building
+      osc(v, 'sawtooth', 90, 180, 0.24, 0.5, 0.05, 0.2) // and a hum rising under it
+      for (let i = 0; i < 4; i++) hiss(v, 'highpass', 4000, 4000, 0.3 + Math.random() * 0.4, 0.012, 0.1, 0.7, 0.001)
+    })
+  },
+  /**
+   * Capture the crate. Call with a name for the round and the prize (or none) whenever the match
+   * is seen again; it sounds when somebody picks the prize up, and when one is brought home.
+   */
+  prize(round: string, prize: { x: number; z: number; holder: string | null } | null | undefined): void {
+    const now = prize ? { round, x: prize.x, z: prize.z, holder: prize.holder } : null
+    const what = prizeCue(lastPrize, now)
+    lastPrize = now
+    if (what === 'taken') cue('prizeTaken')
+    else if (what === 'home') cue('prizeHome', HIGH, 0.25)
+  },
+  /**
+   * A tournament's draw, each time it is fetched: sounds when your match is ready, and more
+   * quietly when the draw moves on.
+   */
+  cup(code: string, state: CupState): void {
+    const what = cupCue(lastCup && lastCup.code === code ? lastCup.state : null, state)
+    lastCup = { code, state }
+    if (what === 'ready') cue('cupReady', HIGH, 0.2)
+    else if (what === 'advance') cue('cupAdvance', NORMAL, 0.08)
+  },
+
   // music ────────────────────────────────────────────────────────────────────────────────────
 
   /** Ambient pad: full in the menu, ducked under a battle, or faded out. */
   music(mode: MusicMode): void {
     musicMode = mode
+    applyMusic()
+  },
+  /** The sky changed (an index into MOODS): cross over to the track that goes with it. */
+  mood(index: number): void {
+    const next = trackForMood(index)
+    if (next === track) return
+    track = next
     applyMusic()
   },
   isMusicOn: (): boolean => musicOn,

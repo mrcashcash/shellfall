@@ -31,7 +31,7 @@ export function levelActions(index: number): Action[] {
   const level = LEVELS[index]
   if (!level) return []
   return [
-    { a: 'config', config: { teams: false, size: 'full', mode: 'classic', cash: 1500, open: false, ...level.config, campaign: index, rules: { gravity: 'normal', wind: 'normal', crates: 'normal', sudden: 'normal', banned: [], weather: 'mixed', buildings: 'on', ...level.rules } } },
+    { a: 'config', config: { teams: false, size: 'full', mode: 'classic', cash: 1500, open: false, ...level.config, campaign: index, rules: { gravity: 'normal', wind: 'normal', crates: 'normal', sudden: 'normal', banned: [], weather: 'mixed', buildings: 'on', friendly: 'on', ...level.rules } } },
     ...level.bots.map(skill => ({ a: 'addBot', skill }) as Action),
     { a: 'start' },
   ]

@@ -9,7 +9,8 @@ export function campaignStars(): number[] {
 /** The best score in today's daily challenge on this device, or null if it has not been played today. */
 export function dailyBest(day: string): number | null {
   try {
-    const raw = JSON.parse(localStorage.getItem('shellfall.daily') ?? 'null') as { day?: unknown; best?: unknown } | null
+    // a day's best and a week's best are kept apart, so playing one does not forget the other
+    const raw = JSON.parse(localStorage.getItem(day.startsWith('wk-') ? 'shellfall.weekly' : 'shellfall.daily') ?? 'null') as { day?: unknown; best?: unknown } | null
     return raw && raw.day === day && typeof raw.best === 'number' ? raw.best : null
   } catch { return null }
 }

@@ -343,7 +343,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     toast: () => {},
     emote(id, text) {
       const u = units.get(id)
-      if (u && u.model.group.visible) fx.bubble(u.model.group, text)
+      if (u && u.model.group.visible) { fx.bubble(u.model.group, text); audio.emote() }
     },
     lookAt(id) {
       const t = store.view?.tanks.find(k => k.id === id)
@@ -368,7 +368,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         trees.clearAround(0, 0, 500)
         seat([])
         fx.clear()
-        stage.setMood(0)
+        stage.setMood(0); audio.mood(0)
         stage.setWater(WATER_Y)
         rig.spin = 0
         rig.target(0, 14, 0)
@@ -625,7 +625,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
           fx.number({ x: p.x, y: p.y, z: p.z }, `-${e.dmg}`, e.tank === store.you ? '#ff6b4a' : '#ffc857')
           u.model.setShield(e.shield > 0)
           u.model.setDamage(1 - e.hp / 100)
-          audio.hit(heardFrom(p.x, p.y, p.z), e.shield > 0)
+          audio.hit(heardFrom(p.x, p.y, p.z), e.shield > 0); if (t?.target) audio.targetHit(heardFrom(p.x, p.y, p.z))
         }
         store.emit()
         break
@@ -811,7 +811,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         const hour = [0, 1, 2, 4][(v.code.charCodeAt(0) + v.code.charCodeAt(v.code.length - 1) + v.round) % 4]
         const weather = v.weather ?? 'clear'
         const moodIndex = forcedMood ?? (weather === 'fog' ? 5 : weather === 'clear' ? hour : 3)
-        stage.setMood(moodIndex)
+        stage.setMood(moodIndex); audio.mood(moodIndex)
         const note = weather === 'clear' ? td(`sky.${moodIndex}`) : say(`weather.${weather}`)
         game.toast(say('game.round', { round: v.round + 1, rounds: v.config.rounds, note }))
         if (v.hill) setTimeout(() => game.toast(say('game.hill')), 2600)
@@ -830,7 +830,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         hillMark.scale.setScalar(v.hill.r)
         hillBeam.position.set(v.hill.x, y, v.hill.z)
       }
-      prizeObj.visible = mode === 'match' && !!v.prize
+      prizeObj.visible = mode === 'match' && !!v.prize; audio.prize(`${v.code}:${v.round}`, v.prize)
       if (v.prize) {
         const carried = v.prize.holder !== null, was = prizeHeld
         prizeHeld = carried
@@ -840,7 +840,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       const home = v.bases?.[store.you]
       baseMark.visible = mode === 'match' && !!home
       if (home) baseMark.position.set(home.x, ground(home.x, home.z) + 0.4, home.z)
-      boltMark.visible = mode === 'match' && !!v.bolt
+      boltMark.visible = mode === 'match' && !!v.bolt; audio.boltWarning(v.bolt)
       if (v.bolt) boltMark.position.set(v.bolt.x, ground(v.bolt.x, v.bolt.z) + 0.3, v.bolt.z)
       const sea = v.water ?? WATER_Y
       stage.setWater(sea)
@@ -885,7 +885,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       if (mode !== 'demo') {
         mode = 'demo'
         terrain = demo
-        stage.setMood(0)
+        stage.setMood(0); audio.mood(0)
         stage.setWater(WATER_Y)
         tracks.clear()
         embers = []

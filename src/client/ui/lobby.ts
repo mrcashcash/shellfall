@@ -8,7 +8,7 @@ import { PAINTS, paintName, paintRule, progressText, readCounters, unlocked } fr
 import type { Link } from '../net'
 import { store } from '../store'
 
-const RULE_KEYS = ['gravity', 'wind', 'crates', 'sudden', 'weather', 'buildings'] as const
+const RULE_KEYS = ['gravity', 'wind', 'crates', 'sudden', 'weather', 'buildings', 'friendly'] as const
 const BODY_NUMS = [0, 1, 2, 3] as const
 /** remembers whether the host has the extra rules open, across redraws */
 let rulesOpen = false

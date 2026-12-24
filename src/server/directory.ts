@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers'
 import type { Listing } from './core'
 import type { Env } from './index'
+import { pickRoom } from '../shared/quick'
 
 /** how long a room stays listed without news from it */
 const STALE_MS = 30 * 60_000
@@ -21,6 +22,8 @@ export class Directory extends DurableObject<Env> {
     for (const [key, e] of all) (now - e.at < STALE_MS ? fresh.push(e) : old.push(key))
     if (old.length) await this.ctx.storage.delete(old)
     fresh.sort((a, b) => b.at - a.at)
+    // quick match: the room to join, if any
+    if (url.pathname === '/pick') return Response.json({ code: pickRoom(fresh, (url.searchParams.get('skip') ?? '').split(',').filter(Boolean)) })
     return Response.json({ rooms: fresh.slice(0, MAX_LISTED).map(({ at: _at, ...e }) => e) })
   }
 }

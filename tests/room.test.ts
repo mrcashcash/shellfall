@@ -183,6 +183,21 @@ describe('room', () => {
     expect(saved).not.toBeNull()
     expect(core.match.players[0].connected).toBe(true)
   })
+  it('keeps a player\'s turn, clock and kit when they drop and come back within the turn', () => {
+    twoInGame()
+    const who = core.match.order[core.match.turn], ends = core.match.turnEndsAt
+    const kit = JSON.stringify(core.match.players.find(p => p.id === who)!.ammo)
+    core.close(who, now)
+    expect(core.match.players.find(p => p.id === who)!.connected).toBe(false)
+    now += 5000
+    core.hello(who, 'Back', now)
+    expect(core.match.order[core.match.turn]).toBe(who)
+    expect(core.match.turnEndsAt).toBe(ends)
+    expect(JSON.stringify(core.match.players.find(p => p.id === who)!.ammo)).toBe(kit)
+    // and the welcome they get back says it is their turn
+    const w = last('welcome', who)!
+    expect(w.view.turn).toBe(who)
+  })
   it('relays chat, trimmed, and drops empty lines', () => {
     twoInGame()
     say('a', { t: 'chat', text: '  hello ' + 'x'.repeat(500) })
@@ -193,6 +208,25 @@ describe('room', () => {
     sent = []
     say('a', { t: 'chat', text: '   ' })
     expect(sent).toHaveLength(0)
+  })
+  it('sends a team line only to that team, and to everyone when there are no teams', () => {
+    core.hello('a', 'Ann', now); core.hello('b', 'Bob', now); core.hello('c', 'Cy', now)
+    say('a', { t: 'act', action: { a: 'config', config: { teams: true } } })
+    const team = (id: string) => core.match.players.find(p => p.id === id)!.team
+    const mates = ['a', 'b', 'c'].filter(id => team(id) === team('a'))
+    sent = []
+    say('a', { t: 'chat', text: 'flank left', team: true })
+    const got = sent.filter(s => s.msg.t === 'chat')
+    expect(got.map(s => s.to).sort()).toEqual(mates.sort())
+    expect(got.every(s => s.msg.t === 'chat' && s.msg.team === true)).toBe(true)
+    // someone only watching has no team to whisper to
+    sent = []
+    say('zz', { t: 'chat', text: 'psst', team: true })
+    expect(sent.filter(s => s.msg.t === 'chat').map(s => s.to)).toEqual(['*'])
+    say('a', { t: 'act', action: { a: 'config', config: { teams: false } } })
+    sent = []
+    say('a', { t: 'chat', text: 'hello all', team: true })
+    expect(sent.filter(s => s.msg.t === 'chat').map(s => s.to)).toEqual(['*'])
   })
   it('ignores junk, oversized messages and floods without throwing', () => {
     twoInGame()

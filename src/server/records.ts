@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers'
-import { isDay } from '../shared/daily'
+import { isChallenge } from '../shared/daily'
 import { START_RATING, rate, weekOf, type MatchResult } from '../shared/ranking'
 import type { Env } from './index'
 
@@ -43,7 +43,7 @@ export class Records extends DurableObject<Env> {
     }
     if (req.method === 'GET' && url.pathname === '/daily') {
       const day = q.get('day')
-      if (!isDay(day)) return Response.json({ rows: [] })
+      if (!isChallenge(day)) return Response.json({ rows: [] })
       return Response.json({ day, rows: this.sql.exec('SELECT id, name, score FROM daily WHERE day = ? ORDER BY score DESC, at ASC LIMIT 50', day).toArray() })
     }
     if (req.method === 'GET' && url.pathname === '/profile') {
@@ -90,7 +90,7 @@ export class Records extends DurableObject<Env> {
         this.sql.exec('INSERT INTO weekly (week, id, wins, played, gain) VALUES (?, ?, ?, 1, ?) ON CONFLICT (week, id) DO UPDATE SET wins = wins + excluded.wins, played = played + 1, gain = gain + excluded.gain', week, p.id, p.place === 1 ? 1 : 0, delta[p.id])
       }
     }
-    if (isDay(r.daily)) for (const p of people) {
+    if (isChallenge(r.daily)) for (const p of people) {
       this.sql.exec('INSERT INTO daily (day, id, name, score, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (day, id) DO UPDATE SET score = excluded.score, name = excluded.name, at = excluded.at WHERE excluded.score > daily.score', r.daily, p.id, name(p.name), Math.round(p.score), at)
     }
     const players = r.players.map(p => ({ id: p.bot ? '' : p.id, name: name(p.name), score: Math.round(p.score), place: p.place, bot: p.bot ? 1 : 0 }))
@@ -100,7 +100,8 @@ export class Records extends DurableObject<Env> {
       this.sql.exec('DELETE FROM matches WHERE n <= ?', n - KEEP_MATCHES)
       this.sql.exec('DELETE FROM seats WHERE n <= ?', n - KEEP_MATCHES)
       this.sql.exec('DELETE FROM weekly WHERE week < ?', week - 8)
-      this.sql.exec("DELETE FROM daily WHERE day < ?", new Date(at - 60 * 86_400_000).toISOString().slice(0, 10))
+      this.sql.exec("DELETE FROM daily WHERE day < ? AND day NOT LIKE 'wk-%'", new Date(at - 60 * 86_400_000).toISOString().slice(0, 10))
+      this.sql.exec("DELETE FROM daily WHERE day LIKE 'wk-%' AND at < ?", at - 60 * 86_400_000)
     }
   }
 }
