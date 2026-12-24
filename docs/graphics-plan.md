@@ -208,11 +208,18 @@ All six stages are built. Four tanks with a Heavy Slug blast hold the display's 
 normal setting. The style leans realistic at the owner's request: greyed service paint, a ground glow only on the tank
 whose turn it is, and less sun glare.
 
-Still open, most visible first:
-- Done: trees between the camera and your own tank thin out in a round window. Hills and rocks still hide it.
-- The canyon map still shows a square block from far out.
-- Grass looks stringy at middle distance.
-- The low setting has plain water and a saw-toothed coast.
-- Not built: picture distortion and the exposure dip after a blast, trees shedding leaves, grass pressed down by
-  tracks, exhaust haze, turning wheels, drops on the camera, speed lines, an off switch for grain, snow and red dawn.
+Added on 2026-12-24, after the six stages:
+- The blast's pressure wave bends the picture and the picture darkens for a moment after the flash.
+- The picture streaks toward a shell in its last moment; rain leaves drops on the lens.
+- A switch for the film look (grain and dark corners) in the Keys panel.
+- Two more skies for clear rounds: light snow (flakes, patches of snow on the ground) and a red dawn.
+- Wheels turn as a tank drives, engines breathe exhaust, grass stays down where tracks ran, trees near a blast shed leaves.
+- Paint and fittings show in shared replays, and replays keep the new skies.
+- The canyon map ends on a rounded, wandering line (rules version 3).
+- The low setting's sea has shallows and a foam line.
+
+Still open:
+- Hills and rocks can still hide your own tank.
+- Track links do not move, only the wheels.
+- Not seen by eye yet: pressed grass and falling leaves (tested in code only), the wheels actually turning (stills only).
 - Not checked: reduced motion, phones, the map editor, lightning, the automatic step down to low.

@@ -62,7 +62,7 @@ interface Mood { rain?: boolean; night?: boolean; /** flakes in the air */ snow?
   air: AirLook }
 export const MOODS: Mood[] = [
   { name: 'Golden hour', elev: 15, azim: 228, sun: 0xffd3a6, power: 4.0, fog: 0xd8a983, haze: 0.00095, sky: 0.35, clouds: 0.3, thick: 0.55, rayleigh: 1.6, exposure: 0.72, env: 1.05,
-    shoal: 0x33c7b2, shoalAmount: 0.7, foam: 1, horizon: [0.85, 11], rim: [0xffc890, 0.35], air: { shafts: 0.2, clouds: 0.25, wet: 0, contact: 1, glare: 0.12 } },
+    shoal: 0x33c7b2, shoalAmount: 0.7, foam: 1, horizon: [0.85, 11], rim: [0xffc890, 0.35], air: { shafts: 0.13, clouds: 0.25, wet: 0, contact: 1, glare: 0.08 } },
   { name: 'Midday', elev: 50, azim: 205, sun: 0xfff3dc, power: 5.2, fog: 0xb4cde0, haze: 0.0009, sky: 0.45, clouds: 0.22, thick: 0.5, rayleigh: 1.1, exposure: 0.62, env: 0.75,
     shoal: 0x33c7b2, shoalAmount: 0.75, foam: 1, horizon: [0.8, 12], rim: [0xffffff, 0], air: { shafts: 0.1, clouds: 0.65, wet: 0, contact: 1, glare: 0.05 } },
   { name: 'Dusk', elev: 5, azim: 252, sun: 0xff9460, power: 3.2, fog: 0xcf8f78, haze: 0.0014, sky: 0.6, clouds: 0.45, thick: 0.6, rayleigh: 2.6, exposure: 0.9, env: 2.4,
@@ -200,7 +200,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
 
   const soft = grayTexture(tileNoise(256, 41, [[4, 1], [8, 0.6], [16, 0.35], [32, 0.2]]), 256, 0, 1)
   // a picture of the land's heights seen from straight above, for the sea, the rain and the wet ground to read
-  const groundMap = new THREE.WebGLRenderTarget(low ? 4 : 768, low ? 4 : 768, { type: THREE.HalfFloatType, depthBuffer: true })
+  const groundMap = new THREE.WebGLRenderTarget(low ? 256 : 768, low ? 256 : 768, { type: THREE.HalfFloatType, depthBuffer: true })
   const seaY = { value: WATER_Y }
   const rain = createRain(low, groundMap.texture, GROUND_SPAN, seaY)
   scene.add(...rain.parts)
@@ -277,10 +277,25 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   let waterTime: { value: number } | null = null
   if (low) {
     ripples.repeat.set(160, 160)
-    water = new THREE.Mesh(
-      new THREE.PlaneGeometry(8000, 8000),
-      new THREE.MeshStandardMaterial({ color: 0x0c3b46, roughness: 0.12, metalness: 0.7, normalMap: ripples, normalScale: new THREE.Vector2(0.5, 0.5) }),
-    )
+    const plain = new THREE.MeshStandardMaterial({ color: 0x0c3b46, roughness: 0.12, metalness: 0.7, normalMap: ripples, normalScale: new THREE.Vector2(0.5, 0.5) })
+    // the light sea still knows its shallows and its shoreline, from the same picture of the land's heights: two more reads a pixel
+    plain.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, { tGround: { value: groundMap.texture }, seaY, shoal, shoalAmount, foamLight })
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vSeaW;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSeaW = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;')
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vSeaW; uniform sampler2D tGround; uniform float seaY, shoalAmount, foamLight; uniform vec3 shoal; float seaShallow;')
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          vec2 guv = vec2( vSeaW.x, - vSeaW.z ) / ${(GROUND_SPAN * 2).toFixed(1)} + 0.5;
+          float onMap = step( 0.0, guv.x ) * step( guv.x, 1.0 ) * step( 0.0, guv.y ) * step( guv.y, 1.0 );
+          float depth = mix( 40.0, seaY - ( texture2D( tGround, guv ).r * 100.0 - 40.0 ), onMap );
+          seaShallow = ( 1.0 - smoothstep( 0.0, 8.0, depth ) ) * shoalAmount;
+          diffuseColor.rgb = mix( diffuseColor.rgb, shoal * 0.55, seaShallow );
+          float foam = ( 1.0 - smoothstep( 0.25, 1.4 + 0.35 * sin( vSeaW.x * 0.11 + vSeaW.z * 0.14 ), depth ) ) * onMap;
+          diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.85, 0.9, 0.92 ) * foamLight, foam * 0.85 );
+          seaShallow = max( seaShallow, foam );`)
+        .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= 1.0 - seaShallow * 0.85;')
+    }
+    water = new THREE.Mesh(new THREE.PlaneGeometry(8000, 8000), plain)
   } else {
     const w = new Water(new THREE.PlaneGeometry(8000, 8000), {
       textureWidth: 1024, textureHeight: 1024, waterNormals: ripples, sunDirection: new THREE.Vector3(0, 1, 0), sunColor: 0xffe2b8,
@@ -450,7 +465,6 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     setMood,
     setWater: y => { seaLevel = y },
     shoreline: ground => {
-      if (low) return
       const parent = ground.parent, was = renderer.getRenderTarget(), clear = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha()
       // drawn alone, in a scene of its own, with every surface painted by its height
       const only = new THREE.Scene()
