@@ -215,6 +215,23 @@ async function admin(req: Request, env: Env, url: URL, parts: string[]): Promise
     }
     case 'settings': return post ? ask('status', { status: body }) : none()
     case 'audit': return get ? ask('audit') : none()
+    case 'export': {
+      if (!get) return none()
+      // an admin's alone, and written in the log by the accounts as it is taken
+      const mine = await book.adminDo(session, 'export', {})
+      if (!mine || !('export' in mine)) return denied()
+      const [players, matches] = await Promise.all([records.fetch('https://records/admin/players?all=1').then(r => r.json()), records.fetch('https://records/admin/matches').then(r => r.json())]) as [{ players: unknown[] }, { matches: unknown[] }]
+      return json({ ...mine.export, players: players.players, matches: matches.matches })
+    }
+    case 'daily': {
+      if (!get) return none()
+      const mine = await book.adminDo(session, 'daily', {})
+      if (!mine || !('daily' in mine)) return denied()
+      const played = ((await (await records.fetch('https://records/admin/daily')).json()) as { days: Record<string, { matches: number; players: number }> }).days
+      // the last thirty days, oldest first, with nothing left out: a day when nothing happened is a day at nought
+      const days = Array.from({ length: 30 }, (_, i) => new Date(Date.now() - (29 - i) * 86_400_000).toISOString().slice(0, 10))
+      return json({ days: days.map(day => ({ day, matches: played[day]?.matches ?? 0, players: played[day]?.players ?? 0, logins: mine.daily[day]?.logins ?? 0, accounts: mine.daily[day]?.accounts ?? 0 })) })
+    }
     default: return none()
   }
 }

@@ -102,9 +102,20 @@ export class Records extends DurableObject<Env> {
         matches: count('SELECT COUNT(*) AS c FROM matches'), matchesDay: count('SELECT COUNT(*) AS c FROM matches WHERE at > ?', now - 86_400_000), matchesWeek: count('SELECT COUNT(*) AS c FROM matches WHERE at > ?', now - 7 * 86_400_000),
       })
     }
+    // for the panel's charts: how many matches were finished each day, and by how many different people
+    if (req.method === 'GET' && url.pathname === '/admin/daily') {
+      const since = Date.now() - 90 * 86_400_000, days = new Map<string, { matches: number; ids: Set<string> }>()
+      for (const m of this.sql.exec('SELECT at, players FROM matches WHERE at > ?', since)) {
+        const day = new Date(m.at as number).toISOString().slice(0, 10), d = days.get(day) ?? { matches: 0, ids: new Set<string>() }
+        d.matches++
+        for (const p of JSON.parse(m.players as string) as { id?: string }[]) if (p.id) d.ids.add(p.id)
+        days.set(day, d)
+      }
+      return Response.json({ days: Object.fromEntries([...days].map(([day, d]) => [day, { matches: d.matches, players: d.ids.size }])) })
+    }
     if (req.method === 'GET' && url.pathname === '/admin/players') {
       const find = (q.get('q') ?? '').trim().toLowerCase().replace(/[%_]/g, '').slice(0, 24)
-      const rows = this.sql.exec("SELECT id, name, rating, played, won, ranked, seen FROM players WHERE ? = '' OR LOWER(name) LIKE ? OR id LIKE ? ORDER BY seen DESC LIMIT 200", find, `%${find}%`, `${find}%`).toArray()
+      const rows = this.sql.exec("SELECT id, name, rating, played, won, ranked, seen FROM players WHERE ? = '' OR LOWER(name) LIKE ? OR id LIKE ? ORDER BY seen DESC LIMIT ?", find, `%${find}%`, `${find}%`, q.has('all') ? 20000 : 200).toArray()
       // experience is the other half of a player's standing: someone from before it was kept is shown what their matches would have paid
       const xps = new Map(this.sql.exec('SELECT id, xp FROM progress').toArray().map(r => [r.id as string, r.xp as number]))
       return Response.json({ players: rows.map(p => { const xp = xps.get(p.id as string) ?? startXp(p.played as number, p.won as number); return { ...p, xp, level: levelOf(xp).level } }) })

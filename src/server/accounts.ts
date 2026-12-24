@@ -16,7 +16,7 @@ export class Accounts extends DurableObject<Env> {
     void ctx.blockConcurrencyWhile(async () => {
       // everything but saved progress is small and is held in memory; progress is read when it is asked for
       const stored: [string, unknown][] = []
-      for (const prefix of ['a:', 's:', 'b:', 'l:', 'm:', 'r:', 'settings', 'audit']) for (const pair of await ctx.storage.list({ prefix })) stored.push(pair)
+      for (const prefix of ['a:', 's:', 'b:', 'l:', 'm:', 'r:', 'settings', 'audit', 'logins']) for (const pair of await ctx.storage.list({ prefix })) stored.push(pair)
       this.book = new AccountBook({
         get: key => ctx.storage.get(key),
         put: (key, value) => { void ctx.storage.put(key, value) },
@@ -67,6 +67,8 @@ export class Accounts extends DurableObject<Env> {
       case 'ledger': return { ledger: this.book.ledger(arg.id ?? '') }
       case 'status': return { status: this.book.setStatus(by, arg.status, now) }
       case 'audit': return { audit: this.book.audit() }
+      case 'daily': return { daily: this.book.daily() }
+      case 'export': return { export: this.book.exportAll(by, now) }
       case 'names': return { names: this.book.names(arg.ids ?? []) }
       default: return { ok: false, why: 'no such action' }
     }
@@ -74,7 +76,7 @@ export class Accounts extends DurableObject<Env> {
 }
 
 /** what a moderator may ask of the accounts; everything else is an admin's */
-const MOD_OPS = new Set(['counts', 'list', 'ban', 'unban', 'bans', 'audit', 'names', 'ledger', 'mute', 'unmute', 'reports', 'settle'])
+const MOD_OPS = new Set(['counts', 'list', 'ban', 'unban', 'bans', 'audit', 'names', 'ledger', 'mute', 'unmute', 'reports', 'settle', 'daily'])
 
 export type AdminAnswer =
   | { counts: ReturnType<AccountBook['counts']>; status: Settings; me: string; role: Role }
@@ -86,4 +88,6 @@ export type AdminAnswer =
   | { ledger: BankLine[] }
   | { status: Settings }
   | { audit: AuditLine[] }
+  | { daily: ReturnType<AccountBook['daily']> }
+  | { export: ReturnType<AccountBook['exportAll']> }
   | { names: Record<string, string> }

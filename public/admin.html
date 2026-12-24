@@ -66,6 +66,19 @@
   dialog form { display: grid; gap: 12px; }
   dialog label { display: grid; gap: 4px; font-size: 13px; color: var(--soft); }
   dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
+  .charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+  .chart { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; position: relative; }
+  .chart h4 { margin: 0; font-size: 13px; font-weight: 500; color: var(--soft); }
+  .chart b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; margin: 2px 0 8px; }
+  .chart svg { display: block; width: 100%; height: 90px; overflow: visible; }
+  .chart .bar { fill: var(--amber); }
+  .chart .hit { fill: transparent; }
+  .chart .hit:hover + .bar, .chart .hit:focus + .bar { fill: #f6d08a; }
+  .chart line { stroke: var(--line); }
+  .chart text { fill: var(--soft); font-size: 10px; }
+  .chart .tip { position: absolute; top: 10px; inset-inline-end: 14px; color: var(--text); font-size: 13px; font-variant-numeric: tabular-nums; }
+  details.data { margin-top: 10px; color: var(--soft); }
+  details.data summary { cursor: pointer; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -155,13 +168,16 @@ const adm = (...args) => (staff === 'admin' ? btn(...args) : null)
 
 const TABS = {
   Overview: async () => {
-    const o = await api('overview')
+    const [o, { days }] = await Promise.all([api('overview'), api('daily')])
     $('who').textContent = 'Logged in as ' + o.me + (o.role === 'mod' ? ' (moderator)' : '')
     const tile = (n, label) => el('div', { className: 'tile' }, el('b', { textContent: n }), el('span', { textContent: label }))
     return [
       el('h3', { textContent: 'Right now' }), el('div', { className: 'tiles' }, tile(o.rooms.live, 'rooms in use'), tile(o.rooms.playing, 'matches under way'), tile(o.rooms.people, 'people in rooms'), tile(o.maps.reported, 'reported maps to look at'), tile(o.counts.reports, 'player reports to look at')),
       el('h3', { textContent: 'Accounts' }), el('div', { className: 'tiles' }, tile(o.counts.accounts, 'accounts'), tile(o.counts.activeWeek, 'logged in this week'), tile(o.counts.sessions, 'devices logged in'), tile(o.counts.disabled, 'switched off'), tile(o.counts.banned, 'bans'), tile(o.counts.muted, 'mutes'), tile(cash(o.counts.bank), 'held in all banks')),
       el('h3', { textContent: 'Players and matches' }), el('div', { className: 'tiles' }, tile(o.players.players, 'players on record, guests included'), tile(o.players.seenDay, 'played today'), tile(o.players.seenWeek, 'played this week'), tile(o.players.matchesDay, 'matches today'), tile(o.players.matchesWeek, 'matches this week'), tile(o.players.matches, 'matches on record')),
+      el('h3', { textContent: 'The last 30 days (days are in UTC)' }),
+      el('div', { className: 'charts' }, chart('Matches finished', days, 'matches'), chart('People who played', days, 'players'), chart('Logins', days, 'logins'), chart('New accounts', days, 'accounts')),
+      el('details', { className: 'data' }, el('summary', { textContent: 'The same figures as a table' }), table(['Day', '#Matches', '#People who played', '#Logins', '#New accounts'], [...days].reverse().map(d => el('tr', {}, td(d.day), td(String(d.matches), 'num'), td(String(d.players), 'num'), td(String(d.logins), 'num'), td(String(d.accounts), 'num'))), 'Nothing yet.')),
       el('h3', { textContent: 'Stored' }), el('div', { className: 'tiles' }, tile(o.maps.shared, 'shared maps'), tile(o.maps.replays, 'round replays'), tile(o.maps.matches, 'whole-match replays')),
       el('h3', { textContent: 'Running the game' }), el('p', { className: 'empty', textContent: (o.status.guests ? 'Guests may play. ' : 'Guests are shut out. ') + (o.status.rooms ? 'New rooms may be made. ' : 'New rooms are closed. ') + (o.status.closingAt ? 'Maintenance from ' + when(o.status.closingAt) + '. ' : '') + (o.status.notice ? 'Notice: ' + o.status.notice : 'No notice is shown.') }),
     ]
@@ -309,6 +325,30 @@ const TABS = {
       el('div', {}, el('button', { className: 'go', textContent: 'Save settings' })))]
   },
 
+  Export: async () => {
+    // a cell that a spreadsheet would run as a formula is made plain text
+    const cell = v => { let s = v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s }
+    const csv = (rows, cols) => [cols.join(','), ...rows.map(r => cols.map(c => cell(/^(at|created|lastLogin|savedAt|until|seen)$/.test(c) && r[c] ? new Date(r[c]).toISOString() : r[c])).join(','))].join('\r\n') + '\r\n'
+    const SETS = {
+      accounts: ['id', 'username', 'role', 'bank', 'disabled', 'banned', 'muted', 'sessions', 'created', 'lastLogin', 'savedAt'],
+      players: ['id', 'name', 'level', 'xp', 'rating', 'played', 'won', 'ranked', 'seen'],
+      bank: ['at', 'id', 'username', 'delta', 'bank', 'why'],
+      bans: ['id', 'username', 'why', 'by', 'at', 'until'], mutes: ['id', 'username', 'why', 'by', 'at', 'until'],
+      reports: ['n', 'at', 'room', 'by', 'byName', 'target', 'targetName', 'reason', 'chat', 'done'],
+      matches: ['n', 'at', 'mode', 'map', 'ranked', 'players'], audit: ['at', 'by', 'what'],
+    }
+    const NAMES = { accounts: 'Accounts', players: 'Players, guests included', bank: 'Bank history', bans: 'Bans', mutes: 'Mutes', reports: 'Reports', matches: 'Recent matches', audit: 'Log' }
+    let data = null
+    const get = async () => (data ??= await api('export'))
+    const stamp = () => new Date().toISOString().slice(0, 10)
+    const take = fn => async () => { try { fn(await get()) } catch (e) { say(e.message, true) } }
+    return [
+      el('p', { className: 'empty', style: 'padding:0 0 10px', textContent: 'Download what the game holds. Passwords are never part of it. Each time you export, it is written in the log.' }),
+      el('div', { className: 'tiles' }, Object.keys(SETS).map(k => el('div', { className: 'tile' }, el('span', { textContent: NAMES[k] }), el('div', { style: 'margin-top:8px' }, btn('CSV', take(d => download('shellfall-' + k + '-' + stamp() + '.csv', csv(d[k], SETS[k]), 'text/csv')), ''))))),
+      el('h3', { textContent: 'Everything in one file' }), el('div', {}, btn('Download JSON', take(d => download('shellfall-export-' + stamp() + '.json', JSON.stringify(d, null, 1), 'application/json')), 'go')),
+    ]
+  },
+
   Log: async () => {
     const { audit } = await api('audit')
     return [table(['When', 'Admin', 'What'], audit.map(a => el('tr', {}, td(when(a.at)), td(a.by), td(a.what, 'words'))), 'Nothing has been done yet.')]
@@ -340,7 +380,26 @@ async function drawMap(canvas, code) {
   g.putImageData(img, 0, 0)
 }
 
-const ADMIN_TABS = ['Settings']
+const SVG = 'http://www.w3.org/2000/svg'
+const svg = (tag, attrs = {}, ...kids) => { const e = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); e.append(...kids); return e }
+/** One measure over the days, as thin bars from a baseline at nought. The total is the headline; pointing at a bar gives its day. */
+function chart(title, days, key) {
+  const W = 300, H = 90, base = H - 14, top = Math.max(1, ...days.map(d => d[key])), step = W / days.length, wide = Math.max(2, step - 2)
+  const total = days.reduce((n, d) => n + d[key], 0), tip = el('span', { className: 'tip' })
+  const label = d => new Date(d.day + 'T00:00:00Z').toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' })
+  const bars = days.flatMap((d, i) => {
+    const h = d[key] ? Math.max(2, (d[key] / top) * (base - 6)) : 0, show = () => { tip.textContent = label(d) + ': ' + d[key] }
+    const hit = svg('rect', { class: 'hit', x: i * step, y: 0, width: step, height: H, tabindex: 0, 'aria-label': label(d) + ': ' + d[key] })
+    hit.onmouseenter = hit.onfocus = show; hit.onmouseleave = hit.onblur = () => { tip.textContent = '' }
+    // rounded at the data end only: the foot of a bar sits square on the baseline
+    const bar = svg('path', { class: 'bar', d: h ? `M${i * step + 1},${base} v${-(h - 2)} q0,-2 2,-2 h${wide - 4} q2,0 2,2 v${h - 2} z` : '' })
+    return [hit, bar]
+  })
+  const g = svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': title + ', ' + total + ' in 30 days' }, svg('line', { x1: 0, x2: W, y1: base + 0.5, y2: base + 0.5 }), ...bars,
+    svg('text', { x: 0, y: H - 2 }, label(days[0])), svg('text', { x: W, y: H - 2, 'text-anchor': 'end' }, label(days[days.length - 1])), svg('text', { x: 0, y: 8 }, 'most in a day: ' + Math.max(0, ...days.map(d => d[key]))))
+  return el('div', { className: 'chart' }, el('h4', { textContent: title }), el('b', { textContent: total.toLocaleString('en-US') }), tip, g)
+}
+const ADMIN_TABS = ['Settings', 'Export']
 const LASTS = { '1 hour': 1, '1 day': 24, '1 week': 168, '30 days': 720, 'until lifted': 0 }
 /** Asks how long and why, then bans or mutes. Gives true if it was done. */
 async function order(kind, id, name) {

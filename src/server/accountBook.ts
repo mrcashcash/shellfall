@@ -92,6 +92,8 @@ export class AccountBook {
   private status: Settings = { ...DEFAULT_SETTINGS }
   private log: AuditLine[] = []
   private ledgers = new Map<string, BankLine[]>()
+  /** how many times people logged in on each day (UTC), for the last 90 */
+  private logins: Record<string, number> = {}
   private muted = new Map<string, Mute>()
   private reports: Report[] = []
   /** wrong passwords, counted for each name tried from each network address: only in memory, and the same for names that do not exist */
@@ -108,6 +110,7 @@ export class AccountBook {
       else if (key.startsWith('l:')) this.ledgers.set(key.slice(2), value as BankLine[])
       else if (key === 'settings') this.status = { ...DEFAULT_SETTINGS, ...(value as Partial<Settings>) }
       else if (key === 'audit') this.log = value as AuditLine[]
+      else if (key === 'logins') this.logins = value as Record<string, number>
     }
   }
 
@@ -226,6 +229,10 @@ export class AccountBook {
     if (from) a.nets = [from, ...(a.nets ?? []).filter(n => n !== from)].slice(0, 5)
     a.lastLogin = now
     this.keep(a)
+    const today = new Date(now).toISOString().slice(0, 10), oldest = new Date(now - 90 * 86_400_000).toISOString().slice(0, 10)
+    this.logins[today] = (this.logins[today] ?? 0) + 1
+    for (const day of Object.keys(this.logins)) if (day < oldest) delete this.logins[day]
+    this.store.put('logins', this.logins)
     // sessions that have run out go, and an account that logs in on too many devices loses its oldest
     for (const [hash, s] of this.sessions) if (s.expires <= now) { this.sessions.delete(hash); this.store.delete(`s:${hash}`) }
     const mine = [...this.sessions].filter(([, s]) => s.account === a.id).sort((x, y) => x[1].expires - y[1].expires)
@@ -530,6 +537,9 @@ export class AccountBook {
     const text = (v: unknown, most: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, ' ').slice(0, most) : '')
     // one person can have only so many complaints waiting, so nobody fills the list alone
     if (this.reports.filter(k => !k.done && k.by === r.by).length >= 5) return
+    // a guest is whoever their browser says, so all guests together have one allowance, and a full list takes no more from them
+    const open = this.reports.filter(k => !k.done)
+    if (!this.accounts.has(r.by) && (open.filter(k => !this.accounts.has(k.by)).length >= 30 || open.length >= KEEP_REPORTS)) return
     const n = this.reports.reduce((most, k) => Math.max(most, k.n), 0) + 1
     const kept: Report = { n, at: now, room: text(r.room, 8), by: text(r.by, 16), byName: text(r.byName, 24), target: text(r.target, 16), targetName: text(r.targetName, 24), reason: text(r.reason, 200), chat: (Array.isArray(r.chat) ? r.chat : []).slice(-30).map(l => text(l, 260)) }
     this.reports.push(kept)
@@ -570,7 +580,7 @@ export class AccountBook {
 
   setStatus(by: Account, raw: unknown, now: number): Settings {
     const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof Settings, unknown>>
-    const moment = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : null)
+    const moment = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= now + 5 * 366 * 86_400_000 ? Math.round(v) : null)
     for (const key of ['noticeFrom', 'noticeUntil', 'closingAt'] as const) { const at = moment(r[key]); if (at !== null) this.status[key] = at }
     if (typeof r.cash === 'number' && CASH_CHOICES.includes(r.cash)) this.status.cash = r.cash
     const cap = money(r.bankCap)
@@ -585,6 +595,25 @@ export class AccountBook {
   }
 
   audit(): AuditLine[] { return [...this.log].reverse() }
+
+  /** Everything the book holds that an admin may take away as a file. Never a password, a session, or anything made from one. */
+  exportAll(by: Account, now: number) {
+    this.note(by.username, 'exported the data', now)
+    const name = (id: string) => this.accounts.get(id)?.username ?? ''
+    return {
+      at: now, settings: this.settings(), accounts: this.list(), bans: this.bans(now), mutes: this.mutes(now), reports: this.reportList(), audit: this.audit(),
+      bank: [...this.ledgers].flatMap(([id, lines]) => lines.map(l => ({ id, username: name(id), ...l }))).sort((a, b) => b.at - a.at),
+    }
+  }
+
+  /** For the panel's charts: logins and new accounts on each day (UTC) that had any. */
+  daily(): Record<string, { logins: number; accounts: number }> {
+    const out: Record<string, { logins: number; accounts: number }> = {}
+    const at = (day: string) => (out[day] ??= { logins: 0, accounts: 0 })
+    for (const [day, n] of Object.entries(this.logins)) at(day).logins = n
+    for (const a of this.accounts.values()) at(new Date(a.created).toISOString().slice(0, 10)).accounts++
+    return out
+  }
 
   counts(now: number): { accounts: number; admins: number; disabled: number; banned: number; muted: number; reports: number; sessions: number; bank: number; activeWeek: number } {
     const all = [...this.accounts.values()]

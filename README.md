@@ -39,11 +39,17 @@ Anyone can play as a guest, exactly as before: a guest's progress stays in their
 
 Accounts are made by an admin only; there is no sign-up. The admin panel is at `/admin`:
 
-- **Accounts**: create, reset a password, switch off, delete, change role, set the bank, log out everywhere, look at or wipe saved progress.
-- **Players**: everyone in the record books, guests included: set a rating, rename, erase records, ban.
-- **Rooms**, **Matches**, **Maps**: rooms in use (and closing one), recent results, shared and reported maps.
-- **Settings**: a notice for the first screen, guests on or off, new rooms on or off.
+- **Overview**: counts for right now, and the last 30 days as charts (matches, people who played, logins, new accounts).
+- **Accounts**: create one or many at once, reset a password, switch off, delete, change role, set the bank and read its history, log out everywhere, look at or wipe saved progress. A password an admin hands out is only a first one: its owner is asked to choose their own.
+- **Players**: everyone in the record books, guests included: level and experience, rating, rename, erase records, ban (for a time or until lifted) and mute (may play, may not chat).
+- **Rooms**: rooms in use: watch one, see who is in it, remove a player, send it a message, close it.
+- **Reports**: what players report from the chat box in a room, with the room's recent chat: ban, mute or dismiss.
+- **Matches**, **Maps**: recent results, shared and reported maps.
+- **Settings**: a notice for the first screen and when it shows, guests on or off, new rooms on or off, a time for maintenance to begin, the money a new room starts on, the most a bank can hold.
+- **Export**: accounts, players, bank history, bans, mutes, reports, matches and the log as CSV, or everything as one JSON file. Never passwords.
 - **Log**: what each admin did, and when.
+
+There are three roles. A **user** plays. A **moderator** sees everything and keeps order: bans, mutes, reports, rooms and maps. An **admin** also makes and changes accounts, sets money, levels, ratings and settings, and exports.
 
 The first admin is the built-in `admin` account. Its password is the secret `ADMIN_PASSWORD` (at least 24 characters), which always opens that account; the secret is never stored, so changing it takes effect at once:
 

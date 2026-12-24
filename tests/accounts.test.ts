@@ -260,6 +260,9 @@ describe('what an admin can do', () => {
     for (let i = 0; i < 9; i++) book.report({ ...r, reason: `more ${i}` }, now + 10 + i)
     expect(book.reportList().filter(k => !k.done)).toHaveLength(5)
     expect(reopen().reportList()).toHaveLength(6)
+    // and guests, who can be anyone they like, share one allowance between them
+    for (let i = 0; i < 40; i++) book.report({ ...r, by: i.toString(16).padStart(16, 'c'), reason: 'flood' }, now + 100 + i)
+    expect(book.reportList().filter(k => !k.done)).toHaveLength(30)
   })
   it('shows a notice only in its time, and stops new rooms when maintenance begins', async () => {
     book.setStatus(boss, { notice: 'Cup at six', noticeFrom: now + 1000, noticeUntil: now + 5000, closingAt: now + 3000 }, now)
@@ -267,6 +270,8 @@ describe('what an admin can do', () => {
     expect(book.getStatus(now + 2000)).toMatchObject({ notice: 'Cup at six', rooms: true })
     expect(book.getStatus(now + 3000)).toMatchObject({ notice: 'Cup at six', rooms: false })
     expect(book.getStatus(now + 5000).notice).toBe('')
+    // a moment no calendar holds is not taken
+    expect(book.setStatus(boss, { closingAt: 9e15 }, now).closingAt).toBe(now + 3000)
     book.setStatus(boss, { closingAt: 0 }, now)
     expect(book.getStatus(now + 9000)).toEqual({ notice: '', guests: true, rooms: true })
   })
@@ -279,6 +284,22 @@ describe('what an admin can do', () => {
     await book.change(boss, id, 'bank', 4800, now)
     book.pay([{ id, delta: 900 }], 'ROOMA', true, now)
     expect(book.list('dana')[0].bank).toBe(5000)
+  })
+  it('counts logins and new accounts by day for the charts', async () => {
+    const today = new Date(now).toISOString().slice(0, 10), before = book.daily()[today]
+    await book.create(boss, 'erin', 'pass-123', 'user', now)
+    await loggedIn('erin', 'pass-123')
+    expect(book.daily()[today]).toEqual({ logins: before.logins + 1, accounts: before.accounts + 1 })
+    expect(reopen().daily()[today].logins).toBe(before.logins + 1)
+  })
+  it('exports everything but the secrets, and says so in the log', async () => {
+    await book.create(boss, 'erin', 'pass-123', 'user', now)
+    await book.change(boss, book.list('erin')[0].id, 'bank', 700, now)
+    const out = book.exportAll(boss, now), text = JSON.stringify(out)
+    expect(out.accounts.map(a => a.username)).toContain('erin')
+    expect(out.bank[0]).toMatchObject({ username: 'erin', delta: 700, bank: 700 })
+    expect(text).not.toMatch(/"hash"|"salt"|"nets"|"session"/)
+    expect(book.audit()[0].what).toBe('exported the data')
   })
   it('lets a moderator keep order and nothing more', async () => {
     expect(await book.create(boss, 'mona', 'pass-123', 'mod', now)).toEqual({ ok: false, why: 'short' })
