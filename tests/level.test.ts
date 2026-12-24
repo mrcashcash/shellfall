@@ -38,3 +38,48 @@ describe('levels', () => {
     expect(levelOf(NaN)).toEqual({ level: 1, into: 0, need: 100 })
   })
 })
+
+import { gainsOf, metIn, startXp } from '../src/shared/level'
+import type { MatchResult } from '../src/shared/ranking'
+
+const A = 'a'.repeat(16), B = 'b'.repeat(16), C = 'c'.repeat(16)
+const pl = (id: string, place: number, score: number, kills = 0, bot = 0, finished = true) => ({ id, name: id.slice(0, 3), place, score, kills, bot, finished })
+const res = (players: ReturnType<typeof pl>[], mode = 'classic'): MatchResult => ({ at: 1, mode, map: 'hills', rounds: 3, ranked: false, players })
+
+describe('what a finished match gives each person', () => {
+  it('gives every person their share and bots nothing', () => {
+    expect(gainsOf(res([pl(A, 1, 300, 2), pl(B, 2, 0), pl('bot1', 3, 50, 0, 2)]))).toEqual([{ id: A, xp: 160 }, { id: B, xp: 40 }])
+  })
+  it('halves it for a person who met only bots', () => {
+    expect(gainsOf(res([pl(A, 1, 100, 1), pl('bot1', 2, 0, 0, 1)]))).toEqual([{ id: A, xp: 62 }])
+  })
+  it('gives nothing to someone who left before the end', () => {
+    expect(gainsOf(res([pl(A, 1, 300, 2, 0, false), pl(B, 2, 0)]))).toEqual([{ id: B, xp: 40 }])
+  })
+  it('gives nothing on the range, where there is nobody to beat', () => {
+    expect(gainsOf(res([pl(A, 1, 900)], 'range'))).toEqual([])
+  })
+  it('passes over an id that is not a player id, and does not count it as a person met', () => {
+    expect(gainsOf(res([pl('nope', 1, 300), pl(B, 2, 0)]))).toEqual([{ id: B, xp: 20 }])
+  })
+})
+
+describe('who met whom', () => {
+  it('lists each pair of people both ways, with the other one\'s name, and no bots', () => {
+    expect(metIn(res([pl(A, 1, 1), pl(B, 2, 0), pl('bot1', 3, 0, 0, 1)]))).toEqual([{ id: A, other: B, name: 'bbb' }, { id: B, other: A, name: 'aaa' }])
+  })
+  it('is empty for one person alone', () => {
+    expect(metIn(res([pl(A, 1, 1), pl('bot1', 2, 0, 0, 1)]))).toEqual([])
+  })
+  it('counts three people as six meetings', () => {
+    expect(metIn(res([pl(A, 1, 1), pl(B, 2, 0), pl(C, 3, 0)]))).toHaveLength(6)
+  })
+})
+
+describe('where someone with a record from before levels starts', () => {
+  it('is what their matches would have paid at the least', () => {
+    expect(startXp(10, 4)).toBe(640)
+    expect(startXp(0, 0)).toBe(0)
+    expect(startXp(NaN, -3)).toBe(0)
+  })
+})

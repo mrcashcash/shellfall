@@ -4,7 +4,8 @@ export const START_RATING = 1000
 const K = 32
 
 export interface Placed { id: string; place: number }
-export interface ResultPlayer extends Placed { name: string; score: number; bot: number; kills: number }
+/** `finished` is false for a person who had left by the end; absent in results written before it was kept, which count as finished */
+export interface ResultPlayer extends Placed { name: string; score: number; bot: number; kills: number; finished?: boolean }
 /** What a finished match leaves behind for the record books. */
 export interface MatchResult {
   at: number
@@ -24,7 +25,7 @@ export interface MatchResult {
 export function resultOf(m: Match, now: number): MatchResult | null {
   if (m.phase !== 'over') return null
   const sorted = [...m.players].sort((a, b) => b.score - a.score)
-  const players = sorted.map(p => ({ id: p.id, name: p.name, score: p.score, bot: p.bot ?? 0, kills: p.kills ?? 0, place: 1 + sorted.filter(q => q.score > p.score).length }))
+  const players = sorted.map(p => ({ id: p.id, name: p.name, score: p.score, bot: p.bot ?? 0, kills: p.kills ?? 0, finished: !!p.bot || p.connected !== false, place: 1 + sorted.filter(q => q.score > p.score).length }))
   const people = players.filter(p => !p.bot).length, mode = m.config.mode ?? 'classic'
   return {
     at: now, mode, map: m.config.custom ? 'custom' : m.config.map ?? 'hills', rounds: m.config.rounds,

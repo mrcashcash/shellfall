@@ -39,3 +39,29 @@ export function levelOf(xp: number): { level: number; into: number; need: number
   while (level < MAX_LEVEL && have >= total(level + 1)) level++
   return level === MAX_LEVEL ? { level, into: 0, need: 0 } : { level, into: have - total(level), need: 100 * level }
 }
+
+/** the shape of a player id: sixteen hex characters, for a guest and for an account alike */
+const PLAYER_ID = /^[0-9a-f]{16}$/
+interface Part { id: string; name: string; place: number; score: number; kills: number; bot: number; finished?: boolean }
+interface Finished { mode: string; players: readonly Part[] }
+const peopleOf = (r: Finished): Part[] => r.players.filter(p => !p.bot && PLAYER_ID.test(p.id))
+
+/** What a finished match gives each person in it. Nothing on the range; nothing to bots or to anyone who left early. */
+export function gainsOf(r: Finished): { id: string; xp: number }[] {
+  if (r.mode === 'range') return []
+  const people = peopleOf(r)
+  return people
+    .map(p => ({ id: p.id, xp: xpFor({ place: p.place, players: r.players.length, kills: p.kills, score: p.score, rivals: people.length > 1 ? 'people' : 'bots', finished: p.finished !== false }) }))
+    .filter(g => g.xp > 0)
+}
+
+/** Every pair of people who played together, both ways round, with the other one's name as it was in the match. */
+export function metIn(r: Finished): { id: string; other: string; name: string }[] {
+  const people = peopleOf(r)
+  return people.flatMap(p => people.filter(q => q.id !== p.id).map(q => ({ id: p.id, other: q.id, name: q.name })))
+}
+
+/** Where a player with a record from before levels were kept starts: what those matches would have paid at the least. */
+export function startXp(played: number, won: number): number {
+  return XP_FINISH * whole(played) + XP_WIN * Math.min(whole(played), whole(won))
+}
