@@ -34,10 +34,12 @@ export function applyResult(r: MatchResult, books: Record<string, Book>, timesTo
     if (me.bot) continue
     const b = bookOf(me.id), skill = after[me.id]
     const foes = seats.filter(s => s !== me && (me.team === undefined || s.team !== me.team))
-    const before = rankOf(b.skill, b.rated, b.tier)
+    // where they stood as the match began, time away already counted: a win is never charged for the absence
+    const before = rankOf(me.skill, b.rated, b.tier)
     out[me.id] = {
       skill, before, after: rankOf(skill, b.rated + 1, before.tier), delta: rankPoints(skill) - before.points,
-      win: me.place === 1 && !me.left && foes.some(s => !s.bot),
+      // a win for the tables: a person actually beaten, and not the same one for the fourth time today
+      win: me.place === 1 && !me.left && foes.some(s => !s.bot && (s.left || s.place > me.place) && timesToday(me.id, s.id) < 3),
       note: foes.some(s => timesToday(me.id, s.bot ? BOT : s.id) >= 3) ? 'repeat' : foes.some(s => s.left) ? 'left' : foes.some(s => s.bot) ? 'bots' : null,
     }
   }
@@ -58,6 +60,8 @@ export function soften(s: Skill): Skill {
 export interface LogRow { at: number; points: number; delta: number }
 export interface ProfileRank {
   rank: Rank
+  /** rated matches played */
+  rated: number
   sure: boolean
   /** the next division or tier up and how many points away it is; null at the top */
   next: { points: number; tier: TierId; division: 0 | 1 | 2 | 3 } | null
@@ -75,5 +79,5 @@ export function profileRank(row: { rating: number; rd: number; ranked: number; t
     const at = rank.division > 1 ? Math.ceil(TIERS[i].from + (4 - rank.division) * third) : up.from
     next = { points: Math.max(1, at - rank.points), tier: rank.division > 1 ? rank.tier : up.id, division: rank.division > 1 ? ((rank.division - 1) as 1 | 2) : TIERS[i + 2] ? 3 : 0 }
   }
-  return { rank, sure: row.rd <= SURE_RD, next, history: [...log].sort((a, b) => a.at - b.at) }
+  return { rank, rated: row.ranked, sure: row.rd <= SURE_RD, next, history: [...log].sort((a, b) => a.at - b.at) }
 }

@@ -79,7 +79,7 @@ const NOW = 1_800_000_000_000
 const change = (delta: number, more: Partial<{ at: number; note: string; moved: string }> = {}) => ({ at: NOW - 4000, points: 800 + delta, delta, note: '', moved: '', ...more })
 const standing = (left: number, games: number) => ({
   rank: { tier: 'captain', division: 2, points: 870, into: 3, span: 67, placed: left === 0, left },
-  sure: true, next: null, history: Array.from({ length: games }, (_, i) => ({ at: NOW - (games - i) * 1000 })),
+  sure: true, next: null, rated: games, history: Array.from({ length: games }, (_, i) => ({ at: NOW - (games - i) * 1000 })),
 } as unknown as ProfileRank)
 
 describe('the rank line on the results', () => {
@@ -106,6 +106,15 @@ describe('the rank line on the results', () => {
     expect(rankLine(null, standing(0, 9), NOW, true)).toBeNull()
     expect(rankLine(undefined, standing(0, 9), NOW, true)).toBeNull()
     expect(rankLine(change(18), undefined, NOW, true)).toBeNull()
+  })
+  it('goes by the matches rated, not by how much history is kept, to tell the end of placement', () => {
+    const veteran = { ...standing(0, 5), rated: 45 } as unknown as ProfileRank
+    expect(rankLine(change(30), veteran, NOW, true)?.headline.key).toBe('over.rank.gain')
+  })
+  it('does not call a match rated when someone brought their own money', () => {
+    const v = { players: [{ bot: 0 }, { bot: 0 }], config: { mode: 'classic' } }
+    expect(ratedView(v as never)).toBe(true)
+    expect(ratedView({ ...v, banked: true } as never)).toBe(false)
   })
   it('shows nothing for a change left over from an earlier match', () => {
     const TEN = 10 * 60_000

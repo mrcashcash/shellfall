@@ -223,6 +223,8 @@ export type Effect =
 
 export interface MatchView {
   code: string
+  /** someone began on more money than the room gives, so the match is not rated */
+  banked?: boolean
   /** tallies of those watching, best first; their own call this round; and whether a call can still be made */
   watchers?: { name: string; points: number }[]
   picked?: string
@@ -280,7 +282,7 @@ export function minesFor(m: Match, viewer?: string): Mine[] {
 
 export function publicView(m: Match, now: number, withTerrain: boolean, viewer?: string): MatchView {
   const v: MatchView = {
-    code: m.code, phase: m.phase, config: m.config, hostId: m.hostId,
+    code: m.code, phase: m.phase, config: m.config, hostId: m.hostId, ...(m.banked ? { banked: true } : {}),
     // what an account holds, and what it staked, are between it and the room: nobody is shown them
     players: m.players.some(p => p.bank !== undefined || p.stake !== undefined) ? m.players.map(({ bank: _bank, stake: _stake, ...p }) => p) : m.players, tanks: m.world?.tanks ?? [],
     wind: m.world?.wind ?? { x: 0, y: 0, z: 0 }, round: m.round, order: m.order, turn: currentPlayerId(m), turnEndsAt: m.turnEndsAt,

@@ -352,10 +352,27 @@ export class RoomCore {
   /** the aim a bot has shown but not yet fired; only in memory, so it is worked out again if lost */
   private planned: { turn: number; aim: Aim } | null = null
 
+  /**
+   * A match everyone walked out of still happened: it is written down as it stood, with those who left placed as
+   * leavers. Otherwise closing the tab would be a way to lose nothing.
+   */
+  private abandon(now: number): void {
+    const m = this.match
+    if (this.recorded || !['playing', 'resolving', 'shop'].includes(m.phase)) return
+    m.phase = 'over'
+    this.recorded = true
+    const result = resultOf(m, now)
+    if (!result) return
+    // nobody goes through in a tournament on a match nobody finished
+    const { tournament: _tournament, ...kept } = result
+    try { this.io.record?.({ ...kept, players: kept.players.map(p => ({ ...p, name: publicName(p.name) })) }) } catch { /* not recorded */ }
+  }
+
   /** The room's single timer went off. */
   alarm(now: number): void {
     if (this.emptySince !== null) {
       if (now >= this.emptySince + EMPTY_ROOM_MS) {
+        this.abandon(now)
         this.io.save(null)
         this.io.setAlarm(null)
       } else this.io.setAlarm(this.emptySince + EMPTY_ROOM_MS)

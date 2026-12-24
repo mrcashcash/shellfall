@@ -97,6 +97,36 @@ describe('the room reports a finished match once', () => {
   })
 })
 
+describe('a match everyone walked out of', () => {
+  it('is written down when the empty room is cleared, with those who left placed as leavers', () => {
+    const got: { ranked: boolean; players: { id: string; finished?: boolean; bot: number }[]; tournament?: unknown }[] = []
+    let now = T0, saved: unknown = 'untouched'
+    const io = { send: () => {}, broadcast: () => {}, setAlarm: () => {}, save: (s: unknown) => { saved = s }, record: (r: never) => { got.push(r) } }
+    const core = new RoomCore(io as never, { match: createMatch('ABCDE', 42), emptySince: now })
+    core.hello('a', 'Ann', now)
+    core.receive('a', JSON.stringify({ t: 'act', action: { a: 'addBot', skill: 1 } }), now)
+    core.receive('a', JSON.stringify({ t: 'act', action: { a: 'start' } }), now)
+    core.close('a', now)
+    core.alarm(now + 60_000)
+    expect(got.length).toBe(0)
+    now += 11 * 60_000
+    core.alarm(now)
+    expect(saved).toBeNull()
+    expect(got.length).toBe(1)
+    expect(got[0].ranked).toBe(true)
+    expect(got[0].players.find(p => p.id === 'a')!.finished).toBe(false)
+  })
+  it('writes nothing for a room that emptied in the lobby', () => {
+    const got: unknown[] = []
+    const io = { send: () => {}, broadcast: () => {}, setAlarm: () => {}, save: () => {}, record: (r: unknown) => { got.push(r) } }
+    const core = new RoomCore(io as never, { match: createMatch('ABCDE', 42), emptySince: T0 })
+    core.hello('a', 'Ann', T0)
+    core.close('a', T0)
+    core.alarm(T0 + 11 * 60_000)
+    expect(got.length).toBe(0)
+  })
+})
+
 describe('seasons', () => {
   it('turns over with the calendar month, in UTC', async () => {
     const { seasonOf } = await import('../src/shared/ranking')

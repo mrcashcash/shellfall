@@ -63,8 +63,8 @@ export interface RankLine {
 const FRESH = 10 * 60_000
 
 /** Whether the match just finished counts toward rank, as far as the browser can tell: the server has the last word. */
-export function ratedView(v: Pick<MatchView, 'players' | 'config'>): boolean {
-  return v.players.length >= 2 && v.players.some(p => !p.bot) && v.config.mode !== 'range' && !v.config.daily && v.config.campaign == null
+export function ratedView(v: Pick<MatchView, 'players' | 'config' | 'banked'>): boolean {
+  return !v.banked && v.players.length >= 2 && v.players.some(p => !p.bot) && v.config.mode !== 'range' && !v.config.daily && v.config.campaign == null
 }
 
 /**
@@ -76,7 +76,7 @@ export function rankLine(last: { at: number; delta: number; note: string; moved:
   const { rank } = standing
   const headline: RankLine['headline'] = !rank.placed ? { key: 'over.rank.placement', args: { n: PLACEMENT - rank.left, total: PLACEMENT } }
     // the fifth rated match is the one that ends placement
-    : standing.history.length === PLACEMENT ? { key: 'over.rank.placed', args: {} }
+    : standing.rated === PLACEMENT ? { key: 'over.rank.placed', args: {} }
     : last.delta > 0 ? { key: 'over.rank.gain', args: { n: last.delta } }
     : last.delta < 0 ? { key: 'over.rank.loss', args: { n: '−' + Math.abs(last.delta) } }
     : { key: 'over.rank.same', args: {} }

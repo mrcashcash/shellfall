@@ -28,7 +28,8 @@ describe('rating a finished match', () => {
   })
   it('reports the change in rank points, which is what the player sees', () => {
     const out = applyResult(result([seat('a', 1), seat('b', 2)]), { a: book(), b: book() }, never)
-    expect(out.a.delta).toBe(rankPoints(out.a.skill) - rankPoints({ r: 1000, rd: 100 }))
+    // measured from where they stood as the match began, a day's doubt included
+    expect(out.a.delta).toBe(rankPoints(out.a.skill) - out.a.before.points)
     expect(out.a.delta).toBeGreaterThan(0)
     expect(out.b.delta).toBeLessThan(0)
     expect(out.a.note).toBe(null)
@@ -38,6 +39,28 @@ describe('rating a finished match', () => {
     const back = applyResult(result([seat('a', 1), seat('b', 2)]), { a: book(1000, 60, T0 - 200 * DAY), b: book(1000, 60) }, never).a
     expect(back.skill.rd).toBeGreaterThan(fresh.skill.rd)
     expect(back.skill.r).toBeGreaterThan(fresh.skill.r)
+  })
+  it('never charges a win for the time someone was away', () => {
+    for (const days of [7, 200]) {
+      const out = applyResult(result([seat('a', 1), seat('b', 2)]), { a: book(1200, 60, T0 - days * DAY), b: book(1200, 60) }, never).a
+      expect(out.delta, `${days} days`).toBeGreaterThan(0)
+      expect(out.before.points).toBeLessThan(1080)
+    }
+    const bot = applyResult(result([seat('a', 1), seat('bot1', 2, { bot: 3 })]), { a: book(1200, 60, T0 - 200 * DAY) }, never).a
+    expect(bot.delta).toBeGreaterThan(0)
+  })
+  it('gives no table win for a draw, nor for beating the same person over and over', () => {
+    const books = { a: book(), b: book(), c: book(), d: book() }
+    const level = applyResult(result([seat('a', 1), seat('b', 1)]), books, never)
+    expect([level.a.win, level.b.win]).toEqual([false, false])
+    const sides = applyResult(result([seat('a', 1, { team: 0 }), seat('b', 1, { team: 1 })]), books, never)
+    expect(sides.a.win).toBe(false)
+    expect(applyResult(result([seat('a', 1), seat('b', 2)]), books, () => 2).a.win).toBe(true)
+    expect(applyResult(result([seat('a', 1), seat('b', 2)]), books, () => 3).a.win).toBe(false)
+    // someone new in the room still makes it a win
+    expect(applyResult(result([seat('a', 1), seat('b', 2), seat('c', 3)]), books, (_x, y) => (y === 'b' ? 5 : 0)).a.win).toBe(true)
+    // a person who walked out was beaten
+    expect(applyResult(result([seat('a', 1), seat('b', 1, { finished: false })]), books, never).a.win).toBe(true)
   })
   it('counts a pair that keeps meeting for less, and says so', () => {
     const books = { a: book(), b: book() }
@@ -111,6 +134,7 @@ describe('what a profile shows', () => {
     expect(p.history.map(h => h.at)).toEqual([1, 2, 3])
     expect(profileRank({ ...row, rd: 200 }, []).sure).toBe(false)
     expect(profileRank({ ...row, rd: 200 }, []).history).toEqual([])
+    expect(p.rated).toBe(12)
   })
   it('says how far it is to the next step up, and what that step is', () => {
     expect(profileRank(row, []).next).toEqual({ points: 54, tier: 'captain', division: 1 })
