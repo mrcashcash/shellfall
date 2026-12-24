@@ -447,6 +447,17 @@ const TABS = {
     ]
   },
 
+  Crashes: async () => {
+    const { errors } = await api('errors')
+    const details = e => { const box = el('dialog', { style: 'width:min(760px, calc(100vw - 32px))' }, el('h2', { textContent: e.msg }), el('pre', { textContent: [e.stack || 'No trace was sent.', '', 'Page: ' + (e.page || '-'), 'Browser: ' + (e.ua || '-'), 'Build: ' + (e.build || '-')].join('\n') }), el('div', { className: 'row', style: 'margin-top:12px' }, btn('Close', () => box.close(), ''))); box.onclose = () => box.remove(); document.body.append(box); box.showModal() }
+    const rows = errors.map(e => el('tr', {}, td(e.msg, 'words'), td(String(e.n), 'num'), td(ago(e.last)), td(when(e.first)), td(e.page || '-'), td(btn('Details', () => details(e)), 'acts')))
+    return [
+      el('p', { className: 'empty', style: 'padding:0 0 10px', textContent: 'Errors the game hit in players\' browsers, newest first. The same error is counted, not listed again. No player or room is recorded.' }),
+      errors.length ? el('div', { className: 'bar' }, adm('Clear the list', async () => { if (await sure('Clear every crash report?', 'Clear')) act('errors/clear', {}, 'Crash reports cleared.') }, '')) : null,
+      table(['What went wrong', '#Times', 'Last seen', 'First seen', 'Page', ''], rows, 'No crashes have been reported.'),
+    ]
+  },
+
   Log: async () => {
     const { audit } = await api('audit')
     return [table(['When', 'Admin', 'What'], audit.map(a => el('tr', {}, td(when(a.at)), td(a.by), td(a.what, 'words'))), 'Nothing has been done yet.')]
@@ -499,7 +510,7 @@ function chart(title, days, key) {
 }
 const ADMIN_TABS = ['Settings', 'Export']
 /** the sections, grouped by what they are about */
-const NAV = [['', ['Overview']], ['People', ['Accounts', 'Players', 'Reports']], ['The game', ['Rooms', 'Matches', 'Maps']], ['Running it', ['Settings', 'Export', 'Log']]]
+const NAV = [['', ['Overview']], ['People', ['Accounts', 'Players', 'Reports']], ['The game', ['Rooms', 'Matches', 'Maps']], ['Running it', ['Settings', 'Export', 'Crashes', 'Log']]]
 const LASTS = { '1 hour': 1, '1 day': 24, '1 week': 168, '30 days': 720, 'until lifted': 0 }
 /** Asks how long and why, then bans or mutes. Gives true if it was done. */
 async function order(kind, id, name) {
