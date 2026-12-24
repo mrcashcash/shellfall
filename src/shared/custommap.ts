@@ -71,7 +71,7 @@ export const MAPS_EACH = 5, MAPS_ALL = 2000
 /** a shared map is kept this long, so a store that fills up empties again by itself */
 export const MAP_LIFE_MS = 60 * 86_400_000
 /** how many lapsed maps one upload clears away */
-export const LAPSE_BATCH = 100
+export const LAPSE_BATCH = 40
 export interface SharedMap { code: string; owner: string; at: number; /** given by its maker when they chose to list it for everyone */ name?: string; likes?: number; reports?: number }
 
 /**
@@ -91,6 +91,9 @@ export function admitMap(index: readonly SharedMap[], owner: string, code: strin
 /** this many different people reporting a listed map takes it off the list until someone has looked */
 export const REPORTS_TO_HIDE = 3
 
+/** Reported off the list: by at least REPORTS_TO_HIDE people, and by at least half as many as like it, so a few cannot remove what many enjoy. */
+export const reportedAway = (m: SharedMap): boolean => (m.reports ?? 0) >= Math.max(REPORTS_TO_HIDE, Math.ceil((m.likes ?? 0) / 2))
+
 /** A name for a listed map: letters, digits and spaces of any language, single-spaced, at most 24 long. Null if nothing is left. */
 export function mapName(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
@@ -100,7 +103,7 @@ export function mapName(raw: unknown): string | null {
 
 /** The maps anyone may browse: listed by their makers and not reported away. Newest or best liked first. */
 export function publicMaps(index: readonly SharedMap[], sort: 'new' | 'liked', most = 30): { code: string; name: string; likes: number; at: number }[] {
-  return index.filter(m => m.name && (m.reports ?? 0) < REPORTS_TO_HIDE)
+  return index.filter(m => m.name && !reportedAway(m))
     .map(m => ({ code: m.code, name: m.name!, likes: m.likes ?? 0, at: m.at }))
     .sort((a, b) => (sort === 'liked' ? b.likes - a.likes || b.at - a.at : b.at - a.at)).slice(0, most)
 }

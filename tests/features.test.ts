@@ -1272,6 +1272,22 @@ describe('spectator predictions', () => {
     expect(list.find(k => k.name === 'Vic')!.points).toBe(0)
     expect(publicView(m, T0, false, 'w').picked ?? null).toBeNull()
   })
+  it('never tells the room who called what: only the watcher is told their own call', () => {
+    const m = watched()
+    apply(m, 'w', { a: 'pick', target: 'a', name: 'Wendy' }, T0)
+    const everyone = JSON.stringify(publicView(m, T0, false))
+    expect(everyone).not.toContain('"picks"')
+    expect(everyone).not.toContain('"w"')
+  })
+  it('makes room for a newcomer by dropping a watcher with no points and no call, so the list cannot be jammed', () => {
+    const m = watched()
+    for (let i = 0; i < 30; i++) apply(m, 'idle' + i, { a: 'pick', target: 'a', name: 'I' + i }, T0)
+    m.lastSurvivor = 'b'
+    settlePicks(m)
+    expect(reject(apply(m, 'fresh', { a: 'pick', target: 'a', name: 'Fresh' }, T0))).toBeNull()
+    expect(Object.keys(m.watchers!).length).toBe(30)
+    expect(m.watchers!.fresh).toBeTruthy()
+  })
   it('keeps the list of watchers short and their names clean', () => {
     const m = watched()
     for (let i = 0; i < 60; i++) apply(m, 'w' + i, { a: 'pick', target: 'a', name: 'N\u0000ame' + 'x'.repeat(50) }, T0)

@@ -211,6 +211,13 @@ describe('community maps', () => {
     expect(publicMaps(index, 'liked').map(m => m.code)).toEqual(['LISTED02', 'LISTED01'])
     expect(publicMaps(index, 'new')[0]).toEqual({ code: 'LISTED01', name: 'Twin peaks', likes: 2, at: 5 })
   })
+  it('needs more reports to hide a map that many people like', async () => {
+    const { publicMaps } = await import('../src/shared/custommap')
+    const loved = { owner: 'o', at: 1, code: 'LOVED001', name: 'Loved', likes: 20 }
+    expect(publicMaps([{ ...loved, reports: 3 }], 'new').length).toBe(1)
+    expect(publicMaps([{ ...loved, reports: 9 }], 'new').length).toBe(1)
+    expect(publicMaps([{ ...loved, reports: 10 }], 'new').length).toBe(0)
+  })
   it('counts one vote a person, however often they press', async () => {
     const { vote } = await import('../src/shared/custommap')
     const a = vote([], 'ann')

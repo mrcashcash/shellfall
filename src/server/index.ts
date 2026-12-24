@@ -48,6 +48,8 @@ export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url)
     const parts = url.pathname.split('/').filter(Boolean)
+    // nothing a browser sends here is large: the biggest is a drawn map, about 22 kB
+    if (req.method === 'POST' && Number(req.headers.get('content-length') ?? 0) > 64_000) return Response.json({ error: 'too large' }, { status: 413 })
 
     // quick match: the code of an open room with a seat, or of a new public room
     if (parts[0] === 'api' && parts[1] === 'quick' && req.method === 'POST') {
@@ -65,6 +67,8 @@ export default {
     }
     if (parts[0] === 'api' && parts[1] === 'rooms') {
       if (req.method === 'POST' && parts.length === 2) {
+        // every room is storage and a timer until it empties: an address gets a generous number an hour, not an endless one
+        if (!(await allowed(env, req, 'room', 90))) return Response.json({ error: 'too many, try later' }, { status: 429 })
         for (let attempt = 0; attempt < 5; attempt++) {
           const code = randomCode()
           const res = await room(env, code).fetch(`https://room/create?code=${code}`)
@@ -78,6 +82,16 @@ export default {
         const code = parts[2].toUpperCase()
         if (!CODE.test(code)) return Response.json({ exists: false })
         return room(env, code).fetch('https://room/exists')
+      }
+      // a player asks for the match they have just finished to be kept whole, for anyone with the link to watch.
+      // Who is asking is proved by their token, in the body and never in an address; the room knows them by its hash
+      if (req.method === 'POST' && parts.length === 4 && parts[3] === 'replay') {
+        const code = parts[2].toUpperCase()
+        const body = (await req.json().catch(() => null)) as { token?: unknown } | null
+        if (!body || typeof body.token !== 'string' || body.token.length < 16 || body.token.length > 64) return Response.json({ error: 'bad request' }, { status: 400 })
+        if (!CODE.test(code)) return Response.json({ error: 'no such room' }, { status: 404 })
+        if (!(await allowed(env, req, 'matchreplay', 20))) return Response.json({ error: 'too many, try later' }, { status: 429 })
+        return room(env, code).fetch(`https://room/keepmatch?who=${await playerId(body.token)}`, { method: 'POST' })
       }
       return new Response('not found', { status: 404 })
     }
@@ -114,8 +128,8 @@ export default {
         if (!body || typeof body.token !== 'string' || body.token.length < 16 || body.token.length > 64) return Response.json({ error: 'bad request' }, { status: 400 })
         if (!(await allowed(env, req, 'vote', 60))) return Response.json({ error: 'too many, try later' }, { status: 429 })
         // a browser can make itself a new key whenever it likes, so a vote is counted by the network it comes from: one a map per address
-        const voter = await playerId(`vote:${netKey(req.headers.get('cf-connecting-ip') ?? 'local')}`)
-        const res = await store.fetch(`https://replays/vote?code=${code}&kind=${parts[3]}&who=${voter}`, { method: 'POST' })
+        // The address goes to the store in the body and is never kept: the store keeps only a keyed scramble of it.
+        const res = await store.fetch(`https://replays/vote?code=${code}&kind=${parts[3]}`, { method: 'POST', body: netKey(req.headers.get('cf-connecting-ip') ?? 'local') })
         return res.ok ? res : Response.json({ error: 'no such map' }, { status: 404 })
       }
       if (req.method !== 'GET' || parts.length !== 3 || !REPLAY_CODE.test(code)) return Response.json({ error: 'no such map' }, { status: 404 })

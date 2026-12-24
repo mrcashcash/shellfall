@@ -136,6 +136,7 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
   // for those watching: call the round's winner before the first shot, for points that buy nothing
   const picks = h('div', { class: 'picks', hidden: true })
   let picksKey = ''
+  let myCall: { round: number; target: string } | null = null
   const el = h('div', { class: 'hud' }, watchNote, picks, h('div', { class: 'topbar' }, strip, banner, h('div', { class: 'topright' }, wind, corner)), h('div', { class: 'deck' }, gunner, rack), help, coach)
   let weaponKey = ''
   let lastSecond = -1
@@ -160,7 +161,9 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
       picks.hidden = !watching
       if (watching) {
         const alive = v.tanks.filter(k => k.alive && !k.decoy && !k.target && store.player(k.id))
-        const called = v.picks?.[store.you ?? ''] ?? v.picked
+        // my call comes in a message meant for me alone; later messages to everyone do not carry it, so it is remembered for the round
+        if (v.picked) myCall = { round: v.round, target: v.picked }
+        const called = myCall?.round === v.round ? myCall.target : undefined
         const key = JSON.stringify([v.round, v.pickOpen, called, alive.map(k => k.id), v.watchers])
         if (key !== picksKey) {
           picksKey = key

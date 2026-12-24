@@ -204,7 +204,6 @@ export interface MatchView {
   /** tallies of those watching, best first; their own call this round; and whether a call can still be made */
   watchers?: { name: string; points: number }[]
   picked?: string
-  picks?: Record<string, string>
   pickOpen?: boolean
   phase: Phase
   config: Config
@@ -267,8 +266,6 @@ export function publicView(m: Match, now: number, withTerrain: boolean, viewer?:
     // each watcher sees their own call only; the tallies are for all
     ...(m.watchers && Object.keys(m.watchers).length ? { watchers: Object.values(m.watchers).sort((a, b) => b.points - a.points) } : {}),
     ...(viewer && m.picks?.[viewer] ? { picked: m.picks[viewer] } : {}),
-    // state goes to everyone as one message, so the calls travel with it; nothing rides on them, so nothing is lost by their being seen
-    ...(m.picks && Object.keys(m.picks).length ? { picks: m.picks } : {}),
     pickOpen: m.phase === 'playing' && (m.turnsThisRound ?? 0) <= 1,
   }
   if (withTerrain && m.world) v.terrain = Array.from(m.world.terrain.h, h => Math.round(h * 100) / 100)
@@ -790,7 +787,12 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       if (!target || !playerOf(m, target.id)) return 'no such tank'
       const tallies = (m.watchers ??= {})
       if (!tallies[by]) {
-        if (Object.keys(tallies).length >= MAX_WATCHER_TALLIES) return 'the watcher list is full'
+        if (Object.keys(tallies).length >= MAX_WATCHER_TALLIES) {
+          // room is made by dropping someone with nothing to lose: no points, and no call this round
+          const idle = Object.keys(tallies).find(k => tallies[k].points === 0 && !m.picks?.[k])
+          if (!idle) return 'the watcher list is full'
+          delete tallies[idle]
+        }
         const name = (typeof action.name === 'string' ? action.name : '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 16) || 'Watcher'
         tallies[by] = { name, points: 0 }
       }

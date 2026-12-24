@@ -1,11 +1,14 @@
 import { DurableObject } from 'cloudflare:workers'
-import { MAX_REPLAY_CHARS, REPLAY_CODE, admitReplay } from '../shared/replay'
-import { admitMap, decodeMap, mapName, publicMaps, vote, type SharedMap } from '../shared/custommap'
+import { MAX_MATCH_REPLAYS, MAX_MATCH_REPLAY_CHARS, MAX_REPLAY_CHARS, REPLAY_CODE, admitReplay } from '../shared/replay'
+import { MAP_LIFE_MS, admitMap, decodeMap, mapName, publicMaps, vote, type SharedMap } from '../shared/custommap'
 import { hit, prune } from '../shared/limit'
 import type { Env } from './index'
 
 const ORDER = 'order'
 const key = (code: string) => `p:${code}`
+// whole matches: the same kind of code, their own list and their own keys
+const MATCH_ORDER = 'matchorder'
+const matchKey = (code: string) => `w:${code}`
 
 /**
  * The shots that ended rounds, kept under short codes so that anyone with a link can watch one. There is one of these.
@@ -42,15 +45,23 @@ export class Replays extends DurableObject<Env> {
       if (refused) return new Response('full', { status: 507 })
       // one transaction, so the index never names a map that is gone or forgets one that is still stored
       await this.ctx.storage.transaction(async txn => {
-        if (dropped.length) await txn.delete(dropped.slice(0, 40).flatMap(c => [`m:${c}`, `l:${c}`, `r:${c}`]))
+        // at most 41 maps go at once (see LAPSE_BATCH), three keys each: inside what one delete may take
+        if (dropped.length) await txn.delete(dropped.flatMap(c => [`m:${c}`, `l:${c}`, `r:${c}`]).slice(0, 128))
         await txn.put({ [`m:${code}`]: text, mapindex: index })
       })
       return new Response('ok')
     }
     // a like or a report on a listed map: one a person
     if (url.pathname === '/vote' && req.method === 'POST') {
-      const kind = url.searchParams.get('kind') === 'report' ? 'report' : 'like', who = url.searchParams.get('who') ?? ''
-      if (!/^[0-9a-f]{16}$/.test(who)) return new Response('who is voting?', { status: 400 })
+      const kind = url.searchParams.get('kind') === 'report' ? 'report' : 'like'
+      // A voter is their network address, scrambled with a secret only this store holds and with the map's code: the list cannot be
+      // turned back into addresses by trying them all, and the same person is a different entry on every map.
+      const net = (await req.text()).slice(0, 64)
+      if (!net) return new Response('who is voting?', { status: 400 })
+      let secret = await this.ctx.storage.get<string>('votesecret')
+      if (!secret) { secret = [...crypto.getRandomValues(new Uint8Array(32))].map(b => b.toString(16).padStart(2, '0')).join(''); await this.ctx.storage.put('votesecret', secret) }
+      const mac = await crypto.subtle.sign('HMAC', await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']), new TextEncoder().encode(`${code}:${net}`))
+      const who = [...new Uint8Array(mac)].slice(0, 12).map(b => b.toString(16).padStart(2, '0')).join('')
       const index = (await this.ctx.storage.get<SharedMap[]>('mapindex')) ?? []
       const map = index.find(m => m.code === code && m.name)
       if (!map) return new Response('no such map', { status: 404 })
@@ -64,7 +75,9 @@ export class Replays extends DurableObject<Env> {
       return Response.json({ likes: map.likes ?? 0 })
     }
     if (url.pathname === '/getmap' && req.method === 'GET') {
-      const text = await this.ctx.storage.get<string>(`m:${code}`)
+      // only a map still on the books is served: one that lapsed is gone even if a stray copy were left behind
+      const known = ((await this.ctx.storage.get<SharedMap[]>('mapindex')) ?? []).find(m => m.code === code)
+      const text = known && Date.now() - known.at <= MAP_LIFE_MS ? await this.ctx.storage.get<string>(`m:${code}`) : undefined
       return text ? Response.json({ data: text }, { headers: { 'cache-control': 'public, max-age=300' } }) : new Response('no such map', { status: 404 })
     }
 
@@ -78,8 +91,21 @@ export class Replays extends DurableObject<Env> {
       return new Response('ok')
     }
 
+    // a whole match, kept because a player in it asked: the newest few, the oldest making way
+    if (url.pathname === '/putmatch' && req.method === 'POST') {
+      const text = await req.text()
+      if (text.length === 0 || text.length > MAX_MATCH_REPLAY_CHARS) return new Response('too big', { status: 413 })
+      const { order, dropped } = admitReplay((await this.ctx.storage.get<string[]>(MATCH_ORDER)) ?? [], code, MAX_MATCH_REPLAYS)
+      await this.ctx.storage.transaction(async txn => {
+        if (dropped.length) await txn.delete(dropped.map(matchKey))
+        await txn.put({ [matchKey(code)]: text, [MATCH_ORDER]: order })
+      })
+      return new Response('ok')
+    }
+
     if (url.pathname === '/get' && req.method === 'GET') {
-      const text = await this.ctx.storage.get<string>(key(code))
+      // one address for both kinds: a round's last shot, or a whole match
+      const text = (await this.ctx.storage.get<string>(key(code))) ?? (await this.ctx.storage.get<string>(matchKey(code)))
       if (!text) return new Response('no such replay', { status: 404 })
       return new Response(text, { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=300' } })
     }

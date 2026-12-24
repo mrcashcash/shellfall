@@ -228,6 +228,12 @@ describe('room', () => {
     say('a', { t: 'chat', text: 'hello all', team: true })
     expect(sent.filter(s => s.msg.t === 'chat').map(s => s.to)).toEqual(['*'])
   })
+  it('passes a watcher\'s name through the public-name filter before it is shown to the room', () => {
+    twoInGame()
+    core.hello('w', 'Wendy', now)
+    say('w', { t: 'act', action: { a: 'pick', target: 'a', name: 'visit www.spam.example' } })
+    expect(Object.values(core.match.watchers ?? {}).map(k => k.name)).toEqual(['A player'])
+  })
   it('ignores junk, oversized messages and floods without throwing', () => {
     twoInGame()
     const before = JSON.stringify(core.match.players)

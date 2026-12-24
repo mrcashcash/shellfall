@@ -63,6 +63,8 @@ export interface Game {
   groundAt(clientX: number, clientY: number): { x: number; z: number } | null
   /** redraw a part of the ground that the editor changed */
   patch(p: Patch): void
+  /** a whole-match replay: how fast shots and their effects play. 1 is as played, 0 holds everything still */
+  setRate(rate: number): void
 }
 
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
@@ -406,6 +408,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       if (!game.canAct() || (store.myTank()?.fuel ?? 0) < 2) return
       link?.act({ a: 'drive', dx: Math.cos(game.aim.heading) * 2 * dir, dz: Math.sin(game.aim.heading) * 2 * dir })
     },
+    setRate(r) { rate = Number.isFinite(r) ? Math.max(0, Math.min(8, r)) : 1 },
     skip() {
       const p = play
       if (!p) return
@@ -583,6 +586,8 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     }
   }
   let skipped = false
+  /** 1 everywhere but in a whole-match replay, which can be sped up or held still */
+  let rate = 1
 
   function tankOf(id: string): Tank | undefined {
     return store.view?.tanks.find(t => t.id === id)
@@ -992,8 +997,8 @@ export function createGame(canvas: HTMLCanvasElement): Game {
 
   stage.onFrame((real, time) => {
     // the shot that settles a round plays its last moments slowly
-    if (slowLeft > 0) { slowLeft -= real; if (slowLeft <= 0) document.body.classList.remove('finale') }
-    const dt = real * (slowLeft > 0 ? 0.18 : play?.replay ? play.speed ?? 0.5 : 1)
+    if (slowLeft > 0 && rate > 0) { slowLeft -= real; if (slowLeft <= 0) document.body.classList.remove('finale') }
+    const dt = real * rate * (slowLeft > 0 ? 0.18 : play?.replay ? play.speed ?? 0.5 : 1)
     stepPlayback(dt)
     const shell = play?.flying[0]?.obj
     tracer.intensity = shell ? (stage.night() ? 420 : 90) : 0

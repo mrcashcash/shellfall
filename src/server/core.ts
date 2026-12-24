@@ -4,7 +4,7 @@ import { EMOTE_GAP_MS, MAX_CHAT, MAX_MSGS_PER_SEC, MAX_MSG_BYTES, isEmote, type 
 import { makeRng } from '../shared/rng'
 import { resultOf, type MatchResult } from '../shared/ranking'
 import { MAP_CHARS } from '../shared/custommap'
-import type { ReplayData } from '../shared/replay'
+import { RULES_VERSION, matchFingerprint, newRecording, packMatchReplay, record, runMatchReplay, type MatchReplay, type Recording, type ReplayData } from '../shared/replay'
 import { MAX_PLAYERS, WATER_LEVEL } from '../shared/constants'
 import type { Aim, Field, SimEvent, Struct, Tank } from '../shared/types'
 
@@ -17,7 +17,7 @@ export const BOT_QUICK_LEAD_MS = 350
 /** a bot swings its gun onto the target this long before it fires, so the shot can be seen coming */
 export const BOT_AIM_LEAD_MS = 900
 
-export interface Saved { match: Match; emptySince: number | null }
+export interface Saved { match: Match; emptySince: number | null; /** the match being played, written down so that it can be kept whole once it ends */ rec?: Recording | null; /** the code the finished match was kept under, if a player asked */ kept?: string | null }
 
 /** What the public list shows about an open room. */
 export interface Listing { code: string; host: string; players: number; seats: number; map: string; teams: boolean; /** connected people, bots left out */ people: number; mode: string; rounds: number; /** a host has changed the rules */ custom: boolean }
@@ -81,6 +81,29 @@ export function buildReplay(m: Match, before: Before, shot: Shot, now: number): 
 }
 
 /**
+ * A whole match in the form anyone may read: like the single shot above it carries no room code, people have stand-in ids
+ * (bots keep theirs: what a bot buys depends on it, and it names nobody) and names are the ones strangers may see.
+ * Nothing about who watched, who may sit, or seats held for people who left the lobby goes with it.
+ */
+export function buildMatchReplay(rec: Recording, m: Match): MatchReplay {
+  const alias = new Map(rec.setup.players.map((p, i) => [p.id, p.bot ? p.id : `p${i + 1}`]))
+  const as = (id: string): string => alias.get(id) ?? id
+  const setup = structuredClone(rec.setup)
+  for (const p of setup.players) { p.id = as(p.id); p.name = publicName(p.name) }
+  setup.hostId = as(setup.hostId)
+  // the scene picks the clear-weather sky from the first and last letters of the room code: these two give the same sky
+  const sky = (m.code.charCodeAt(0) + m.code.charCodeAt(m.code.length - 1)) % 4
+  setup.code = 'A' + (['B', 'C', 'D', 'E'].find(c => (65 + c.charCodeAt(0)) % 4 === sky) ?? 'B')
+  delete setup.held; delete setup.allow; delete setup.picks; delete setup.watchers
+  const steps = rec.steps.map(([by, action, at]): MatchReplay['steps'][number] =>
+    [as(by), action.a === 'join' || action.a === 'leave' || action.a === 'connected' ? { ...action, id: as(action.id) } : action, at - rec.at])
+  return { v: 2, kind: 'match', rules: RULES_VERSION, at: rec.at, setup, steps, check: matchFingerprint(m) }
+}
+
+/** Matches whose record may be shown to anyone: not one played for a public table or a cup, and not the one-player modes. */
+const keepable = (m: Match): boolean => !m.config.tournament && !m.config.daily && m.config.campaign == null && m.config.mode !== 'range'
+
+/**
  * Everything a room does, with no Workers APIs in it, so it can be tested with a fake clock.
  * The Durable Object in room.ts is a thin shell around this.
  */
@@ -100,6 +123,62 @@ export class RoomCore {
     // a room woken from storage with its match already over reported it before it slept
     this.recorded = saved.match.phase === 'over'
     this.emptySince = saved.emptySince
+    this.rec = saved.rec ?? null
+    this.kept = saved.kept ?? null
+  }
+
+  /** the match being played, as it is written down; null in the lobby, and in a room that woke without one */
+  private rec: Recording | null
+  private kept: string | null
+
+  /**
+   * The one way this room changes its match. From the moment a match starts until it is over, every action the rules
+   * accept is written down, so the whole match can be run again from how it began.
+   */
+  private apply(by: string, action: Action, now: number): Effect[] {
+    const m = this.match
+    const setup = m.phase === 'lobby' && action?.a === 'start' ? structuredClone(m) : null
+    const live = m.phase !== 'lobby' && m.phase !== 'over'
+    const fx = apply(m, by, action, now)
+    if (fx.some(e => e.e === 'reject')) return fx
+    // a record is a nicety: failing to keep one must never get in the way of the match
+    try {
+      if (setup) { this.rec = newRecording(setup, now); this.kept = null }
+      if ((setup || live) && this.rec) record(this.rec, by, action, now)
+    } catch { this.rec = null }
+    if (m.phase === 'lobby') { this.rec = null; this.kept = null }
+    return fx
+  }
+
+  /**
+   * A player asks for the finished match to be kept where anyone can watch it. Gives the text to store, or the code it
+   * is already stored under, or why not. Before it is offered the record is run through the rules once: a record that
+   * does not give this match back is not kept.
+   */
+  matchReplayText(id: string): { text: string } | { code: string } | { error: string } {
+    const m = this.match
+    if (m.phase !== 'over') return { error: 'the match is not over' }
+    if (!m.players.some(p => p.id === id && !p.bot)) return { error: 'only for players in the match' }
+    if (this.kept) return { code: this.kept }
+    let text: string | null = null
+    try {
+      if (this.rec && !this.rec.full && keepable(m)) {
+        const replay = buildMatchReplay(this.rec, m)
+        if (runMatchReplay(replay).ok) text = packMatchReplay(replay)
+      }
+    } catch { /* not kept */ }
+    return text ? { text } : { error: 'this match cannot be kept' }
+  }
+
+  /** The match has been stored under this code: whoever asks next is given the same one. */
+  matchKept(code: string): void {
+    if (this.match.phase !== 'over') return
+    this.kept = code
+    this.io.save(this.saved())
+  }
+
+  private saved(): Saved {
+    return { match: this.match, emptySince: this.emptySince, ...(this.rec ? { rec: this.rec } : {}), ...(this.kept ? { kept: this.kept } : {}) }
   }
 
   static parseHello(raw: unknown): { token: string; name: string } | null {
@@ -110,13 +189,13 @@ export class RoomCore {
 
   /** A socket has identified itself. Unknown ids join in the lobby, or just watch once the match is on. */
   hello(id: string, name: string, now: number): void {
-    const fx = apply(this.match, SYSTEM, { a: 'join', id, name }, now)
+    const fx = this.apply(SYSTEM, { a: 'join', id, name }, now)
     this.emptySince = null
     this.io.send(id, { t: 'welcome', you: id, view: publicView(this.match, now, true, id) })
     this.dispatch(fx.filter(e => e.e !== 'reject'), now)
     // a tournament duel begins the moment both players are in the room
     const m = this.match
-    if (m.config.tournament && m.phase === 'lobby' && m.players.length === 2) this.dispatch(apply(m, SYSTEM, { a: 'start' }, now).filter(e => e.e !== 'reject'), now)
+    if (m.config.tournament && m.phase === 'lobby' && m.players.length === 2) this.dispatch(this.apply(SYSTEM, { a: 'start' }, now).filter(e => e.e !== 'reject'), now)
     this.settle(now, true)
   }
 
@@ -124,7 +203,7 @@ export class RoomCore {
   close(id: string, now: number): void {
     this.rate.delete(id)
     if (!this.match.players.some(p => p.id === id)) return
-    this.dispatch(apply(this.match, SYSTEM, { a: 'connected', id, on: false }, now), now)
+    this.dispatch(this.apply(SYSTEM, { a: 'connected', id, on: false }, now), now)
     this.settle(now, true)
   }
 
@@ -155,8 +234,13 @@ export class RoomCore {
       return this.io.broadcast({ t: 'emote', from: id, emote: msg.emote })
     }
     if (msg.t === 'act') {
-      const fx = this.act(id, msg.action as Action, now)
+      // a watcher's name is shown to the whole room, so it goes through the same filter as a host's on the public list
+      const action = msg.action as Action
+      if (action && action.a === 'pick' && typeof action.name === 'string') action.name = publicName(action.name.slice(0, 40))
+      const fx = this.act(id, action, now)
       this.dispatch(fx, now)
+      // a call is between the watcher and the server: they alone are told it was taken, after the news that goes to everyone
+      if (action?.a === 'pick' && !fx.some(e => e.e === 'reject')) this.io.send(id, { t: 'state', view: publicView(this.match, now, false, id) })
       this.settle(now, fx.some(e => e.e !== 'reject' && e.e !== 'aim'))
     }
   }
@@ -168,7 +252,7 @@ export class RoomCore {
   private act(by: string, action: Action, now: number): Effect[] {
     this.replay = null
     const before = this.io.keepReplay && action && action.a === 'fire' ? snapshot(this.match) : null
-    const fx = apply(this.match, by, action, now)
+    const fx = this.apply(by, action, now)
     const shot = before && fx.find((e): e is Shot => e.e === 'shot' && !!e.final)
     if (before && shot) {
       // a replay is a nicety: failing to keep one must never get in the way of the match
@@ -199,16 +283,16 @@ export class RoomCore {
       const aim = this.planned?.turn === m.turnEndsAt ? this.planned.aim : botAim(m, bot, makeRng((m.rngState ^ now) >>> 0))
       this.planned = null
       fx = this.act(bot, { a: 'fire', aim }, now)
-      if (fx.some(e => e.e === 'reject')) fx = apply(m, SYSTEM, { a: 'timeout' }, now)
+      if (fx.some(e => e.e === 'reject')) fx = this.apply(SYSTEM, { a: 'timeout' }, now)
     } else if (bot && now >= this.botAt() - this.botLead() && now < m.turnEndsAt && this.planned?.turn !== m.turnEndsAt) {
       // gear first: it can change where the bot stands and what wind it shoots in
       const gear = botGear(m, bot, makeRng((m.rngState ^ (now + 7)) >>> 0))
-      const used: Effect[] = gear ? apply(m, bot, gear, now).filter(e => e.e !== 'reject') : []
+      const used: Effect[] = gear ? this.apply(bot, gear, now).filter(e => e.e !== 'reject') : []
       // then a few steps uphill if the water is close
       for (let i = 0; i < 6 && this.botToMove() === bot; i++) {
         const step = botDrive(m, bot)
         if (!step) break
-        const moved = apply(m, bot, step, now)
+        const moved = this.apply(bot, step, now)
         if (moved.some(e => e.e === 'reject')) break
         used.push(...moved)
       }
@@ -216,10 +300,10 @@ export class RoomCore {
       else {
         const aim = botAim(m, bot, makeRng((m.rngState ^ now) >>> 0))
         this.planned = { turn: m.turnEndsAt, aim }
-        fx = [...used, ...apply(m, bot, { a: 'aim', aim }, now)]
+        fx = [...used, ...this.apply(bot, { a: 'aim', aim }, now)]
       }
     } else if (this.timed() && now >= m.turnEndsAt) {
-      fx = apply(m, SYSTEM, { a: 'timeout' }, now)
+      fx = this.apply(SYSTEM, { a: 'timeout' }, now)
     }
     this.dispatch(fx, now)
     this.settle(now, fx.length > 0)
@@ -295,7 +379,7 @@ export class RoomCore {
     if (key !== this.lastListing) { this.lastListing = key; this.io.list?.(entry) }
     if (anyone) this.emptySince = null
     else if (this.emptySince === null) this.emptySince = now
-    if (changed) this.io.save({ match: this.match, emptySince: this.emptySince })
+    if (changed) this.io.save(this.saved())
     if (this.emptySince !== null) return this.io.setAlarm(this.emptySince + EMPTY_ROOM_MS)
     if (!this.timed()) return this.io.setAlarm(null)
     const aimed = this.planned?.turn === this.match.turnEndsAt

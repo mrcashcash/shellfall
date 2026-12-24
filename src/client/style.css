@@ -562,3 +562,14 @@ body.killcam::before, body.killcam::after { height: 11vh; }
 body.killcam .hud { opacity: 0; }
 #ui > .killcam-bar { position: absolute; left: 50%; bottom: calc(11vh + 18px); transform: translateX(-50%); width: max-content; max-width: 92vw; padding-block: 8px; padding-inline: 18px 10px; display: flex; align-items: center; gap: 14px; background: var(--glass); border: 1px solid var(--line); border-radius: 14px; backdrop-filter: blur(10px); pointer-events: auto; z-index: 5; }
 .killcam-bar p { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+
+/* ---------- whole-match replays ---------- */
+.match-link { align-self: flex-start; color: inherit; text-underline-offset: 3px; padding: 9px 4px; }
+.replay-bar.match { gap: 8px; }
+.match-scores { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; font-size: 14px; }
+.match-scores li { display: flex; align-items: center; gap: 6px; }
+.match-scores .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.match-controls { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px; }
+.match-speeds { display: inline-flex; gap: 4px; }
+.match-controls button[aria-pressed='true'] { background: var(--amber); color: #1a1410; border-color: transparent; }
+.match-controls select { font: inherit; padding: 8px 10px; border-radius: 10px; background: rgba(0, 0, 0, 0.35); color: inherit; border: 1px solid var(--line); }

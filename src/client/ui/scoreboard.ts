@@ -3,7 +3,7 @@ import type { Player } from '../../shared/types'
 import { css, h } from '../dom'
 import { nm, t, td } from '../i18n'
 import type { Link } from '../net'
-import { replayLinkButton } from '../replayPage'
+import { matchCanBeKept, matchShareButton, replayLinkButton } from '../replayPage'
 import { store } from '../store'
 
 /** The end of a match: a podium for the top three, then what every player did. */
@@ -60,6 +60,8 @@ export function overScreen(link: Link, leave: () => void, playLevel?: (level: nu
       ? h('button', { type: 'button', class: 'primary big', onclick: () => link.act({ a: 'rematch' }) }, t('over.again'))
       : h('p', { class: 'note' }, t('over.hostCan')),
     replayLinkButton(),
+    // only someone who played may ask for the whole match to be kept
+    store.me() && matchCanBeKept(v.config) && matchShareButton(v.code),
     h('button', { type: 'button', class: 'link', onclick: leave }, t('leave.room')),
   )
 }

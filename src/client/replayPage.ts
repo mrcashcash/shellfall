@@ -1,12 +1,14 @@
 import { GRID } from '../shared/constants'
 import type { MatchView } from '../shared/match'
 import type { ServerMsg } from '../shared/protocol'
-import { REPLAY_CODE, type ReplayData } from '../shared/replay'
+import { REPLAY_CODE, isMatchReplay, type MatchReplay, type ReplayData } from '../shared/replay'
 import type { Player } from '../shared/types'
 import { WEAPONS } from '../shared/weapons'
 import { h } from './dom'
 import { nm, t } from './i18n'
 import type { Game } from './game'
+import { startMatchReplay } from './matchReplay'
+import { token } from './net'
 import { store } from './store'
 
 /** The replay code in an address like /replay/ABCD2345, if that is what this page was opened on. */
@@ -21,6 +23,8 @@ let lastCode: string | null = null
 
 /** Watches the room's messages for the code of the shot that ended the round; a new round or a new room forgets it. */
 export function noteReplay(m: ServerMsg): void {
+  // a kept match is this match's: a new one, or another room, starts without
+  if (m.t === 'welcome' || (m.t === 'state' && m.view.phase !== 'over')) kept = null
   if (m.t === 'welcome' || (m.t === 'state' && m.view.terrain)) lastCode = null
   else if (m.t === 'fx' && m.effect.e === 'shot' && m.effect.final) lastCode = m.replay ?? null
 }
@@ -42,6 +46,46 @@ export function replayLinkButton(): HTMLElement | null {
       }
     },
   }, t('replay.copy'))
+  return button
+}
+
+// ---------- in a room: keeping the whole match that has just ended ----------
+
+/** the link to the finished match once it has been kept, so the results screen can be drawn again without asking twice */
+let kept: { room: string; url: string; copied: boolean } | null = null
+
+/** True for matches the server will keep whole: not one played for a public table or a cup, and not the one-player modes. */
+export const matchCanBeKept = (c: MatchView['config']): boolean => !c.tournament && !c.daily && c.campaign == null && c.mode !== 'range'
+
+/**
+ * "Share the whole match": asks the server to keep the match that has just ended, then shows the link to it and copies it.
+ * The player's token goes in the body of the request, as everywhere else.
+ */
+export function matchShareButton(room: string): HTMLElement {
+  const linkTo = (k: { url: string; copied: boolean }) => h('a', { class: 'match-link', href: k.url, target: '_blank', rel: 'noopener' }, t(k.copied ? 'match.copied' : 'match.link'))
+  if (kept?.room === room) return linkTo(kept)
+  const button = h('button', {
+    type: 'button', class: 'replay-link',
+    onclick: async () => {
+      button.disabled = true
+      button.textContent = t('match.saving')
+      try {
+        const res = await fetch(`/api/rooms/${room}/replay`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: token() }) })
+        if (res.status === 429) { button.textContent = t('match.slow'); return }
+        const got = (await res.json()) as { code?: unknown }
+        if (!res.ok || typeof got.code !== 'string' || !REPLAY_CODE.test(got.code)) throw new Error('not kept')
+        const url = `${location.origin}/replay/${got.code}`
+        let copied = false
+        // no clipboard here (an old browser, or the page is not allowed): the link is shown either way
+        try { await navigator.clipboard.writeText(url); copied = true } catch { /* shown, not copied */ }
+        kept = { room, url, copied }
+        button.replaceWith(linkTo(kept))
+      } catch {
+        button.disabled = false
+        button.textContent = t('match.failed')
+      }
+    },
+  }, t('match.share'))
   return button
 }
 
@@ -71,13 +115,16 @@ export async function startReplay(game: Game, ui: HTMLElement, code: string): Pr
   document.body.dataset.phase = 'replay'
   const line = h('p', { role: 'status' }, t('replay.loading'))
   const again = h('button', { type: 'button', class: 'primary', disabled: true }, t('replay.again'))
-  ui.append(h('div', { class: 'replay-bar' }, line, h('div', { class: 'replay-buttons' }, again, h('a', { href: '/' }, t('replay.back')))))
+  const bar = h('div', { class: 'replay-bar' }, line, h('div', { class: 'replay-buttons' }, again, h('a', { href: '/' }, t('replay.back'))))
+  ui.append(bar)
 
   let data: ReplayData
   try {
     const res = await fetch(`/api/replay/${code}`)
     if (res.status === 404) { line.textContent = t('replay.gone'); return }
     const got: unknown = await res.json()
+    // the same address serves a whole match: that is played by running the rules again
+    if (res.ok && isMatchReplay(got)) return startMatchReplay(game, bar, line, again, got as MatchReplay)
     if (!res.ok || !looksRight(got)) throw new Error('bad replay')
     data = got
   } catch {

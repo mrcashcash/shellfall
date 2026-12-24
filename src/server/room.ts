@@ -20,6 +20,8 @@ const KEY = 'room'
 export class Room extends DurableObject<Env> {
   private core: RoomCore | null = null
   private writes: Promise<unknown>[] = []
+  /** a whole match on its way to being stored */
+  private keeping: Promise<string | null> | null = null
 
   /** Rebuilds the in-memory room after a cold start or hibernation. Returns null if the room does not exist. */
   private async load(): Promise<RoomCore | null> {
@@ -128,6 +130,25 @@ export class Room extends DurableObject<Env> {
       return Response.json({ phase: core.match.phase, here: core.match.players.filter(p => p.connected && !p.bot).map(p => p.id) })
     }
     if (url.pathname === '/exists') return Response.json({ exists: !!(await this.ctx.storage.get(KEY)) })
+    // a player asks for the match that has just ended to be kept whole. `who` is their id as the room knows it, worked out by the Worker from their token
+    if (url.pathname === '/keepmatch' && req.method === 'POST') {
+      const core = await this.load()
+      if (!core) return Response.json({ error: 'no such room' }, { status: 404 })
+      const got = core.matchReplayText(url.searchParams.get('who') ?? '')
+      if ('error' in got) return Response.json(got, { status: got.error === 'only for players in the match' ? 403 : 409 })
+      if ('code' in got) return Response.json(got)
+      // two players pressing at once share one keeping, and so one code
+      this.keeping ??= (async () => {
+        const code = randomReplayCode()
+        const res = await this.env.REPLAYS.get(this.env.REPLAYS.idFromName('main')).fetch(`https://replays/putmatch?code=${code}`, { method: 'POST', body: got.text }).catch(() => null)
+        if (!res?.ok) return null
+        core.matchKept(code)
+        await this.flush()
+        return code
+      })().finally(() => { this.keeping = null })
+      const code = await this.keeping
+      return code ? Response.json({ code }) : Response.json({ error: 'could not keep the match' }, { status: 503 })
+    }
 
     if (req.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return new Response('expected a websocket', { status: 426 })
     if (!(await this.load())) return new Response('no such room', { status: 404 })
