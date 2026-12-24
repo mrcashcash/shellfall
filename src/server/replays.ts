@@ -42,6 +42,20 @@ export class Replays extends DurableObject<Env> {
       if (this.hits.size > 4000) prune(this.hits, Date.now(), 3600_000, 3000)
       return new Response(r.ok ? 'ok' : 'slow down', { status: r.ok ? 200 : 429 })
     }
+    // its codes come in the body, so it stands before the check on the code in the address
+    // a kept match is taken away again: a player in it asked for their records to be erased
+    if (url.pathname === '/dropmatch' && req.method === 'POST') {
+      // all of them at once, or none: the caller keeps its list until this says ok
+      const gone = new Set(((await req.json().catch(() => [])) as unknown[]).filter((c): c is string => typeof c === 'string' && REPLAY_CODE.test(c)))
+      await this.ctx.storage.transaction(async txn => {
+        const order = (await txn.get<string[]>(MATCH_ORDER)) ?? []
+        const keys = [...gone].map(matchKey)
+        for (let i = 0; i < keys.length; i += 128) await txn.delete(keys.slice(i, i + 128))
+        if (order.some(c => gone.has(c))) await txn.put(MATCH_ORDER, order.filter(c => !gone.has(c)))
+      })
+      return new Response('ok')
+    }
+
     if (!REPLAY_CODE.test(code)) return new Response('no such replay', { status: 404 })
 
     // drawn maps shared by code live here too, in their own list
@@ -122,19 +136,6 @@ export class Replays extends DurableObject<Env> {
       await this.ctx.storage.transaction(async txn => {
         if (dropped.length) await txn.delete(dropped.map(matchKey))
         await txn.put({ [matchKey(code)]: text, [MATCH_ORDER]: order })
-      })
-      return new Response('ok')
-    }
-
-    // a kept match is taken away again: a player in it asked for their records to be erased
-    if (url.pathname === '/dropmatch' && req.method === 'POST') {
-      // all of them at once, or none: the caller keeps its list until this says ok
-      const gone = new Set(((await req.json().catch(() => [])) as unknown[]).filter((c): c is string => typeof c === 'string'))
-      await this.ctx.storage.transaction(async txn => {
-        const order = (await txn.get<string[]>(MATCH_ORDER)) ?? []
-        const keys = [...gone].map(matchKey)
-        for (let i = 0; i < keys.length; i += 128) await txn.delete(keys.slice(i, i + 128))
-        if (order.some(c => gone.has(c))) await txn.put(MATCH_ORDER, order.filter(c => !gone.has(c)))
       })
       return new Response('ok')
     }
