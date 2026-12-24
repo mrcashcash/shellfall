@@ -128,10 +128,13 @@ export class Replays extends DurableObject<Env> {
 
     // a kept match is taken away again: a player in it asked for their records to be erased
     if (url.pathname === '/dropmatch' && req.method === 'POST') {
-      const order = (await this.ctx.storage.get<string[]>(MATCH_ORDER)) ?? []
+      // all of them at once, or none: the caller keeps its list until this says ok
+      const gone = new Set(((await req.json().catch(() => [])) as unknown[]).filter((c): c is string => typeof c === 'string'))
       await this.ctx.storage.transaction(async txn => {
-        await txn.delete(matchKey(code))
-        if (order.includes(code)) await txn.put(MATCH_ORDER, order.filter(c => c !== code))
+        const order = (await txn.get<string[]>(MATCH_ORDER)) ?? []
+        const keys = [...gone].map(matchKey)
+        for (let i = 0; i < keys.length; i += 128) await txn.delete(keys.slice(i, i + 128))
+        if (order.some(c => gone.has(c))) await txn.put(MATCH_ORDER, order.filter(c => !gone.has(c)))
       })
       return new Response('ok')
     }

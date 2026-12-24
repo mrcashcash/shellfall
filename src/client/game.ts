@@ -963,7 +963,8 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         }
       }))
       // hull that came back since the last look: field repairs or a repair kit
-      for (const { id, gain } of hulls.see(v.round, v.tanks)) {
+      // told apart by the ground, not the round number: the shop already carries the next round's number with this round's damage
+      for (const { id, gain } of hulls.see(store.terrainRev, v.tanks)) {
         const at = v.tanks.find(k => k.id === id)!.pos
         if (!play) fx.number({ x: at.x, y: at.y + 1, z: at.z }, `+${gain}`, '#7df0c4')
       }

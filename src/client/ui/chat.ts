@@ -47,8 +47,11 @@ export function createChat(): Chat {
   const teamRow = h('label', { class: 'team-only', hidden: true }, teamOnly, t('chat.teamOnly'))
   const send: HTMLButtonElement = h('button', { type: 'submit', disabled: true }, t('chat.send'))
   input.addEventListener('input', () => { send.disabled = !input.value.trim() })
+  // the key that opens the chat is the player's to choose, so the words that name it follow the choice
+  const hint = h('small', null, t('chat.hint', { key: keys.label('chat') })), chatKbd = h('kbd', null, keys.label('chat'))
+  window.addEventListener('shellfall:keys', () => { hint.textContent = t('chat.hint', { key: keys.label('chat') }); chatKbd.textContent = keys.label('chat') })
   const box = h('div', { class: 'chatbox', hidden: true, role: 'dialog', 'aria-label': t('chat.title') },
-    h('header', null, h('strong', null, t('chat.title')), h('small', null, t('chat.hint')),
+    h('header', null, h('strong', null, t('chat.title')), hint,
       h('button', { type: 'button', 'aria-label': t('chat.close'), title: t('chat.close'), onclick: () => show(false) }, '×')),
     log, say,
     h('form', {
@@ -65,7 +68,7 @@ export function createChat(): Chat {
   const icon = h('span', { class: 'icon' })
   icon.innerHTML = BUBBLE
   const toggle: HTMLButtonElement = h('button', { type: 'button', class: 'chat-toggle', 'aria-expanded': 'false', 'aria-label': t('chat.toggle.label'), onclick: () => show(true) },
-    icon.firstElementChild!, t('chat.toggle'), h('kbd', null, keys.label('chat')), badge)
+    icon.firstElementChild!, t('chat.toggle'), chatKbd, badge)
   const el = h('div', { class: 'chat' }, box, toggle)
 
   function show(open: boolean): void {

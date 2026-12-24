@@ -250,8 +250,12 @@ async function forget(env: Env, id: string): Promise<Response> {
   const res = await env.RECORDS.get(env.RECORDS.idFromName('main')).fetch(`https://records/forget?id=${id}`, { method: 'POST' })
   if (!res.ok) return res
   const { replays } = (await res.json().catch(() => ({ replays: [] }))) as { replays?: unknown }
-  const store = env.REPLAYS.get(env.REPLAYS.idFromName('main'))
-  for (const code of Array.isArray(replays) ? replays.filter((c): c is string => typeof c === 'string' && REPLAY_CODE.test(c)).slice(0, 50) : []) await store.fetch(`https://replays/dropmatch?code=${code}`, { method: 'POST' }).catch(() => undefined)
+  const codes = Array.isArray(replays) ? replays.filter((c): c is string => typeof c === 'string' && REPLAY_CODE.test(c)) : []
+  if (!codes.length) return new Response('ok')
+  // the books keep the list until the store says they are gone, so an erasure that fails here is finished by the next one
+  const dropped = await env.REPLAYS.get(env.REPLAYS.idFromName('main')).fetch('https://replays/dropmatch', { method: 'POST', body: JSON.stringify(codes) }).catch(() => null)
+  if (!dropped?.ok) return new Response('the kept replays could not be removed, try again', { status: 503 })
+  await env.RECORDS.get(env.RECORDS.idFromName('main')).fetch('https://records/dropped', { method: 'POST', body: JSON.stringify(codes) }).catch(() => undefined)
   return new Response('ok')
 }
 

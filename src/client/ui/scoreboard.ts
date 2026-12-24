@@ -1,3 +1,4 @@
+import { ranksMoved } from '../ranks'
 import { LEVELS, stars } from '../../shared/campaign'
 import type { Player } from '../../shared/types'
 import { css, h } from '../dom'
@@ -19,7 +20,7 @@ import './results.css'
 let asked: { key: string; me: Promise<Me | null> } | null = null
 function meAfter(key: string): Promise<Me | null> {
   // the first time, the result is given a moment to land in the books
-  if (asked?.key !== key) asked = { key, me: new Promise(done => setTimeout(() => void fetchMe().then(done), 3000)) }
+  if (asked?.key !== key) asked = { key, me: new Promise(done => setTimeout(() => { ranksMoved(); void fetchMe().then(done) }, 3000)) }
   return asked.me
 }
 

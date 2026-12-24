@@ -54,11 +54,18 @@ function keyList(): HTMLElement {
     })
     draw()
   }
-  const draw = () => list.replaceChildren(...ACTIONS.map(a => h('div', { class: 'keyrow' },
-    h('span', null, td(`keys.action.${a}`)), h('kbd', null, keys.label(a)),
+  // the rows are made once and only their words change: taking the pressed button out of the page would
+  // blur it, and a blur is what gives up waiting
+  const rows = ACTIONS.map(a => {
+    const key = h('kbd', null, keys.label(a))
     // clicking anywhere else gives up waiting, so a key pressed later is not swallowed
-    h('button', { type: 'button', class: 'quiet', 'aria-label': td('keys.change.label', { action: td(`keys.action.${a}`) }), onclick: () => ask(a), onblur: () => { if (asking === a) stop() } },
-      asking === a ? td('keys.press') : td('keys.change')))))
+    const button = h('button', { type: 'button', class: 'quiet', 'aria-label': td('keys.change.label', { action: td(`keys.action.${a}`) }), onclick: () => ask(a), onblur: () => { if (asking === a) stop() } }, td('keys.change'))
+    list.append(h('div', { class: 'keyrow' }, h('span', null, td(`keys.action.${a}`)), key, button))
+    return { a, key, button }
+  })
+  function draw(): void {
+    for (const r of rows) { r.key.textContent = keys.label(r.a); r.button.textContent = asking === r.a ? td('keys.press') : td('keys.change') }
+  }
   window.addEventListener('shellfall:keys', draw)
   draw()
   return h('details', { class: 'keys' }, h('summary', null, td('keys.title')), list, note,

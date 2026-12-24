@@ -72,12 +72,20 @@ export class Records extends DurableObject<Env> {
         this.sql.exec("INSERT INTO state (key, value) VALUES ('skill_v1', 1)")
       })
     }
+    // kept replays that are to be taken away and have not yet been confirmed gone
+    this.sql.exec('CREATE TABLE IF NOT EXISTS drops (code TEXT PRIMARY KEY)')
     // the replay a match was kept under, for books begun before matches had one
     if (!this.sql.exec("SELECT name FROM pragma_table_info('matches') WHERE name = 'replay'").toArray().length) this.sql.exec('ALTER TABLE matches ADD COLUMN replay TEXT')
   }
 
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url), q = url.searchParams
+    // the replay store has taken these away: they come off the list of those still to go
+    if (url.pathname === '/dropped' && req.method === 'POST') {
+      const codes = ((await req.json().catch(() => [])) as unknown[]).filter((c): c is string => typeof c === 'string' && REPLAY_CODE.test(c)).slice(0, 500)
+      for (const code of codes) this.sql.exec('DELETE FROM drops WHERE code = ?', code)
+      return new Response('ok')
+    }
     // a finished match was kept as a replay: its row says so, for one of its own players only, and only once
     if (url.pathname === '/kept' && req.method === 'POST') {
       const at = Number(q.get('at')), code = q.get('code') ?? '', who = q.get('who') ?? ''
@@ -247,11 +255,13 @@ export class Records extends DurableObject<Env> {
         this.sql.exec('DELETE FROM friends WHERE id = ? OR other = ?', id, id)
         // old matches stay for the others who played in them, with this player's name and id taken out
         for (const m of this.sql.exec("SELECT n, players, replay FROM matches WHERE players LIKE ?", `%"${id}"%`).toArray()) {
-          if (typeof m.replay === 'string' && REPLAY_CODE.test(m.replay)) replays.push(m.replay)
+          if (typeof m.replay === 'string' && REPLAY_CODE.test(m.replay)) this.sql.exec('INSERT OR IGNORE INTO drops (code) VALUES (?)', m.replay)
           const players = (JSON.parse(m.players as string) as { id: string; name: string }[]).map(p => (p.id === id ? { ...p, id: '', name: 'A player' } : p))
           // the link to a kept replay goes too: it would lead back to the match they asked to be taken out of
           this.sql.exec('UPDATE matches SET players = ?, replay = NULL WHERE n = ?', JSON.stringify(players), m.n)
         }
+        // with any an earlier erasure could not finish: they stay on the list until the caller says they are gone
+        for (const row of this.sql.exec('SELECT code FROM drops').toArray()) replays.push(row.code as string)
       })
       return Response.json({ replays })
     }

@@ -48,6 +48,11 @@ function clean(raw: unknown): Rank | null {
  * The ranks already known for these players. Any of them not asked about yet this visit is fetched, once, and `onChange`
  * is called when the answer brings something new. A player the server does not know simply never gets a rank.
  */
+/** After a match the ranks may have moved: the next look asks again, and what is shown stays until the answer comes. */
+export function ranksMoved(): void {
+  for (const [id, state] of asked) if (state === 'done') asked.delete(id)
+}
+
 export function ranksFor(ids: string[], onChange: () => void): Record<string, Rank> {
   const now = Date.now()
   const need = [...new Set(ids)].filter(id => {
