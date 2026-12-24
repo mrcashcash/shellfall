@@ -8,6 +8,7 @@ import { campaignStars, dailyBest, medalsWon } from '../progress'
 import { h } from '../dom'
 import { LANGS, lang, nm, setLang, t, td, type Lang } from '../i18n'
 import { TABS, TILES, firstTab, type Tab, type Tile } from './menu'
+import './home.css'
 
 export interface HomeActions {
   create(name: string): Promise<string | null>

@@ -1,0 +1,22 @@
+/* The home card and the side pages, brought in line with the room, the shop and the results:
+   the same dark window, the same depth, the same quiet small print. */
+.home .card { background: rgba(21, 18, 58, 0.84); border-radius: 18px; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45); backdrop-filter: blur(14px); }
+.home .card > label { font-size: 13px; font-weight: 600; color: var(--soft, rgba(243, 234, 216, 0.7)); }
+.home .name-row input { min-height: 44px; }
+.home .name-row .lv { flex: none; min-height: 44px; min-width: 52px; padding: 0 10px; border-radius: 12px; border: 1px solid rgba(255, 200, 87, 0.55); background: rgba(255, 200, 87, 0.12); color: var(--amber); font-weight: 700; font-size: 13px; }
+.home .name-row .lv:hover { background: var(--amber); color: var(--ink); }
+.home .card > .primary.big { box-shadow: 0 4px 0 #a8351d, 0 10px 22px rgba(240, 90, 60, 0.3); margin-bottom: 4px; }
+.home .card > .primary.big:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 2px 0 #a8351d; }
+.home .or { display: flex; align-items: center; gap: 10px; margin: 4px 0 0; }
+.home .or::before, .home .or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.home .join input { border-radius: 12px; letter-spacing: 0.18em; font-weight: 700; }
+.home .hint { margin: 0; padding: 0 4px; }
+.home .hint + .hint { margin-top: -6px; }
+
+/* the pages that open from the menu (profile, tables, privacy and the rest) */
+aside.side { background: rgba(21, 18, 58, 0.9); border-radius: 18px; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45); backdrop-filter: blur(14px); scrollbar-width: thin; }
+
+@media (max-height: 520px) {
+  .home .card > .primary.big { box-shadow: none; margin-bottom: 0; }
+  .home .name-row input, .home .name-row .lv { min-height: 38px; }
+}

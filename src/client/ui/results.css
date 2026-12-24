@@ -12,3 +12,43 @@
 @keyframes banner-sheen { to { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { .over .banner.won::after { animation: none; opacity: 0; } }
 @media (max-height: 520px) { .over .banner .line-up { min-height: 0; } .over .banner img { width: min(26%, 130px); } }
+
+/* The results as a window: the banner stays at the head, the buttons at the foot, and the match scrolls between them. */
+.panel.over { padding: 0; gap: 0; overflow: hidden; width: min(94vw, 660px); }
+.over .banner { flex: none; margin: 0; border-radius: 0; padding: 14px 16px 4px; }
+.over .banner .sides { display: flex; justify-content: center; gap: 8px; margin: 0 0 10px; }
+.over .banner .sides .side { padding: 2px 10px; border-radius: 999px; font-weight: 700; }
+.over .page { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 4px 20px 16px; display: flex; flex-direction: column; gap: 14px; }
+.over > footer { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 12px 20px 14px; border-top: 1px solid var(--line); background: rgba(14, 12, 40, 0.6); }
+.over > footer .waiting { margin: 0; padding: 10px; text-align: center; border-radius: 9px; background: rgba(243, 234, 216, 0.06); }
+.over > footer .more { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 14px; }
+.over > footer .more button:not(.link) { min-height: 34px; padding: 4px 12px; font-size: 13px; }
+.over > footer .more .link { font-size: 13px; opacity: 0.75; }
+
+/* the podium: each place shows the tank that took it, standing on its block */
+.over .podium { margin: 6px 0 0; gap: 8px; }
+.over .podium .step { gap: 0; }
+.over .podium .face { width: 100%; max-width: 132px; height: auto; aspect-ratio: 3 / 2; object-fit: contain; margin-bottom: -6px; filter: brightness(1.2) drop-shadow(0 6px 6px rgba(0, 0, 0, 0.5)); }
+.over .podium .place1 .face { max-width: 0; height: 0; margin: 0; visibility: hidden; }
+.over .podium .who { font-size: 14px; }
+.over .podium .block { border-radius: 10px 10px 0 0; background: linear-gradient(180deg, var(--c), color-mix(in srgb, var(--c) 55%, #15123a)); box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.25); }
+.over .podium .you .block { outline: 2px solid var(--amber); outline-offset: 2px; }
+
+.over .gain { padding: 10px 14px; border-radius: 12px; background: rgba(125, 240, 196, 0.08); border: 1px solid rgba(125, 240, 196, 0.3); }
+.over .earned:empty { display: none; }
+.over .awards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.over .awards li { display: grid; gap: 1px; padding: 9px 12px; border-radius: 10px; background: rgba(255, 200, 87, 0.08); border: 1px solid rgba(255, 200, 87, 0.3); }
+.over .awards li span { font-size: 12px; color: var(--amber); font-weight: 700; }
+.over .awards li small { font-size: 12px; opacity: 0.7; }
+.over .recap { margin: 0; }
+.over .campaign { margin: 0; padding: 10px 14px; border-radius: 12px; background: rgba(8, 6, 28, 0.35); border: 1px solid var(--line); }
+
+@media (max-width: 700px) {
+  .over .page { padding: 4px 12px 12px; gap: 10px; }
+  .over > footer { padding: 8px 12px 10px; }
+  .over .podium .face { max-width: 90px; }
+}
+@media (max-height: 520px) {
+  .over .banner { padding: 6px 12px 0; }
+  .over .podium .face { display: none; }
+}

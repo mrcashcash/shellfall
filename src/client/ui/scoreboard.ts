@@ -28,11 +28,13 @@ export function overScreen(link: Link, leave: () => void, playLevel?: (level: nu
   const stat = (p: Player) => p.stats ?? { shots: 0, hits: 0, dmg: 0, best: 0, crates: 0 }
   const accuracy = (p: Player) => (stat(p).shots ? `${Math.round((stat(p).hits / stat(p).shots) * 100)}%` : t('over.noShots'))
 
+  const face = (p: Player) => { const src = portrait(p.body, p.color, p.paint ?? 0); return src ? h('img', { class: 'face', src, alt: '', width: 288, height: 192 }) : null }
   // second, first, third: the winner stands in the middle and highest
   const steps = [ranked[1], ranked[0], ranked[2]].map((p, i) => p && h('li', { class: `step place${[2, 1, 3][i]}` + (p.id === store.you ? ' you' : '') },
+    face(p),
     h('span', { class: 'who', dir: 'auto' }, p.name),
     h('strong', null, String(p.score)),
-    h('div', { class: 'block', style: `background:${css(p.color)}` }, String([2, 1, 3][i])),
+    h('div', { class: 'block', style: `--c:${css(p.color)}` }, String([2, 1, 3][i])),
   ))
 
   // one thing each player did better than anyone else
@@ -56,37 +58,45 @@ export function overScreen(link: Link, leave: () => void, playLevel?: (level: nu
   setTimeout(() => medals.replaceChildren(...justWon.ids.filter(id => MEDALS.some(k => k.id === id)).map(id =>
     h('li', null, h('img', { src: art('medal', id), alt: '', width: 84, height: 84 }), td(`medal.${id}.name`)))), 0)
 
+  const again = level !== null && playLevel
+    ? h('div', { class: 'row' },
+        earned > 0 && level < LEVELS.length - 1 && h('button', { type: 'button', class: 'primary big', onclick: () => playLevel(level + 1) }, t('over.next')),
+        h('button', { type: 'button', class: earned > 0 && level < LEVELS.length - 1 ? 'quiet' : 'primary big', onclick: () => playLevel(level) }, t('over.retry')))
+    : store.isHost()
+    ? h('button', { type: 'button', class: 'primary big', onclick: () => link.act({ a: 'rematch' }) }, t('over.again'))
+    : h('p', { class: 'note waiting' }, t('over.hostCan'))
+
+  // the banner and the buttons stay put; what happened in the match scrolls between them
   return h('section', { class: 'panel over' },
     h('div', { class: `banner ${head.mood}` },
       shown.length > 0 && h('div', { class: 'line-up' + (shown.length > 2 ? ' many' : '') }, shown.map(src => h('img', { src, alt: '', width: 288, height: 192 }))),
-      h('h2', null, title)),
-    sides && h('p', { class: 'note' }, sides.map(s => `${team(s.t)} ${s.score}`).join(', ')),
-    h('ol', { class: 'podium' }, steps),
-    medals,
-    gained,
-    awards.length > 0 && h('ul', { class: 'awards' }, awards.map(([name, p, what]) => h('li', null, h('span', null, name), h('strong', { dir: 'auto' }, p.name), h('small', null, what)))),
-    h('table', { class: 'recap' },
-      h('thead', null, h('tr', null, [t('over.col.player'), t('col.score'), t('col.kills'), t('col.damage'), t('over.col.target'), t('over.col.crates')].map(text => h('th', { scope: 'col' }, text)))),
-      h('tbody', null, ranked.map(p => h('tr', { class: p.id === store.you ? 'me' : '' },
-        h('th', { scope: 'row' }, h('span', { class: 'dot', style: `background:${css(p.color)}` }), h('bdi', null, p.name),
-          sides && p.team !== undefined ? h('span', { class: `side side${p.team}` }, team(p.team)) : null),
-        h('td', null, String(p.score)), h('td', null, String(p.kills)), h('td', null, String(stat(p).dmg)), h('td', null, accuracy(p)), h('td', null, String(stat(p).crates)),
-      ))),
+      h('h2', null, title),
+      sides && h('p', { class: 'sides' }, sides.map(s => h('span', { class: `side side${s.t}` }, `${team(s.t)} ${s.score}`)))),
+    h('div', { class: 'page' },
+      h('ol', { class: 'podium' }, steps),
+      medals,
+      gained,
+      level !== null && LEVELS[level] && h('p', { class: 'campaign' },
+        h('strong', null, t('over.campaign.level', { n: level + 1, name: td(`level.${level}.name`) })),
+        h('span', { class: 'stars', 'aria-label': t('stars.label', { n: earned }) }, '★'.repeat(earned) + '☆'.repeat(3 - earned)),
+        h('span', { class: 'note' }, earned === 0 ? t('over.stars.0') : earned === 3 ? t('over.stars.3') : t('over.stars.more'))),
+      awards.length > 0 && h('ul', { class: 'awards' }, awards.map(([name, p, what]) => h('li', null, h('span', null, name), h('strong', { dir: 'auto' }, p.name), h('small', null, what)))),
+      h('table', { class: 'recap' },
+        h('thead', null, h('tr', null, [t('over.col.player'), t('col.score'), t('col.kills'), t('col.damage'), t('over.col.target'), t('over.col.crates')].map(text => h('th', { scope: 'col' }, text)))),
+        h('tbody', null, ranked.map(p => h('tr', { class: p.id === store.you ? 'me' : '' },
+          h('th', { scope: 'row' }, h('span', { class: 'dot', style: `background:${css(p.color)}` }), h('bdi', null, p.name),
+            sides && p.team !== undefined ? h('span', { class: `side side${p.team}` }, team(p.team)) : null),
+          h('td', null, String(p.score)), h('td', null, String(p.kills)), h('td', null, String(stat(p).dmg)), h('td', null, accuracy(p)), h('td', null, String(stat(p).crates)),
+        ))),
+      ),
     ),
-    level !== null && LEVELS[level] && h('p', { class: 'campaign' },
-      h('strong', null, t('over.campaign.level', { n: level + 1, name: td(`level.${level}.name`) })),
-      h('span', { class: 'stars', 'aria-label': t('stars.label', { n: earned }) }, '★'.repeat(earned) + '☆'.repeat(3 - earned)),
-      h('span', { class: 'note' }, earned === 0 ? t('over.stars.0') : earned === 3 ? t('over.stars.3') : t('over.stars.more'))),
-    level !== null && playLevel
-      ? h('div', { class: 'row' },
-          earned > 0 && level < LEVELS.length - 1 && h('button', { type: 'button', class: 'primary big', onclick: () => playLevel(level + 1) }, t('over.next')),
-          h('button', { type: 'button', class: earned > 0 && level < LEVELS.length - 1 ? 'quiet' : 'primary big', onclick: () => playLevel(level) }, t('over.retry')))
-      : store.isHost()
-      ? h('button', { type: 'button', class: 'primary big', onclick: () => link.act({ a: 'rematch' }) }, t('over.again'))
-      : h('p', { class: 'note' }, t('over.hostCan')),
-    replayLinkButton(),
-    // only someone who played may ask for the whole match to be kept
-    store.me() && matchCanBeKept(v.config) && matchShareButton(v.code),
-    h('button', { type: 'button', class: 'link', onclick: leave }, t('leave.room')),
+    h('footer', null,
+      again,
+      h('div', { class: 'more' },
+        replayLinkButton(),
+        // only someone who played may ask for the whole match to be kept
+        store.me() && matchCanBeKept(v.config) && matchShareButton(v.code),
+        h('button', { type: 'button', class: 'link', onclick: leave }, t('leave.room'))),
+    ),
   )
 }
