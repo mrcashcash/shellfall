@@ -272,6 +272,54 @@ On first run each existing player keeps `r` and gets `rd = max(60, 350 − 30 ·
 - [ ] Tell the login session: `/admin/rating` now also needs to set `rd` (send `rd=350` to reset a player), and the new `rating_log`, `pairs` and `form` tables exist.
 - [ ] Update README: one paragraph on how ranking works, under the existing records section.
 
+### Task 9: Shooting statistics and the Marksman grade
+
+Rank says who wins. This says how well someone shoots, as its own figure beside the rank, with its own table. It never moves the rank.
+
+**What is counted.** Today a match counts only shots, hits, damage and best hit per player (`p.stats` in `src/shared/match.ts`), and the totals are thrown away when the match ends. This task counts more and keeps it for the player's lifetime:
+
+| Figure | How it is counted |
+|---|---|
+| Shots, hits, hit rate | a hit is a shot that damages an enemy tank or its shield |
+| Direct hits | hits flagged `direct` by the sim |
+| Damage per shot, best single hit | enemy damage only |
+| First-shot hits | hit with the first shot of a round, before any ranging |
+| Long shots | hits from 120 units or more; also the longest hit |
+| Shots to range in | average number of shots at one target before the first hit on it |
+| Wind hits | hits fired in wind of 5 or stronger |
+| Knockouts | and shots per knockout |
+| Own goals | damage dealt to self or teammates |
+| Per shell | shots, hits and damage for each shell, giving a favourite shell and a hit rate per shell |
+
+Shots that are not aimed at a tank (Mudslinger walls, smoke, magnets) are left out of hit rate, so using them does not make a player look inaccurate.
+
+**The Marksman grade.** One figure from 0 to 100, built from the last 200 counted shots so it follows current form:
+
+`grade = 100 × (0.40 × hitRate + 0.20 × directRate + 0.15 × firstShotRate + 0.15 × longShare + 0.10 × windHitRate) × trust`
+
+where `longShare` is long-shot hits over all hits, and `trust = min(1, shots / 50)` so ten lucky shots do not give a top grade. Shown as a letter with the number: S 85+, A 70+, B 55+, C 40+, D below. Bots are graded the same way in the admin stats only, as a sanity check that Sharp bots land near A.
+
+**Files:**
+- Create: `src/shared/shooting.ts`, `tests/shooting.test.ts`
+- Modify: `src/shared/match.ts` (count the new figures where `st.shots++` is today), `src/shared/ranking.ts` (carry them on `ResultPlayer` as `shooting`), `src/server/records.ts` (tables below, `/profile`, `/board?span=marksman`), `src/client/ui/profile.ts`, `src/client/ui/scoreboard.ts`, `src/client/ui/tables.ts`, `src/client/lang/en.ts`
+
+**Interfaces:**
+- Produces, in `src/shared/shooting.ts`:
+  - `interface Shooting { shots: number; hits: number; direct: number; first: number; firstTries: number; long: number; longest: number; windShots: number; windHits: number; kills: number; own: number; dmg: number; best: number; toRange: number; ranged: number; shells: Record<string, { shots: number; hits: number; dmg: number }> }`
+  - `emptyShooting(): Shooting`, `addShooting(a: Shooting, b: Shooting): Shooting`
+  - `noteShot(s: Shooting, shot: { weapon: string; aimed: boolean; dealt: number; direct: boolean; distance: number; wind: number; firstOfRound: boolean; killed: number; own: number; triesAtTarget: number }): void`
+  - `grade(recent: Shooting): { score: number; letter: 'S'|'A'|'B'|'C'|'D'; trust: number }`
+  - `const AIMED: ReadonlySet<string>` (shell ids that count toward hit rate)
+- Storage: `CREATE TABLE shooting (id TEXT PRIMARY KEY, total TEXT NOT NULL, recent TEXT NOT NULL)` where `total` is the lifetime `Shooting` as JSON and `recent` is a list of the last 20 matches' `Shooting`, trimmed so their shots sum to at most 200; cleared by `/forget`.
+
+- [ ] **Step 1: Failing tests** in `tests/shooting.test.ts`: a miss raises shots only; a direct hit raises hits and direct; an unaimed shell changes neither shots nor hits but is counted under `shells`; `longest` keeps the maximum; a hit at distance 119 is not long, at 120 is; wind 4.9 is not a wind shot, 5 is; `addShooting` sums everything and takes the max of `longest` and `best`; `grade` of no shots is 0 with letter D; 10 perfect shots grade below 25 (trust 0.2); 200 shots at 50% hits and nothing else grade 20; the weights sum to 1; every letter boundary; the soak test still passes with the new counting.
+- [ ] **Step 2: Run.** Expected: FAIL.
+- [ ] **Step 3: Implement** `shooting.ts`, the counting in `match.ts`, the carry in `resultOf`, and the store.
+- [ ] **Step 4: Run** all three shards. Expected: PASS.
+- [ ] **Step 5: Show it.** Profile: a "Shooting" section under the rank with the grade, a row of the main figures, and a per-shell table sorted by shots. Results screen: each player's hit rate and direct hits already have columns; add the match's grade for the viewer with an arrow against their running grade. Leaderboards: a "Marksmen" tab sorted by grade, listing only players with 50 or more counted shots.
+- [ ] **Step 6: View in the browser** after a real aimed match: figures on the profile equal the sums of the results tables of the matches played.
+- [ ] **Step 7: Commit** "Keep shooting statistics for life and grade each player's marksmanship".
+
 ## Not in this plan
 
 - Matching quick-match players by rank. It needs rank data in the room directory; worth doing only once there are enough players for a choice of rooms.
