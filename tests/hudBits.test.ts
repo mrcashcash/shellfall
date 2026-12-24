@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { turnShare, vitalTone } from '../src/shared/hudBits'
+import { solutionText, turnShare, vitalTone } from '../src/shared/hudBits'
 import { en } from '../src/client/lang/en'
 import { he } from '../src/client/lang/he'
 
@@ -29,6 +29,12 @@ describe('how a hull reading is coloured', () => {
   })
   it('measures against the tank it is, so a heavier hull is judged by its own size', () => {
     expect(vitalTone(60, 130)).toBe('warn')
+  })
+})
+
+describe('the line under the trigger', () => {
+  it('says the shell, the barrel angle and the power about to be fired, in whole numbers', () => {
+    expect(solutionText('Heavy Slug', 45.4, 61.6)).toBe('Heavy Slug  45°  62')
   })
 })
 

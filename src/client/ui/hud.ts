@@ -13,7 +13,7 @@ import type { Game } from '../game'
 import { grain, shotCam } from '../scene/show/setting'
 import { store } from '../store'
 import { portrait } from '../scene/portrait'
-import { turnShare, vitalTone } from '../../shared/hudBits'
+import { solutionText, turnShare, vitalTone } from '../../shared/hudBits'
 import './hud.css'
 
 export interface Hud { el: HTMLElement; /** kept outside the HUD so messages also show in the lobby and shop */ toasts: HTMLElement; update(): void; toast(text: string): void; tick(): void }
@@ -105,7 +105,12 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
   const back = h('button', { type: 'button', class: 'quiet', title: t('hud.back.key'), ...hold(() => game.drive(-1)) }, t('hud.back'))
   const fwd = h('button', { type: 'button', class: 'quiet', title: t('hud.forward.key'), ...hold(() => game.drive(1)) }, t('hud.forward'))
   const drive = h('div', { class: 'drive' }, back, fuel, fwd)
-  const fire = h('button', { type: 'button', class: 'fire', title: t('hud.fire.key'), onclick: () => game.fire() }, t('hud.fire'), h('kbd', null, t('hud.fire.hint')))
+  // the trigger: an igniter, the word, and under it the solution about to be fired
+  const sight = svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', fill: 'none', stroke: 'currentColor', 'stroke-width': 2.2, 'stroke-linecap': 'round' })
+  sight.append(svg('circle', { cx: 12, cy: 12, r: 6 }), svg('path', { d: 'M12 2v5M12 17v5M2 12h5M17 12h5' }))
+  const solution = h('small', null, '')
+  const fire = h('button', { type: 'button', class: 'fire', title: t('hud.fire.key'), onclick: () => game.fire() },
+    h('span', { class: 'igniter' }, sight), h('span', { class: 'word' }, h('strong', null, t('hud.fire')), solution), h('kbd', null, t('hud.fire.hint')))
   const gear = h('div', { class: 'gear', role: 'group', 'aria-label': t('hud.gear') })
   const rack = h('div', { class: 'rack' }, vitals, kit, weapons, about, gear, drive, fire)
 
@@ -303,6 +308,9 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
       fuelBar.style.width = `${Math.min(100, f)}%`
       back.disabled = fwd.disabled = !can || f < 2
       fire.disabled = !can
+      // the same three readings as the line a screen reader gets, set apart so each can be found at a glance
+      const said = solutionText(t(`weapon.${game.aim.weapon}.name`), game.aim.elevation, game.aim.power)
+      if (solution.title !== said) { solution.title = said; solution.replaceChildren(...said.split('  ').map(part => h('span', null, part))) }
       rack.hidden = gunner.hidden = !me || !tank
       hud.tick()
     },

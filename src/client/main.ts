@@ -27,6 +27,7 @@ import { lobbyScreen } from './ui/lobby'
 import { overScreen } from './ui/scoreboard'
 import './ui/joining.css'
 import { shopScreen } from './ui/shop'
+import './ui/theme.css'
 
 const canvas = document.getElementById('stage') as HTMLCanvasElement
 const ui = document.getElementById('ui')!

@@ -9,3 +9,8 @@ export function vitalTone(hp: number, max: number): 'ok' | 'warn' | 'low' {
   const share = max > 0 ? hp / max : 0
   return share > 0.5 ? 'ok' : share > 0.25 ? 'warn' : 'low'
 }
+
+/** The line under the trigger: the shell, the barrel angle and the power about to be fired. */
+export function solutionText(shell: string, elevation: number, power: number): string {
+  return `${shell}  ${Math.round(elevation)}°  ${Math.round(power)}`
+}

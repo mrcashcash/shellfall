@@ -1,0 +1,100 @@
+/* One look for every screen. This file loads last, so what it says holds wherever a screen's own file said otherwise:
+   the same window, the same lit button, the same tabs, the same small print, from the home card to the results. */
+:root {
+  --win: linear-gradient(180deg, rgba(38, 32, 92, 0.9), rgba(21, 18, 58, 0.93));
+  --win-edge: rgba(243, 234, 216, 0.18);
+  --win-shadow: inset 0 1px 0 rgba(243, 234, 216, 0.1), 0 18px 46px rgba(6, 4, 24, 0.55);
+  --foot: rgba(12, 10, 36, 0.62);
+  --r-win: 18px;
+  --r-btn: 10px;
+}
+
+/* ---------- windows ---------- */
+.panel, .home .card, aside.side, .editor, .help, .gunner, .rack, .chat .chatbox, .coach, .picks, .corner, .wind, .strip li, .banner:not(.mine) {
+  background: var(--win); border: 1px solid var(--win-edge); box-shadow: var(--win-shadow); backdrop-filter: blur(14px);
+}
+.panel, .home .card, aside.side, .editor, .help, .gunner, .rack, .chat .chatbox { border-radius: var(--r-win); }
+.over .banner { border: 0; box-shadow: none; backdrop-filter: none; border-radius: 0; }
+.strip li.now { background: linear-gradient(180deg, rgba(255, 200, 87, 0.26), rgba(255, 200, 87, 0.1)); }
+/* the strip that holds a window's buttons */
+.lobby > footer, .shop > footer, .over > footer { background: var(--foot); border-top: 1px solid var(--win-edge); }
+/* a window's title */
+.panel > header h2, aside.side h1, .editor h1, .help .close + h3, .chatbox > header strong { letter-spacing: 0.02em; }
+
+/* ---------- buttons ---------- */
+button { border-radius: var(--r-btn); }
+button.tiny, .chat .chatbox .say button, .lobby .seg button, .tabs button { border-radius: 8px; }
+/* the one to press: lit, raised, and it goes down when pressed */
+button.primary {
+  background: linear-gradient(180deg, #ff7d5e, #f25c3d); border-color: #ff9076; color: var(--ink); font-weight: 700;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 4px 0 #a8351d, 0 10px 22px rgba(240, 90, 60, 0.28);
+}
+button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #ff9072, #f66b4d); border-color: #ffa48d; }
+button.primary:active:not(:disabled) { transform: translateY(3px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 1px 0 #a8351d; }
+button.primary:disabled { background: rgba(243, 234, 216, 0.14); border-color: transparent; color: rgba(243, 234, 216, 0.55); box-shadow: none; opacity: 1; }
+button.primary.big { margin-bottom: 4px; letter-spacing: 0.01em; }
+.chat .chatbox form button { background: var(--amber); border-color: var(--amber); box-shadow: none; }
+/* the choice that is on, wherever choices sit side by side */
+.tabs button[aria-selected='true'], .lobby .seg button.on, .lobby .chips button.on, .weapons button.on {
+  background: linear-gradient(180deg, #ffd470, #ffc04a); border-color: #ffd98a; color: var(--ink); font-weight: 700; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+.tabs { border-radius: 12px; background: var(--well); border: 1px solid var(--line); }
+
+/* ---------- small print, headings, lists ---------- */
+.note, .hint { line-height: 1.4; }
+.panel h3, aside.side h2, .help h3 { font: 700 13px/1.2 var(--body); color: var(--amber); }
+.recap thead th { font-weight: 600; }
+.recap tr.me { background: rgba(255, 200, 87, 0.1); box-shadow: inset 3px 0 0 var(--amber); }
+
+/* ---------- messages that come and go ---------- */
+.toasts p { background: var(--win); border: 1px solid var(--win-edge); box-shadow: 0 8px 24px rgba(6, 4, 24, 0.5); backdrop-filter: blur(10px); padding: 7px 18px; font-weight: 600; }
+.coach { border-inline-start: 3px solid var(--amber); border-radius: 14px; }
+.coach p { font-weight: 500; }
+dialog.box { border-radius: var(--r-win); background: linear-gradient(180deg, #2b2569, #19164a); }
+
+/* ---------- the trigger ----------
+   A firing switch, not a web button: a dark plate under a strip of hazard tape, an igniter that glows while the gun is yours,
+   and under the word the solution about to be fired, so the last look before pressing is at the button itself. */
+.rack { overflow: visible; }
+.fire {
+  position: relative; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; min-height: 68px; margin-bottom: 5px; padding: 14px 14px 8px;
+  text-align: start; overflow: hidden; border-radius: 14px; border: 1px solid rgba(255, 107, 74, 0.7); color: var(--bone);
+  background: linear-gradient(180deg, #2a2442, #15122b); font: inherit; letter-spacing: 0;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 5px 0 #0b0919, 0 12px 26px rgba(255, 90, 60, 0.28);
+  transition: transform 0.06s, box-shadow 0.06s, border-color 0.15s;
+}
+.fire::before { content: ''; position: absolute; inset: 0 0 auto 0; height: 6px; background: repeating-linear-gradient(-45deg, var(--amber) 0 9px, #15122b 9px 18px); opacity: 0.9; }
+.fire .igniter { position: relative; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; color: #2a0c05;
+  background: radial-gradient(circle at 35% 30%, #ffb199, #ff6b4a 45%, #c8371c 78%); box-shadow: 0 0 0 3px #0b0919, 0 0 0 4px rgba(255, 107, 74, 0.6), 0 0 18px rgba(255, 107, 74, 0.7); animation: armed 1.6s ease-in-out infinite; }
+.fire .igniter svg { width: 22px; height: 22px; }
+.fire .word { display: grid; gap: 1px; min-width: 0; }
+.fire .word strong { font: 800 30px/0.95 var(--display); letter-spacing: 0.1em; color: #ffd9cf; text-shadow: 0 0 14px rgba(255, 107, 74, 0.55); }
+.fire .word small span + span { margin-inline-start: 6px; padding-inline-start: 7px; border-inline-start: 1px solid rgba(243, 234, 216, 0.3); }
+.fire .word small span:first-child { color: var(--amber); }
+.fire .word small { font-size: 12px; font-weight: 600; color: rgba(243, 234, 216, 0.72); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fire kbd { position: static; transform: none; padding: 3px 9px; border-radius: 6px; border: 1px solid rgba(243, 234, 216, 0.3); background: rgba(243, 234, 216, 0.06); font: 600 11px/1.4 var(--body); color: rgba(243, 234, 216, 0.75); opacity: 1; }
+.fire:hover:not(:disabled) { background: linear-gradient(180deg, #342c52, #1b1736); border-color: #ff8a6c; }
+.fire:hover:not(:disabled) .igniter { box-shadow: 0 0 0 3px #0b0919, 0 0 0 4px #ff8a6c, 0 0 26px rgba(255, 107, 74, 0.95); }
+.fire:active:not(:disabled) { transform: translateY(4px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 0 #0b0919, 0 4px 12px rgba(255, 90, 60, 0.3); }
+.fire:active:not(:disabled) .igniter { background: radial-gradient(circle at 50% 50%, #fff3ee, #ff9a80 40%, #ff6b4a 75%); }
+.fire:disabled { opacity: 1; cursor: default; border-color: var(--line); box-shadow: 0 5px 0 #0b0919; background: linear-gradient(180deg, #221d3a, #15122b); }
+.fire:disabled::before { background: repeating-linear-gradient(-45deg, rgba(243, 234, 216, 0.22) 0 9px, #15122b 9px 18px); }
+.fire:disabled .igniter { animation: none; color: rgba(243, 234, 216, 0.35); background: radial-gradient(circle at 35% 30%, #4a4466, #2a2546); box-shadow: 0 0 0 3px #0b0919, 0 0 0 4px rgba(243, 234, 216, 0.14); }
+.fire:disabled .word strong { color: rgba(243, 234, 216, 0.4); text-shadow: none; }
+.fire:disabled .word small, .fire:disabled kbd { opacity: 0.45; }
+@keyframes armed { 50% { box-shadow: 0 0 0 3px #0b0919, 0 0 0 4px rgba(255, 107, 74, 0.9), 0 0 28px rgba(255, 107, 74, 0.95); } }
+:lang(he) .fire .word strong { letter-spacing: 0; }
+
+@media (max-width: 860px), (max-height: 520px) {
+  .fire { min-height: 50px; padding: 10px 10px 6px; gap: 8px; box-shadow: 0 3px 0 #0b0919; }
+  .fire::before { height: 4px; }
+  .fire .igniter { width: 30px; height: 30px; }
+  .fire .igniter svg { width: 16px; height: 16px; }
+  .fire .word strong { font-size: 22px; }
+  .fire .word small, .fire kbd { display: none; }
+  button.primary { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 3px 0 #a8351d; }
+  button.primary.big { margin-bottom: 3px; }
+}
+@media (max-height: 520px) { .fire { min-height: 42px; } }
+@media (hover: none) { .fire kbd { display: none; } }
+@media (prefers-reduced-motion: reduce) { .fire .igniter { animation: none; } .fire, button.primary { transition: none; } }
