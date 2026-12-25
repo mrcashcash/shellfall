@@ -36,7 +36,7 @@ export const TEAM_NAMES = ['Hawks', 'Wolves']
 export const GEAR: GearId[] = ['teleport', 'calm', 'decoy', 'mine', 'flare', 'discharger', 'cell', 'spotting']
 /** the gear that asks for a place on the ground */
 export const PLACED: readonly GearId[] = ['teleport', 'decoy', 'flare']
-export interface Config { rounds: number; turnSecs: number; teams: boolean; map: MapId; size?: 'full' | 'compact'; cash?: number; /** shown in the public list while in the lobby */ open?: boolean; /** set when this is an open game nobody hosts: which kind (see queue.ts) */ queue?: string; rules?: Rules; mode?: Mode; /** which campaign level this room is playing, if any */ campaign?: number | null; /** the day this room is playing as its daily challenge, if any */ daily?: string | null; /** true when the host has put their own drawn map on */ custom?: boolean; /** set when this room is one duel of a tournament */ tournament?: { code: string; round: number; slot: number }; /** false when the host wants everyone on the room's starting money, whatever their accounts hold */ bank?: boolean; /** what the shop charges, as a percentage of the listed prices: set by the operator when the room is made, never by the host */ prices?: number; /** false when the host wants no supply stop before the first round: left out, there is one (see armOn) */ arm?: boolean; /** set when this room is the match of one club against another: the challenge it settles and the two clubs */ clubMatch?: ClubWar }
+export interface Config { rounds: number; turnSecs: number; teams: boolean; map: MapId; size?: 'full' | 'compact'; cash?: number; /** shown in the public list while in the lobby */ open?: boolean; /** set when this is an open game nobody hosts: which kind (see queue.ts) */ queue?: string; rules?: Rules; mode?: Mode; /** which campaign level this room is playing, if any */ campaign?: number | null; /** the day this room is playing as its daily challenge, if any */ daily?: string | null; /** true when the host has put their own drawn map on */ custom?: boolean; /** set when this room is one duel of a tournament */ tournament?: { code: string; round: number; slot: number }; /** false when the host wants everyone on the room's starting money, whatever their accounts hold */ bank?: boolean; /** what the shop charges, as a percentage of the listed prices: set by the operator when the room is made, never by the host */ prices?: number; /** false when the host wants no supply stop before the first round: left out, there is one (see armOn) */ arm?: boolean; /** false when the host wants no finishers or shame moments, a serious room: left out, they are on (see funOn) */ fun?: boolean; /** set when this room is the match of one club against another: the challenge it settles and the two clubs */ clubMatch?: ClubWar }
 
 /**
  * What something costs in this room. The operator can make the whole shop dearer or cheaper; a match played for a public
@@ -95,6 +95,8 @@ export const bankOn = (c: Config): boolean => c.bank !== false && !c.daily && c.
  * shop or where money buys nothing, and never a day's challenge or a campaign level, which are played on the kit they set.
  */
 export const armOn = (c: Config): boolean => c.arm !== false && c.mode !== 'bare' && c.mode !== 'range' && !c.daily && c.campaign == null
+/** Whether this room shows finishers and shame moments: on unless the host switched them off. */
+export const funOn = (c: Config): boolean => c.fun !== false
 /**
  * True when a match with these settings begins without its players having had a room to wait in: a tournament duel starts
  * the moment its second player arrives. (An open game keeps everyone in its room for at least ten seconds, with the tank
@@ -1378,6 +1380,7 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       }
       if (typeof c.bank === 'boolean') m.config.bank = c.bank
       if (typeof c.arm === 'boolean') m.config.arm = c.arm
+      if (typeof c.fun === 'boolean') m.config.fun = c.fun
       if (typeof c.cash === 'number' && CASH_CHOICES.includes(c.cash)) {
         m.config.cash = c.cash
         for (const p of m.players) p.money = c.cash
