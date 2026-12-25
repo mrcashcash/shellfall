@@ -349,6 +349,8 @@ def finish(out_dir, name, occluders=(), gun_at=(0.0, 0.0, 0.0), size=1024, fine=
     scene.cycles.samples = samples
     scene.cycles.use_denoising = False
     try:
+        if os.environ.get('BAKE_ON', '').lower() == 'cpu':  # BAKE_ON=cpu keeps the bake off the graphics card
+            raise RuntimeError('BAKE_ON=cpu')
         prefs = bpy.context.preferences.addons['cycles'].preferences
         prefs.compute_device_type = 'OPTIX'
         prefs.get_devices()
