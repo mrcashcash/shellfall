@@ -804,7 +804,9 @@ function endRound(m: Match, now: number, fx: Effect[]): void {
     // what the body gave for this round is not carried over, or it would pile up
     const body = BODIES[p.body] ?? BODIES[0]
     p.items.chute = Math.max(0, t.chutes - body.chutes)
-    p.items.fuel = Math.max(0, Math.floor(t.fuel) - body.fuel - (m.config.mode === 'hill' || m.config.mode === 'flag' ? HILL_FUEL : 0))
+    // fuel that came free (the body's, the tracks', a mode's) is burned first and never kept: the bought stock only
+    // drops once the tank holds less than was bought
+    p.items.fuel = Math.min(p.items.fuel, Math.max(0, Math.floor(t.fuel)))
   }
   m.lastSurvivor = alive.length === 1 ? alive[0].id : null
   // whoever is still standing when only one side is left collects for surviving

@@ -54,6 +54,8 @@ export interface TankModel {
   exhaust(dt: number): { x: number; y: number; z: number; hard: boolean } | null
   /** a place that is smoking just now, or null; call it once a frame */
   smoke(dt: number): { x: number; y: number; z: number; flame: boolean } | null
+  /** which way the hull's nose is turning to point, in radians: not the turret, the body under it */
+  nose(): number
   update(dt: number, time: number): void
   dispose(): void
 }
@@ -649,6 +651,7 @@ export function buildTank(body: number, color: number, paintScheme = 0, world: T
 
   const model: TankModel = {
     group, body, color, paint: paintScheme, top, gear,
+    nose: () => wantNose,
     setAim(heading, elevation) {
       if (wreck) return
       wantHead = heading; wantElev = elevation

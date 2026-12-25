@@ -1,7 +1,7 @@
-import { FOG_SIGHT, FUEL_PER_UNIT, MAX_SLOPE_DRIVE, DECOY_RANGE, ELEV_MAX, ELEV_MIN, GRAVITY, HALF, MAX_SPEED, POWER_MAX, POWER_MIN, TANK_RADIUS, WATER_LEVEL } from './constants'
+import { FOG_SIGHT, FUEL_PER_UNIT, DECOY_RANGE, ELEV_MAX, ELEV_MIN, GRAVITY, HALF, MAX_SPEED, POWER_MAX, POWER_MIN, TANK_RADIUS, WATER_LEVEL } from './constants'
 import { priced, type Action, type Match } from './match'
 import type { Rng } from './rng'
-import { bogged, cellOf, flightOf, inStruct, predictLanding, type World } from './sim'
+import { bogged, canDrive, cellOf, driveCost, flightOf, predictLanding, type World } from './sim'
 import { heightAt } from './terrain'
 import type { Aim, ItemId, Player, SimEvent, Tank, UpgradeId, WeaponId } from './types'
 import { ITEMS, UPGRADES, UPGRADE_IDS, WEAPONS, WEAPON_IDS } from './weapons'
@@ -276,7 +276,7 @@ export function botGear(m: Match, botId: string, rng: Rng): Extract<Action, { a:
 export function botDrive(m: Match, botId: string): Extract<Action, { a: 'drive' }> | null {
   const w = m.world, me = w?.tanks.find(t => t.id === botId)
   // nothing drives out of a bog, so it is not tried
-  if (!w || !me || !me.alive || me.fuel < FUEL_PER_UNIT * 2 || bogged(w, me)) return null
+  if (!w || !me || !me.alive || me.fuel < driveCost(2, me.tracks) || bogged(w, me)) return null
   const ringed = (x: number, z: number) => (m.charges ?? []).find(c => Math.hypot(c.x - x, c.z - z) < c.r + 1)
   const fuse = (m.players.find(k => k.id === botId)?.bot ?? 0) >= 2 ? ringed(me.pos.x, me.pos.z) : undefined
   if (fuse) {
@@ -285,10 +285,8 @@ export function botDrive(m: Match, botId: string): Extract<Action, { a: 'drive' 
     for (let i = 0; i < 8; i++) {
       const dx = Math.cos((i * Math.PI) / 4) * 2, dz = Math.sin((i * Math.PI) / 4) * 2
       const x = me.pos.x + dx, z = me.pos.z + dz, y = heightAt(w.terrain, x, z), d = Math.hypot(x - fuse.x, z - fuse.z)
-      if (Math.abs(x) > HALF - 4 || Math.abs(z) > HALF - 4 || y < (w.water ?? WATER_LEVEL) + 0.5) continue
-      if (Math.abs(y - me.pos.y) / 2 > MAX_SLOPE_DRIVE * (w.wet ? 0.6 : 1)) continue
-      if ((w.structs ?? []).some(b => inStruct(b, { x, y: b.y, z }, 1))) continue
-      if (w.tanks.some(t => t !== me && t.alive && Math.hypot(t.pos.x - x, t.pos.z - z) < TANK_RADIUS * 2)) continue
+      // only a step the rules will take: the wet, wide tracks, buildings and other tanks all count
+      if (y < (w.water ?? WATER_LEVEL) + 0.5 || !canDrive(w, me, dx, dz)) continue
       if (d > Math.hypot(me.pos.x - fuse.x, me.pos.z - fuse.z) + 0.5 && (!pick || d > pick.d)) pick = { dx, dz, d }
     }
     return pick && { a: 'drive', dx: pick.dx, dz: pick.dz }
@@ -308,10 +306,8 @@ export function botDrive(m: Match, botId: string): Extract<Action, { a: 'drive' 
     for (let i = 0; i < 8; i++) {
       const dx = Math.cos((i * Math.PI) / 4) * 2, dz = Math.sin((i * Math.PI) / 4) * 2
       const x = me.pos.x + dx, z = me.pos.z + dz, y = heightAt(w.terrain, x, z), d = Math.hypot(x - hill.x, z - hill.z)
-      if (Math.abs(x) > HALF - 4 || Math.abs(z) > HALF - 4 || y < (w.water ?? WATER_LEVEL) + 0.5) continue
-      if (Math.abs(y - me.pos.y) / 2 > MAX_SLOPE_DRIVE * (w.wet ? 0.6 : 1)) continue
-      if ((w.structs ?? []).some(b => inStruct(b, { x, y: b.y, z }, 1))) continue
-      if (w.tanks.some(t => t !== me && t.alive && Math.hypot(t.pos.x - x, t.pos.z - z) < TANK_RADIUS * 2)) continue
+      // only a step the rules will take: the wet, wide tracks, buildings and other tanks all count
+      if (y < (w.water ?? WATER_LEVEL) + 0.5 || !canDrive(w, me, dx, dz)) continue
       // not onto a Slow Fuse, which it would only have to drive off again
       if (ringed(x, z)) continue
       if (d < now - 0.5 && (!pick || d < pick.d)) pick = { dx, dz, d }
@@ -322,10 +318,8 @@ export function botDrive(m: Match, botId: string): Extract<Action, { a: 'drive' 
   for (let i = 0; i < 8; i++) {
     const dx = Math.cos((i * Math.PI) / 4) * 2, dz = Math.sin((i * Math.PI) / 4) * 2
     const x = me.pos.x + dx, z = me.pos.z + dz
-    if (Math.abs(x) > HALF - 4 || Math.abs(z) > HALF - 4) continue
+    if (!canDrive(w, me, dx, dz)) continue
     const y = heightAt(w.terrain, x, z)
-    if (Math.abs(y - me.pos.y) / 2 > MAX_SLOPE_DRIVE) continue
-    if (w.tanks.some(t => t !== me && t.alive && Math.hypot(t.pos.x - x, t.pos.z - z) < TANK_RADIUS * 2)) continue
     if (y > me.pos.y + 0.05 && (!best || y > best.y)) best = { dx, dz, y }
   }
   return best && { a: 'drive', dx: best.dx, dz: best.dz }

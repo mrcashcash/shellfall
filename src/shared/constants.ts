@@ -17,6 +17,8 @@ export const TANK_RADIUS = 2.5
 export const FALL_FREE = 3
 export const FALL_DMG_PER_UNIT = 3
 export const FUEL_PER_UNIT = 1
+/** how far one press of a drive key or button takes a tank */
+export const DRIVE_STEP = 2
 export const MAX_SLOPE_DRIVE = 1.2
 
 export const START_MONEY = 1500

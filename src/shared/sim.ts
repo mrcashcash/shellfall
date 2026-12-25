@@ -158,27 +158,43 @@ export function settleTanks(w: World, t: number, by: string): SimEvent[] {
   return out
 }
 
-/** Drives a tank by (dx,dz) if it has the fuel and the way is clear. */
-export function driveTank(w: World, tankId: string, dx: number, dz: number): boolean {
+const r3 = (v: number) => Math.round(v * 1000) / 1000
+/** What driving `dist` units costs in fuel, for this level of wide tracks. To three places, so a step of two is never a hair over two. */
+export const driveCost = (dist: number, tracks = 0): number => r3(dist * FUEL_PER_UNIT * (1 - 0.25 * tracks))
+/** The steepest ground a tank can drive onto, as rise over run: less in the wet, more on wide tracks. */
+export const driveSlope = (w: Pick<World, 'wet'>, tracks = 0): number => MAX_SLOPE_DRIVE * (w.wet ? WET_GRIP : 1) + 0.15 * tracks
+
+/**
+ * Whether this tank may drive by (dx,dz) as things stand: it has the fuel, is in no bog, and the way is on the map,
+ * clear of buildings and other tanks, and not too steep. Changes nothing; bots ask it before they ask to drive.
+ */
+export function canDrive(w: World, tank: Tank, dx: number, dz: number): boolean {
   if (typeof dx !== 'number' || typeof dz !== 'number') return false
-  const tank = w.tanks.find(k => k.id === tankId)
   const dist = Math.hypot(dx, dz)
-  if (!tank || !tank.alive || !Number.isFinite(dist) || dist <= 0 || dist > 3) return false
+  // a step too short to see is no step
+  if (!tank.alive || !Number.isFinite(dist) || dist < 0.01 || dist > 3) return false
   const tracks = tank.tracks ?? 0
-  const cost = dist * FUEL_PER_UNIT * (1 - 0.25 * tracks)
-  if (tank.fuel < cost || bogged(w, tank)) return false
+  if (tank.fuel < driveCost(dist, tracks) || bogged(w, tank)) return false
   const x = tank.pos.x + dx, z = tank.pos.z + dz
   if (Math.abs(x) > HALF - 4 || Math.abs(z) > HALF - 4) return false
   if ((w.structs ?? []).some(b => inStruct(b, { x, y: b.y, z }, 1))) return false
-  const y = heightAt(w.terrain, x, z)
-  if (Math.abs(y - tank.pos.y) / dist > MAX_SLOPE_DRIVE * (w.wet ? WET_GRIP : 1) + 0.15 * tracks) return false
+  if (Math.abs(heightAt(w.terrain, x, z) - tank.pos.y) / dist > driveSlope(w, tracks)) return false
   for (const o of w.tanks) {
     if (o === tank || !o.alive) continue
     const now = Math.hypot(o.pos.x - x, o.pos.z - z)
     if (now < TANK_RADIUS * 2 && now < Math.hypot(o.pos.x - tank.pos.x, o.pos.z - tank.pos.z)) return false
   }
-  tank.pos = { x, y, z }
-  tank.fuel -= cost
+  return true
+}
+
+/** Drives a tank by (dx,dz) if it has the fuel and the way is clear. */
+export function driveTank(w: World, tankId: string, dx: number, dz: number): boolean {
+  const tank = w.tanks.find(k => k.id === tankId)
+  if (!tank || !canDrive(w, tank, dx, dz)) return false
+  const x = tank.pos.x + dx, z = tank.pos.z + dz
+  tank.pos = { x, y: heightAt(w.terrain, x, z), z }
+  // rounded, so that thirty units of fuel are fifteen steps of two whichever way the tank is pointed
+  tank.fuel = r3(tank.fuel - driveCost(Math.hypot(dx, dz), tank.tracks ?? 0))
   tank.moved = true
   return true
 }

@@ -12,6 +12,13 @@ export const easeAngle = (from: number, to: number, share: number): number => fr
 /** Which way the nose points when moving along `travel`: forward, or backing up if that is the smaller turn. */
 export const reverseOrForward = (nose: number, travel: number): number => (Math.abs(wrap(travel - nose)) > Math.PI / 2 ? travel + Math.PI : travel)
 
+/**
+ * Which way the mark a tank leaves on the ground points. Tracks, wheels and a hover's streak look the same both ways and
+ * lie along the way travelled; feet (drive 3) point where the hull's nose points, so one that backs up leaves prints
+ * that face forward.
+ */
+export const printHeading = (drive: number, nose: number, travel: number): number => (drive === 3 ? reverseOrForward(nose, travel) : travel)
+
 const FLIGHT = 1.3, HOP = 0.42
 /**
  * A turret blown off its hull, `t` seconds after the blast: how far along it is (0..1) and how high, from

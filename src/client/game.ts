@@ -4,13 +4,13 @@ import { HOLD_RATE, beatFor } from './scene/show/beat'
 import { matchRecord } from './progress'
 import * as THREE from 'three'
 import { GRAVITY_MULT } from '../shared/match'
-import { ELEV_MAX, ELEV_MIN, FOG_SIGHT, GRAVITY, HALF, MAX_SPEED, POWER_MAX, POWER_MIN, SIM_DT } from '../shared/constants'
+import { DRIVE_STEP, ELEV_MAX, ELEV_MIN, FOG_SIGHT, GRAVITY, HALF, MAX_SPEED, POWER_MAX, POWER_MIN, SIM_DT } from '../shared/constants'
 import { PALETTE, type Effect } from '../shared/match'
 import { makeRng } from '../shared/rng'
-import { SHOVE_SECS, aimDir, doused, flightOf, fly, muzzle } from '../shared/sim'
+import { SHOVE_SECS, aimDir, doused, driveCost, flightOf, fly, muzzle } from '../shared/sim'
 import { applyPatch, flatten, generateTerrain, heightAt, type Patch } from '../shared/terrain'
 import type { Aim, Charge, Field, GearId, Pickup, SimEvent, Tank, Terrain, WeaponId } from '../shared/types'
-import { DIRECT_CASH, WEAPONS, arcShare } from '../shared/weapons'
+import { DIRECT_CASH, WEAPONS, arcShare, driveOf } from '../shared/weapons'
 import { audio } from './audio'
 // many things here are called `t` (a tank), so the dictionary lookup goes by another name
 import { crateText, nm, t as say, td } from './i18n'
@@ -20,6 +20,7 @@ import type { Link } from './net'
 import { createCameraRig } from './scene/camera'
 import { createEffects } from './scene/effects'
 import { BODY_NAMES, buildShell, buildTank, SHELL_COLOR, type TankModel } from './scene/models'
+import { printHeading } from './scene/wear'
 import { createScenery } from './scene/scenery'
 import { buildCrate } from './scene/crate'
 import { createTracks } from './scene/tracks'
@@ -483,13 +484,14 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     },
     drive(dir) {
       // out of fuel: a held key or button should stop quietly, not ask the server again and again
-      if (!game.canAct() || (store.myTank()?.fuel ?? 0) < 2) return
+      const mine = store.myTank()
+      if (!game.canAct() || !mine || mine.fuel < driveCost(DRIVE_STEP, mine.tracks)) return
       if (game.bogged()) {
         // said once, not with every beat of a held key
         if (performance.now() - boggedSaid > 2500) { boggedSaid = performance.now(); game.toast(say('game.bogged')) }
         return
       }
-      link?.act({ a: 'drive', dx: Math.cos(game.aim.heading) * 2 * dir, dz: Math.sin(game.aim.heading) * 2 * dir })
+      link?.act({ a: 'drive', dx: Math.cos(game.aim.heading) * DRIVE_STEP * dir, dz: Math.sin(game.aim.heading) * DRIVE_STEP * dir })
     },
     bogged() {
       const t = store.myTank()
@@ -521,7 +523,11 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         const t = v.tanks.find(k => k.id === e.id)
         if (!t) return
         const from = t.pos, far = Math.hypot(e.pos.x - from.x, e.pos.z - from.z)
-        if (far < 4) tracks.add(terrain, e.pos.x, e.pos.z, Math.atan2(e.pos.z - from.z, e.pos.x - from.x), units.get(e.id)?.model.body)
+        if (far < 4) {
+          // feet point the way the hull faces, also when it is backing up
+          const model = units.get(e.id)?.model, travel = Math.atan2(e.pos.z - from.z, e.pos.x - from.x)
+          tracks.add(terrain, e.pos.x, e.pos.z, model ? printHeading(driveOf(model.body), model.nose(), travel) : travel, model?.body)
+        }
         else {
           // a teleport: gone from here in a flash, and there in another
           fx.pop({ x: from.x, y: from.y + 2, z: from.z }, 0x9dfff0)

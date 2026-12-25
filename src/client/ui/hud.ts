@@ -2,7 +2,7 @@ import { art, picture } from './art'
 import { confirmBox } from './dialog'
 import { needsShop, type Snap } from '../../shared/tutorial'
 import { coach } from '../coach'
-import { ELEV_MAX, ELEV_MIN, POWER_MAX, POWER_MIN, RANGE_SHOTS, WIND_MAX } from '../../shared/constants'
+import { DRIVE_STEP, ELEV_MAX, ELEV_MIN, POWER_MAX, POWER_MIN, RANGE_SHOTS, WIND_MAX } from '../../shared/constants'
 import { GEAR } from '../../shared/match'
 import type { WeaponId } from '../../shared/types'
 import { UPGRADE_IDS, WEAPON_IDS } from '../../shared/weapons'
@@ -12,6 +12,7 @@ import { nm, t, td } from '../i18n'
 import type { Game } from '../game'
 import { grain, shotCam } from '../scene/show/setting'
 import { store } from '../store'
+import { driveCost } from '../../shared/sim'
 import { portrait } from '../scene/portrait'
 import { solutionText, turnShare, vitalTone } from '../../shared/hudBits'
 import { ranksFor } from '../ranks'
@@ -97,7 +98,8 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
     return {
       onpointerdown: (e: PointerEvent) => { if (e.button !== 0) return; act(); stop(); timer = window.setInterval(act, 150) },
       onpointerup: stop, onpointerleave: stop, onpointercancel: stop,
-      onkeydown: (e: KeyboardEvent) => { if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) act() },
+      // the key is this button's alone: it must not also reach the game's own keys, where Space fires the gun
+      onkeydown: (e: KeyboardEvent) => { if (e.key !== 'Enter' && e.key !== ' ') return; e.preventDefault(); e.stopPropagation(); if (!e.repeat) act() },
     }
   }
   const weapons = h('div', { class: 'weapons', role: 'group', 'aria-label': t('hud.shell') })
@@ -119,6 +121,10 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
     h('span', { class: 'igniter' }, sight), h('span', { class: 'word' }, h('strong', null, t('hud.fire')), solution), h('kbd', null, t('hud.fire.hint')))
   const gear = h('div', { class: 'gear', role: 'group', 'aria-label': t('hud.gear') })
   const rack = h('div', { class: 'rack' }, vitals, kit, weapons, about, gear, drive, fire)
+  // A click must not leave the focus on a button of the rack, or the next press of Space would press that button again
+  // as well as fire the gun. And a button reached with Tab keeps Space and Enter for itself.
+  rack.addEventListener('mousedown', e => { if ((e.target as HTMLElement).closest('button')) e.preventDefault() })
+  rack.addEventListener('keydown', e => { if ((e.key === ' ' || e.key === 'Enter') && (e.target as HTMLElement).closest('button')) e.stopPropagation() })
 
   const toasts = h('div', { class: 'toasts', 'aria-live': 'polite' })
   /** a corner button: a drawing, with its words kept for the tooltip, for screen readers and for narrow screens that show them */
@@ -334,7 +340,8 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
       const stuck = game.bogged()
       fuelText.textContent = stuck ? t('hud.bogged') : f > 0 ? t('hud.fuel', { n: f }) : t('hud.noFuel')
       fuelBar.style.width = `${Math.min(100, f)}%`
-      back.disabled = fwd.disabled = !can || f < 2 || stuck
+      // what one step really costs: less on wide tracks, so the last of the fuel can still be driven on
+      back.disabled = fwd.disabled = !can || !tank || tank.fuel < driveCost(DRIVE_STEP, tank.tracks) || stuck
       fire.disabled = !can
       // the same three readings as the line a screen reader gets, set apart so each can be found at a glance
       const said = solutionText(t(`weapon.${game.aim.weapon}.name`), game.aim.elevation, game.aim.power)
