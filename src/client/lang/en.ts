@@ -1113,4 +1113,12 @@ export const en = {
   "lobby.war.uneven": "Both sides need the same number of players.",
   "lobby.war.two": "A club match needs at least two players a side.",
   "err.a club match needs at least two a side": "A club match needs at least two players a side.",
+  "finisher.title": "Finisher",
+  "finisher.hand": "The Hand",
+  "finisher.strike": "Overkill air strike",
+  "finisher.piano": "Anvil and piano",
+  "finisher.none": "None",
+  "finisher.hint": "Plays on a tank you knock out",
+  "finisher.chip": "Finisher: {name}",
+  "lobby.fun": "Funny moments",
 }

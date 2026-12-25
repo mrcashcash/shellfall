@@ -115,3 +115,16 @@ describe('whether a direct hit is shown with its bonus', () => {
     expect(rival.gain).toBeGreaterThanOrEqual(DIRECT_CASH)
   })
 })
+
+describe('the finisher chip beside Fire', () => {
+  const words = en as Record<string, string>
+  it('has a name for every finisher and for none, and the words around them', async () => {
+    const { FINISHERS } = await import('../src/shared/finish')
+    for (const id of [...FINISHERS, 'none']) expect(words[`finisher.${id}`], id).toBeTruthy()
+    for (const k of ['finisher.title', 'finisher.hint', 'finisher.chip', 'lobby.fun']) expect(words[k], k).toBeTruthy()
+  })
+  it('says which one is armed in its accessible name', async () => {
+    const { format } = await import('../src/client/i18n')
+    expect(format(words['finisher.chip'], { name: words['finisher.hand'] })).toBe('Finisher: The Hand')
+  })
+})

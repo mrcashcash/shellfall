@@ -8,7 +8,7 @@ import './lobby.css'
 import { copyBox } from './dialog'
 import { clubTag, fillRankSlot } from './rankBadge'
 import { balanceTeams, fairness } from '../../shared/fair'
-import { CASH_CHOICES, DEFAULT_RULES, MODES, MAPS, RULE_CHOICES, armOn, bankOn, rulesOf } from '../../shared/match'
+import { CASH_CHOICES, DEFAULT_RULES, MODES, MAPS, RULE_CHOICES, armOn, bankOn, funOn, rulesOf } from '../../shared/match'
 import type { Mode, Rules } from '../../shared/match'
 import { queueOf, type Queue } from '../../shared/queue'
 import type { MapId } from '../../shared/types'
@@ -195,6 +195,8 @@ export function lobbyScreen(link: Link, leave: () => void, elsewhere?: (what: Pa
       bankOn({ ...v.config, bank: true }) && flip(t('lobby.bank'), v.config.bank !== false, on => config({ bank: on })),
       // only where a match has a shop at all
       armOn({ ...v.config, arm: true }) && flip(t('lobby.arm'), v.config.arm !== false, on => config({ arm: on })),
+      // finishers and shame moments: switched off, the room is a serious one
+      flip(t('lobby.fun'), funOn(v.config), on => config({ fun: on })),
       flip(t('lobby.open'), !!v.config.open, on => config({ open: on }))),
   ] : []
   const shells = WEAPON_IDS.filter(id => id !== 'slug')

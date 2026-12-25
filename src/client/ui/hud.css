@@ -95,6 +95,29 @@
 .fire kbd { position: absolute; inset-inline-end: 12px; top: 50%; transform: translateY(-50%); padding: 2px 8px; border-radius: 6px; border: 1px solid rgba(21, 18, 58, 0.45); font: 600 11px/1.4 var(--body, inherit); letter-spacing: 0; opacity: 0.7; }
 .fire:disabled kbd { display: none; }
 
+/* ---------- the finisher chip: a small round button against the trigger; its menu opens upward, over the rack ---------- */
+.finisher { position: relative; flex: none; display: flex; }
+.drive .finisher-chip { display: grid; place-items: center; width: 34px; height: 34px; min-height: 0; padding: 0; border-radius: 50%; color: var(--amber); background: rgba(255, 200, 87, 0.1); border-color: rgba(255, 200, 87, 0.55); }
+.drive .finisher-chip:hover { background: rgba(255, 200, 87, 0.22); }
+.drive .finisher-chip.none { color: rgba(243, 234, 216, 0.6); background: rgba(243, 234, 216, 0.06); border-color: var(--line); }
+.drive .finisher-chip[aria-expanded='true'] { box-shadow: 0 0 0 2px rgba(255, 200, 87, 0.35); }
+.finisher-menu { position: absolute; z-index: 6; bottom: calc(100% + 8px); inset-inline-end: 0; width: 214px; display: grid; gap: 4px; padding: 8px; border-radius: 12px; background: rgba(21, 18, 58, 0.97); border: 1px solid var(--line); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); text-align: start; }
+.finisher-menu[hidden] { display: none; }
+.finisher-menu p { display: grid; gap: 1px; margin: 0 2px 2px; font-size: 13px; }
+.finisher-menu p small { font-size: 11.5px; opacity: 0.7; }
+.drive .finisher-menu button { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 10px; border-radius: 9px; font-size: 13px; font-weight: 600; text-align: start; }
+.drive .finisher-menu button svg { flex: none; }
+.drive .finisher-menu button[aria-checked='true'] { color: var(--amber); box-shadow: 0 0 0 1px var(--amber); }
+/* a phone's drive row shares its line with the trigger: with the chip in it the row closes up, so the trigger keeps its width and the fuel its one line */
+@media (max-width: 860px), (max-height: 520px) {
+  .drive:has(.finisher) { gap: 6px; }
+  .drive:has(.finisher) > button { padding-inline: 6px; }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .drive:has(.finisher) > button { padding-inline: 4px; }
+  .drive .finisher-chip { width: 30px; height: 30px; }
+}
+
 /* ---------- phones: the old compact layout stays; only the gauges and the look are new ---------- */
 @media (max-width: 860px), (max-height: 520px) {
   .strip li { min-width: 0; grid-template-columns: 1fr; padding: 3px 8px 4px; }

@@ -3,9 +3,11 @@ import { confirmBox } from './dialog'
 import { needsShop, type Snap } from '../../shared/tutorial'
 import { coach } from '../coach'
 import { DRIVE_STEP, ELEV_MAX, ELEV_MIN, POWER_MAX, POWER_MIN, RANGE_SHOTS, WIND_MAX } from '../../shared/constants'
-import { GEAR } from '../../shared/match'
+import { FINISHERS } from '../../shared/finish'
+import { GEAR, funOn } from '../../shared/match'
 import type { WeaponId } from '../../shared/types'
 import { UPGRADE_IDS, WEAPON_IDS } from '../../shared/weapons'
+import type { Armed } from '../armed'
 import { audio } from '../audio'
 import { css, h } from '../dom'
 import { nm, t, td } from '../i18n'
@@ -45,6 +47,14 @@ const ICON = {
   music: 'M7.5 15.2V5l8-1.8v10M7.5 15.2a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM15.5 13.2a2 2 0 1 1-4 0 2 2 0 0 1 4 0z',
   leave: 'M8 3.5H4.5v13H8M12.5 6.5 16 10l-3.5 3.5M16 10H8',
 }
+/** One drawing for each thing the finisher chip can hold: an open hand, a falling bomb, an anvil, and a struck-out ring for none. */
+const FINISHER_ICON: Record<Armed, string> = {
+  hand: 'M6.2 11V5.4a1.1 1.1 0 0 1 2.2 0V9.6M8.4 9.4V3.9a1.1 1.1 0 0 1 2.2 0v5.5M10.6 9.4V4.6a1.1 1.1 0 0 1 2.2 0v5M12.8 9.8V6.4a1.1 1.1 0 0 1 2.2 0v5.4c0 3.4-2 5.7-5 5.7-2.1 0-3.4-.9-4.5-2.7l-2-3.3a1.1 1.1 0 0 1 1.9-1.2l.8 1.1',
+  strike: 'M10 17.6c-1.9 0-3.1-2.2-3.1-4.9S8.3 7.6 10 7.6s3.1 2.4 3.1 5.1-1.2 4.9-3.1 4.9zM8.3 8 7.2 3.2h5.6L11.7 8M10 3.2v4.4',
+  piano: 'M2.6 5.6h12.2v1.2c0 2-1.6 3.3-3.8 3.6v2.4l2.6 1.8v1.8H5.4v-1.8L8 12.8v-2.4C5.3 10 3.1 8.3 2.6 5.6zM14.8 6.2h2.6',
+  none: 'M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM5.1 5.1l9.8 9.8',
+}
+const ARMS: readonly Armed[] = [...FINISHERS, 'none']
 
 /** The in-match overlay: who is alive, whose turn, the wind, and the gunner's controls. */
 export function createHud(game: Game, leave: () => void, pick: (target: string) => void = () => {}): Hud {
@@ -133,6 +143,32 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
   const solution = h('small', null, '')
   const fire = h('button', { type: 'button', class: 'fire', title: t('hud.fire.key'), onclick: () => game.fire() },
     h('span', { class: 'igniter' }, sight), h('span', { class: 'word' }, h('strong', null, t('hud.fire')), solution), h('kbd', null, t('hud.fire.hint')))
+  // the finisher chip: which gag plays on a tank this player knocks out. It shows only a drawing; its menu has the names.
+  // It sits at the end of the drive row, against the trigger, so the trigger keeps its own size and place.
+  const chip = h('button', { type: 'button', class: 'finisher-chip', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: () => showMenu(!!menu.hidden) })
+  const menu = h('div', { class: 'finisher-menu', role: 'menu', 'aria-label': t('finisher.title'), hidden: true })
+  const finisher = h('div', { class: 'finisher' }, chip, menu)
+  const options = () => [...menu.querySelectorAll<HTMLButtonElement>('button')]
+  const showMenu = (on: boolean) => {
+    if (menu.hidden === !on) return
+    // closing a menu that holds the focus hands it back to the chip, so a keyboard player is not dropped on the page
+    const within = menu.contains(document.activeElement)
+    menu.hidden = !on
+    chip.setAttribute('aria-expanded', String(on))
+    // opened from the keyboard, the focus goes to the one that is armed; a click leaves the focus where it was, as the rack does
+    if (on && document.activeElement === chip) options().find(b => b.getAttribute('aria-checked') === 'true')?.focus()
+    else if (!on && within) chip.focus()
+  }
+  menu.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' && e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+    // these keys are the menu's while it is open: they must not also turn the gun
+    e.preventDefault(); e.stopPropagation()
+    if (e.key === 'Escape') return showMenu(false)
+    const all = options(), i = all.indexOf(document.activeElement as HTMLButtonElement)
+    all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus()
+  })
+  document.addEventListener('pointerdown', e => { if (!menu.hidden && !finisher.contains(e.target as Node)) showMenu(false) })
+  let chipKey: Armed | null = null
   const gear = h('div', { class: 'gear', role: 'group', 'aria-label': t('hud.gear') })
   const rack = h('div', { class: 'rack' }, vitals, kit, weapons, about, gear, drive, fire)
   // A click must not leave the focus on a button of the rack, or the next press of Space would press that button again
@@ -194,7 +230,7 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
     const t = e.target as HTMLElement | null
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') && (t as HTMLInputElement).type !== 'range') return
     if (e.key === 'h' || e.key === 'H' || e.key === '?') toggleHelp()
-    else if (e.key === 'Escape') help.hidden = true
+    else if (e.key === 'Escape') { help.hidden = true; showMenu(false) }
   })
   const corner = h('div', { class: 'corner' }, tool(ICON.keys, t('hud.keys'), toggleHelp, t('hud.keys.key')), mute, tune,
     tool(ICON.leave, t('hud.leave'), async () => { if (await confirmBox(t('hud.leave.confirm'), t('hud.leave'), { cancel: t('dialog.stay'), danger: true })) leave() }))
@@ -360,6 +396,21 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
       // what one step really costs: less on wide tracks, so the last of the fuel can still be driven on
       back.disabled = fwd.disabled = !can || !tank || tank.fuel < driveCost(DRIVE_STEP, tank.tracks) || stuck
       fire.disabled = !can
+      // a serious room has no finishers, and so no chip
+      const fun = funOn(v.config)
+      if (!fun) showMenu(false)
+      if (fun !== (finisher.parentElement === drive)) { if (fun) drive.append(finisher); else finisher.remove() }
+      if (fun && chipKey !== game.armed) {
+        const armed = chipKey = game.armed
+        chip.replaceChildren(icon(FINISHER_ICON[armed]))
+        chip.title = t('finisher.chip', { name: td(`finisher.${armed}`) })
+        chip.setAttribute('aria-label', chip.title)
+        chip.classList.toggle('none', armed === 'none')
+        menu.replaceChildren(
+          h('p', null, h('strong', null, t('finisher.title')), h('small', null, t('finisher.hint'))),
+          ...ARMS.map(a => h('button', { type: 'button', class: 'quiet', role: 'menuitemradio', 'aria-checked': String(a === armed), onclick: () => { showMenu(false); game.setArmed(a) } },
+            icon(FINISHER_ICON[a]), h('span', null, td(`finisher.${a}`)))))
+      }
       // the same three readings as the line a screen reader gets, set apart so each can be found at a glance
       const said = solutionText(t(`weapon.${game.aim.weapon}.name`), game.aim.elevation, game.aim.power)
       if (solution.title !== said) { solution.title = said; solution.replaceChildren(...said.split('  ').map(part => h('span', null, part))) }

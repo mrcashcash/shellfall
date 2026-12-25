@@ -7,13 +7,14 @@ import { GRAVITY_MULT } from '../shared/match'
 import { DECOY_RANGE, DRIVE_STEP, ELEV_MAX, ELEV_MIN, FLARE_RANGE, FOG_SIGHT, GRAVITY, HALF, MAX_SPEED, MINE_TRIGGER, POWER_MAX, POWER_MIN, SIM_DT } from '../shared/constants'
 import { placeProblem } from '../shared/placing'
 import { directPaid } from '../shared/hudBits'
-import { PALETTE, PLACED, type Effect } from '../shared/match'
+import { PALETTE, PLACED, funOn, type Effect } from '../shared/match'
 import { makeRng } from '../shared/rng'
 import { SHOVE_SECS, aimDir, doused, driveCost, flightOf, fly, muzzle } from '../shared/sim'
 import { applyPatch, flatten, generateTerrain, heightAt, type Patch } from '../shared/terrain'
 import type { Aim, Charge, Field, GearId, Pickup, SimEvent, Tank, Terrain, WeaponId } from '../shared/types'
 import { DIRECT_CASH, WEAPONS, arcShare, driveOf } from '../shared/weapons'
 import { audio } from './audio'
+import { loadArmed, saveArmed, type Armed } from './armed'
 // many things here are called `t` (a tank), so the dictionary lookup goes by another name
 import { crateText, nm, t as say, td } from './i18n'
 import { h } from './dom'
@@ -52,6 +53,10 @@ export interface Game {
   aim: Aim
   setAim(change: Partial<Aim>): void
   fire(): void
+  /** the finisher armed on this device: it goes with every shot, and plays if the shot knocks out an enemy */
+  armed: Armed
+  /** arm another finisher, or none, and keep the choice for next time */
+  setArmed(a: Armed): void
   /** +1 forward along the barrel's heading, -1 back */
   drive(dir: number): void
   /** true while the player's own tank stands in a bog and so cannot drive */
@@ -529,9 +534,17 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       if (change.heading !== undefined) rig.behind(a.heading)
       store.emit()
     },
+    armed: loadArmed(localStorage),
+    setArmed(a) {
+      game.armed = a
+      saveArmed(localStorage, a)
+      store.emit()
+    },
     fire() {
       if (!game.canAct()) return
-      if (!link?.act({ a: 'fire', aim: { ...game.aim } })) return game.toast(say('game.notConnected'))
+      // the armed finisher rides on the shot; a serious room is sent none
+      const finish = game.armed !== 'none' && store.view && funOn(store.view.config) ? { finish: game.armed } : {}
+      if (!link?.act({ a: 'fire', aim: { ...game.aim }, ...finish })) return game.toast(say('game.notConnected'))
       fired = true
       store.emit()
     },
