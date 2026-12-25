@@ -41,7 +41,7 @@ const REFUSALS = [
   'not allowed', 'match already started', 'room is full', 'that room is a daily challenge', 'not now', 'colour not available', 'no such tank', 'no such side',
   'only the host can do that', 'no such skill', 'cannot kick that seat', 'that is not a map', 'only the host can start', 'the range is for one player',
   'need at least two players', 'both sides need a tank', 'not your turn', 'bad aim', 'cannot drive there', 'stuck in a bog', 'no such gear', 'you have none of those',
-  'cannot land there', 'too far away, or not open ground', 'there is a mine here already', 'no crates in this match', 'as many crates are out as there can be', 'your shield is at least that strong already', 'one spotting round a turn', 'the shop is closed', 'cannot buy that', 'unknown action', 'bad message',
+  'cannot land there', 'too far away, or not open ground', 'there is a mine here already', 'no crates in this match', 'as many crates are out as there can be', 'your shield is at least that strong already', 'one spotting round a turn', 'the shop is closed', 'cannot buy that', 'log in to buy before the first round', 'unknown action', 'bad message',
 ] as const
 
 /** What bots say in chat (`src/shared/bot.ts`), looked up the same way. */
@@ -175,7 +175,9 @@ export const en = {
   'lobby.waiting.host': 'Waiting for the host to start.',
   'lobby.full': 'This room is full. You can watch once the match starts.',
   // what a guest is told about the match: "Classic: 5 rounds, 60 seconds a turn, on rolling hills (compact), in two teams, starting with $1500. House rules: wind wild."
-  'lobby.summary': '{mode}: {rounds} rounds, {secs} seconds a turn, on {map}{size}{teams}, starting with ${cash}.{house}',
+  'lobby.summary': '{mode}: {rounds} rounds, {secs} seconds a turn, on {map}{size}{teams}, starting with ${cash}.{house}{arm}',
+  'lobby.summary.arm': ' Logged-in players can shop before round one.',
+  'lobby.arm': 'Shop before the first round (logged-in players)',
   'lobby.summary.compact': ' (compact)',
   'lobby.summary.teams': ', in two teams',
   'lobby.summary.ownMap': "the host's own map",
@@ -277,6 +279,12 @@ export const en = {
   'shop.upgrade.buy': 'Upgrade for ${price}',
   'shop.watching': 'You are watching this match.',
   'shop.ready': 'Ready for the next round',
+  'shop.ready.first': 'Ready for the first round',
+  'shop.ready.guest': 'Ready. The match starts when the others are',
+  'shop.first': 'Pick your tank and spend your starting cash before the first round.',
+  'shop.first.tank': 'Pick your tank before the first round.',
+  'shop.first.watching': 'The players are getting ready for the first round.',
+  'shop.first.guest': 'Log in to buy before the first round. You can still pick your tank here, and after round one the shop is open to everyone.',
   'shop.ready.done': 'Ready. Waiting for the others',
 
   // ---------- chat ----------
@@ -645,7 +653,7 @@ export const en = {
   'home.tab.solo': "Solo",
   'home.tab.more': "More",
   'home.practice.title': "Practice",
-  'home.practice.desc': "One easy bot, starts at once.",
+  'home.practice.desc': "One easy bot. Pick your tank, settings and shells, then start.",
   'home.campaign.title': "Campaign",
   'home.campaign.desc': "Ten set matches, each harder than the last.",
   'home.daily.title': "Daily challenge",
@@ -774,6 +782,7 @@ export const en = {
   "shop.tab.upgrades": "Upgrades",
   "shop.tab.gear": "Gear",
   "shop.tab.round": "Last round",
+  "shop.tab.tank": "Your tank",
   "shop.short": "Need ${n} more",
   "shop.wallet": "Your cash",
   "shop.pack": "{n} in a pack",

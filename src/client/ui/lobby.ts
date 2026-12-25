@@ -8,7 +8,7 @@ import './lobby.css'
 import { copyBox } from './dialog'
 import { clubTag, fillRankSlot } from './rankBadge'
 import { balanceTeams, fairness } from '../../shared/fair'
-import { CASH_CHOICES, DEFAULT_RULES, MODES, MAPS, PALETTE, RULE_CHOICES, bankOn, rulesOf } from '../../shared/match'
+import { CASH_CHOICES, DEFAULT_RULES, MODES, MAPS, RULE_CHOICES, armOn, bankOn, rulesOf } from '../../shared/match'
 import type { Mode, Rules } from '../../shared/match'
 import { queueOf, type Queue } from '../../shared/queue'
 import type { MapId } from '../../shared/types'
@@ -18,13 +18,12 @@ import { audio } from '../audio'
 import { warWait } from '../clubs'
 import { css, h } from '../dom'
 import { nm, t, td } from '../i18n'
-import { LOOKS, lookName, lookProgress, lookRule, PAINTS, paintName, paintRule, progressText, readCounters, unlocked } from '../looks'
 import type { Link } from '../net'
 import { fairPoints, ranksFor, seatPoints } from '../ranks'
 import { store } from '../store'
+import { group, tankPicker } from './tankPicker'
 
 const RULE_KEYS = ['gravity', 'wind', 'crates', 'sudden', 'weather', 'buildings', 'friendly'] as const
-const BODY_NUMS = [0, 1, 2, 3, 4, 5, 6, 7] as const
 /** the page of the room screen in use, and how far down it is scrolled: both are kept across the redraw every change brings */
 let tabNow: LobbyTab = 'players', scrolled = 0
 
@@ -146,7 +145,7 @@ export function lobbyScreen(link: Link, leave: () => void, elsewhere?: (what: Pa
     mode: t(`mode.${mode}.name`), rounds: v.config.rounds, secs: v.config.turnSecs,
     map: v.config.custom ? t('lobby.summary.ownMap') : t(`map.${v.config.map ?? 'hills'}`).toLowerCase(),
     size: v.config.size === 'compact' ? t('lobby.summary.compact') : '', teams: v.config.teams ? t('lobby.summary.teams') : '',
-    cash: v.config.cash ?? 1500, house: changed ? t('lobby.summary.house', { rules: changed }) : '',
+    cash: v.config.cash ?? 1500, house: changed ? t('lobby.summary.house', { rules: changed }) : '', arm: armOn(v.config) ? t('lobby.summary.arm') : '',
   })
   showRanks()
   const players = [
@@ -167,42 +166,7 @@ export function lobbyScreen(link: Link, leave: () => void, elsewhere?: (what: Pa
   ]
 
   // ---------- your tank ----------
-  /** one labelled group of choices */
-  const group = (label: string, cls: string, kids: unknown, note?: string | null) =>
-    h('div', { class: 'field' }, h('span', { class: 'label' }, label), h('div', { class: cls, role: 'group', 'aria-label': label }, kids as HTMLElement[]), note ? h('p', { class: 'note' }, note) : null)
-  const taken = new Set(v.players.filter(p => p.id !== store.you).map(p => p.color))
-  const counters = readCounters(), paintOpen = unlocked(counters), nextPaint = paintOpen.indexOf(false)
-  const tank = me ? [
-    group(t('lobby.look.colour'), 'swatches', PALETTE.map(c => h('button', {
-      type: 'button', class: 'swatch' + (me.color === c ? ' on' : ''), style: `background:${css(c)}`, disabled: taken.has(c),
-      'aria-label': t('lobby.colour.label', { hex: css(c) }), 'aria-pressed': String(me.color === c), onclick: () => link.act({ a: 'setup', color: c }),
-    }))),
-    // each body is shown as it will look in the match: the player's own colour and paint on the real model
-    group(t('lobby.look.body'), 'tanks', BODY_NUMS.map(i => {
-      const src = portrait(i, me.color, me.paint ?? 0)
-      return h('button', {
-        type: 'button', class: me.body === i ? 'on' : '', 'aria-pressed': String(me.body === i), onclick: () => link.act({ a: 'setup', body: i }),
-      }, src && h('img', { src, alt: '', width: 288, height: 192 }), h('span', null, t(`body.${i}.name`)))
-    })),
-    h('p', { class: 'perk' }, h('strong', null, td(`body.${me.body}.name`)), ' ', td(`body.${me.body}.desc`)),
-    group(t('lobby.look.paint'), 'chips', PAINTS.map((_, i) => {
-      const on = (me.paint ?? 0) === i, locked = !paintOpen[i] && !on
-      return h('button', {
-        type: 'button', class: (on ? 'on' : '') + (locked ? ' locked' : ''), disabled: locked, 'aria-pressed': String(on), title: locked ? t('paint.locked.title', { progress: progressText(i, counters) }) : paintRule(i) || t('paint.always'),
-        'aria-label': locked ? t('paint.locked.label', { name: paintName(i), progress: progressText(i, counters) }) : paintName(i), onclick: () => link.act({ a: 'setup', paint: i }),
-      }, paintName(i))
-    }), nextPaint >= 0 ? t('paint.next', { name: paintName(nextPaint), progress: progressText(nextPaint, counters) }) : null),
-    ...(['top', 'gear'] as const).map(kind => {
-      const open = unlocked(counters, LOOKS[kind]), worn = me[kind] ?? 0, next = open.indexOf(false)
-      return group(t(`lobby.look.${kind}`), 'chips', LOOKS[kind].map((_, i) => {
-        const on = worn === i, locked = !open[i] && !on, name = lookName(kind, i), progress = lookProgress(kind, i, counters)
-        return h('button', {
-          type: 'button', class: (on ? 'on' : '') + (locked ? ' locked' : ''), disabled: locked, 'aria-pressed': String(on), title: locked ? t('paint.locked.title', { progress }) : lookRule(kind, i) || t('paint.always'),
-          'aria-label': locked ? t('paint.locked.label', { name, progress }) : name, onclick: () => link.act({ a: 'setup', [kind]: i }),
-        }, name)
-      }), next >= 0 ? lookProgress(kind, next, counters) : null)
-    }),
-  ] : []
+  const tank = me ? tankPicker(link, me, v.players) : []
 
   // ---------- the match, for its host ----------
   /** a few choices side by side, one of them on */
@@ -229,6 +193,8 @@ export function lobbyScreen(link: Link, leave: () => void, elsewhere?: (what: Pa
     h('div', { class: 'flips' },
       flip(t('lobby.teams'), v.config.teams, on => config({ teams: on })),
       bankOn({ ...v.config, bank: true }) && flip(t('lobby.bank'), v.config.bank !== false, on => config({ bank: on })),
+      // only where a match has a shop at all
+      armOn({ ...v.config, arm: true }) && flip(t('lobby.arm'), v.config.arm !== false, on => config({ arm: on })),
       flip(t('lobby.open'), !!v.config.open, on => config({ open: on }))),
   ] : []
   const shells = WEAPON_IDS.filter(id => id !== 'slug')

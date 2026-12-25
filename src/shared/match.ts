@@ -34,7 +34,7 @@ export const TEAM_NAMES = ['Hawks', 'Wolves']
 export const GEAR: GearId[] = ['teleport', 'calm', 'decoy', 'mine', 'flare', 'discharger', 'cell', 'spotting']
 /** the gear that asks for a place on the ground */
 export const PLACED: readonly GearId[] = ['teleport', 'decoy', 'flare']
-export interface Config { rounds: number; turnSecs: number; teams: boolean; map: MapId; size?: 'full' | 'compact'; cash?: number; /** shown in the public list while in the lobby */ open?: boolean; /** set when this is an open game nobody hosts: which kind (see queue.ts) */ queue?: string; rules?: Rules; mode?: Mode; /** which campaign level this room is playing, if any */ campaign?: number | null; /** the day this room is playing as its daily challenge, if any */ daily?: string | null; /** true when the host has put their own drawn map on */ custom?: boolean; /** set when this room is one duel of a tournament */ tournament?: { code: string; round: number; slot: number }; /** false when the host wants everyone on the room's starting money, whatever their accounts hold */ bank?: boolean; /** what the shop charges, as a percentage of the listed prices: set by the operator when the room is made, never by the host */ prices?: number; /** set when this room is the match of one club against another: the challenge it settles and the two clubs */ clubMatch?: ClubWar }
+export interface Config { rounds: number; turnSecs: number; teams: boolean; map: MapId; size?: 'full' | 'compact'; cash?: number; /** shown in the public list while in the lobby */ open?: boolean; /** set when this is an open game nobody hosts: which kind (see queue.ts) */ queue?: string; rules?: Rules; mode?: Mode; /** which campaign level this room is playing, if any */ campaign?: number | null; /** the day this room is playing as its daily challenge, if any */ daily?: string | null; /** true when the host has put their own drawn map on */ custom?: boolean; /** set when this room is one duel of a tournament */ tournament?: { code: string; round: number; slot: number }; /** false when the host wants everyone on the room's starting money, whatever their accounts hold */ bank?: boolean; /** what the shop charges, as a percentage of the listed prices: set by the operator when the room is made, never by the host */ prices?: number; /** false when the host wants no supply stop before the first round: left out, there is one (see armOn) */ arm?: boolean; /** set when this room is the match of one club against another: the challenge it settles and the two clubs */ clubMatch?: ClubWar }
 
 /**
  * What something costs in this room. The operator can make the whole shop dearer or cheaper; a match played for a public
@@ -87,6 +87,16 @@ export const crateCap = (c: Config): number => CRATE_RULE[rulesOf(c).crates].max
  * a public table or a cup, where everyone has to start level, and not the modes in which money buys nothing.
  */
 export const bankOn = (c: Config): boolean => c.bank !== false && !c.daily && c.campaign == null && !c.tournament && c.mode !== 'range' && c.mode !== 'bare'
+
+/**
+ * True when a match with these settings may open with a supply stop before its first round. Never in the modes that have no
+ * shop or where money buys nothing, and never a day's challenge or a campaign level, which are played on the kit they set.
+ */
+export const armOn = (c: Config): boolean => c.arm !== false && c.mode !== 'bare' && c.mode !== 'range' && !c.daily && c.campaign == null
+/** True while a match stands in the supply stop before its first round: nothing has been fired, and there is no ground yet. */
+export const preMatch = (m: Match): boolean => m.phase === 'shop' && m.round === 0 && !m.world
+/** The same, told from what a player is shown: a supply stop with no round played. */
+export const firstStop = (v: { phase: Phase; round: number }): boolean => v.phase === 'shop' && v.round === 0
 
 /** Someone is back in time for their own turn: it gets the clock it had before the drop, never more. */
 function giveClockBack(m: Match, id: string): void {
@@ -909,11 +919,33 @@ function endRound(m: Match, now: number, fx: Effect[]): void {
     startRound(m, now, fx)
     return
   }
+  openShop(m, now, fx)
+}
+
+/** The supply stop opens: the clock is set, nothing bought so far can be taken back, and the bots do their buying at once. */
+function openShop(m: Match, now: number, fx: Effect[]): void {
   m.phase = 'shop'
   m.turnEndsAt = now + SHOP_SECS * 1000
   for (const p of m.players) p.bought = []
   for (const p of m.players) if (p.bot) for (const item of botShop(m, p.id)) purchase(p, item, rulesOf(m.config).banned, n => priced(m.config, n))
   fx.push({ e: 'state' })
+}
+
+/**
+ * The supply stop before the first round, for a match that has one. Buying there is for players with an account: a guest
+ * is counted as ready from the start, so nobody waits for someone who has nothing to do but choose a tank.
+ */
+function openFirstShop(m: Match, now: number, fx: Effect[]): void {
+  for (const p of m.players) {
+    // nothing left over from a match before this one is shown as a round played
+    p.roundDmg = 0; p.roundKills = 0; p.roundEarned = 0
+    // a banned shell is not shown in a kit it will be taken out of
+    for (const id of rulesOf(m.config).banned) p.ammo[id] = 0
+  }
+  m.lastSurvivor = null
+  m.lastTeam = null
+  m.ready = m.players.filter(p => !p.bot && !p.member).map(p => p.id)
+  openShop(m, now, fx)
 }
 
 /** Moves to the next player who can act, applying start-of-turn effects; ends the round if nobody can. */
@@ -1151,8 +1183,8 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       if (!sys || !inLobby) return 'not allowed'
       const p = playerOf(m, action.id)
       if (!p || p.bot) return 'not now'
-      if (typeof action.money === 'number' && Number.isFinite(action.money)) p.bank = Math.min(MAX_BANK, Math.max(0, Math.round(action.money)))
-      else delete p.bank
+      if (typeof action.money === 'number' && Number.isFinite(action.money)) { p.bank = Math.min(MAX_BANK, Math.max(0, Math.round(action.money))); p.member = true }
+      else { delete p.bank; delete p.member }
       fx.push({ e: 'state' })
       return null
     }
@@ -1286,7 +1318,9 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       return null
     }
     case 'setup': {
-      if (!me || !inLobby) return 'not now'
+      // the tank and its look can still be changed in the supply stop before the first round; the name and the side cannot
+      if (!me || !(inLobby || preMatch(m))) return 'not now'
+      if (!inLobby && (action.name !== undefined || action.team !== undefined)) return 'not now'
       if (action.color !== undefined) {
         if (!PALETTE.includes(action.color) || m.players.some(p => p !== me && p.color === action.color)) return 'colour not available'
       }
@@ -1330,6 +1364,7 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
         m.config.rules = next
       }
       if (typeof c.bank === 'boolean') m.config.bank = c.bank
+      if (typeof c.arm === 'boolean') m.config.arm = c.arm
       if (typeof c.cash === 'number' && CASH_CHOICES.includes(c.cash)) {
         m.config.cash = c.cash
         for (const p of m.players) p.money = c.cash
@@ -1419,7 +1454,9 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
         p.stake = p.money
       }
       m.round = 0
-      startRound(m, now, fx)
+      // with someone there who may buy, the match opens in the supply stop; with only guests and bots it begins at once
+      if (armOn(m.config) && humansOn(m).some(p => p.member)) openFirstShop(m, now, fx)
+      else startRound(m, now, fx)
       return null
     }
     case 'aim': {
@@ -1615,6 +1652,7 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
     }
     case 'buy': {
       if (!me || m.phase !== 'shop') return 'the shop is closed'
+      if (preMatch(m) && !me.member) return 'log in to buy before the first round'
       if (!purchase(me, action.item, rulesOf(m.config).banned, n => priced(m.config, n))) return 'cannot buy that'
       fx.push({ e: 'state' })
       return null

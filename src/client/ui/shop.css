@@ -20,6 +20,8 @@
 .shop .page .lead { margin: 12px 0 10px; }
 .shop .page-gear .goods, .shop .page-round .recap { margin-top: 14px; }
 .shop .page .recap + button { align-self: flex-start; }
+/* the player's own tank, before the first round: the room screen's choices, in a column that does not stretch across the window */
+.shop .tank-pick { display: flex; flex-direction: column; gap: 16px; width: min(560px, 100%); margin: 14px auto 0; }
 .shop > footer { position: static; flex: none; margin: 0; padding: 12px 22px 14px; background: rgba(14, 12, 40, 0.6); border-top: 1px solid var(--line); }
 .shop footer .wait { display: flex; flex-direction: column; gap: 5px; min-width: 3.4em; }
 .shop footer .who { display: flex; gap: 4px; }

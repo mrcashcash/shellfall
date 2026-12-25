@@ -14,13 +14,16 @@ import { keepShopTab, shopTabs, shortBy, type ShopTab } from './shopTabs'
 
 /** the page of the supply stop in use and how far down it is scrolled: kept across the redraw every purchase brings */
 let tabNow: ShopTab = 'shells', scrolled = 0, roundSeen = -1
-import { priced } from '../../shared/match'
+import { firstStop, priced } from '../../shared/match'
+import { tankPicker } from './tankPicker'
 import { moneyText } from '../../shared/hudBits'
 
 export function shopScreen(link: Link): HTMLElement {
   const v = store.view!
   const me = store.me()
   const ready = v.ready.includes(store.you)
+  /** the stop before the first round: there is no round to look back on, the tank can still be changed, and only players with an account buy */
+  const first = firstStop(v), guest = first && !!me && !me.member
   /** what this room charges: the operator may have set the whole shop dearer or cheaper */
   const cost = (base: number) => priced(v.config, base)
   const survivor = v.lastSurvivor && store.player(v.lastSurvivor)
@@ -94,12 +97,13 @@ export function shopScreen(link: Link): HTMLElement {
       return card(id, t(`item.${id}.name`), t(`item.${id}.desc`), cost(it.price), buy(cost(it.price), it.pack, id === 'fuel'), me!.items[id] ?? 0)
     }))],
     round: () => recap,
+    tank: () => [h('div', { class: 'lobby tank-pick' }, tankPicker(link, me!, v.players))],
   }
 
   // ---------- the screen: a head and a foot that stay put, and one page between them ----------
-  const offered = shopTabs(!!me)
-  // every supply stop opens on the shells again
-  if (roundSeen !== v.round) { roundSeen = v.round; tabNow = offered[0]; scrolled = 0 }
+  const offered = shopTabs(!!me, first)
+  // every supply stop opens on the shells again; a guest before the first round, who cannot buy yet, on their tank
+  if (roundSeen !== v.round) { roundSeen = v.round; tabNow = offered.find(id => id === (guest ? 'tank' : 'shells')) ?? offered[0]; scrolled = 0 }
   tabNow = keepShopTab(tabNow, offered)
   const page: HTMLElement = h('div', { class: `page page-${tabNow}`, role: 'tabpanel', onscroll: () => { scrolled = page.scrollTop } }, pages[tabNow]() as HTMLElement[])
   const waiting = v.players.filter(p => p.bot || v.ready.includes(p.id)).length
@@ -109,11 +113,12 @@ export function shopScreen(link: Link): HTMLElement {
     h('header', null,
       h('div', null,
         h('h2', null, t('shop.title', { round: v.round + 1, rounds: v.config.rounds })),
-        h('p', { class: 'note' }, v.lastTeam !== null && v.lastTeam !== undefined ? t('shop.last.team', { team: t(v.lastTeam === 0 ? 'team.0' : 'team.1') }) : survivor ? t('shop.last.survivor', { name: nm(survivor.name) }) : t('shop.last.nobody')),
+        h('p', { class: 'note' }, first ? t(guest ? 'shop.first.tank' : me ? 'shop.first' : 'shop.first.watching') : v.lastTeam !== null && v.lastTeam !== undefined ? t('shop.last.team', { team: t(v.lastTeam === 0 ? 'team.0' : 'team.1') }) : survivor ? t('shop.last.survivor', { name: nm(survivor.name) }) : t('shop.last.nobody')),
       ),
       me && h('div', { class: 'wallet' }, h('small', null, t('shop.wallet')), h('div', { class: 'money' }, moneyText(me.money))),
     ),
     teach && h('p', { class: 'shop-tip', role: 'status' }, t('tip.shop.buy'), ' ', h('button', { type: 'button', class: 'link', onclick: (e: Event) => { coach.skip(); (e.currentTarget as HTMLElement).parentElement!.remove() } }, t('tip.skip'))),
+    guest && h('p', { class: 'shop-tip', role: 'status' }, t('shop.first.guest')),
     tabs, page,
     h('footer', null,
       h('div', { class: 'wait' },
@@ -124,7 +129,7 @@ export function shopScreen(link: Link): HTMLElement {
       me && h('button', { type: 'button', class: 'undo', disabled: ready || !last, onclick: () => link.act({ a: 'undo' }) },
         last ? t('shop.undo', { name: nameOf(last.item), price: last.price }) : t('shop.undo.none')),
       me && h('button', { type: 'button', class: 'primary big', disabled: ready, onclick: () => link.act({ a: 'ready' }) },
-        ready ? t('shop.ready.done') : t('shop.ready')),
+        ready ? t(guest ? 'shop.ready.guest' : 'shop.ready.done') : t(first ? 'shop.ready.first' : 'shop.ready')),
     ),
   )
   // a purchase redraws the whole screen: put the page back where it was

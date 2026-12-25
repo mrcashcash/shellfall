@@ -1,10 +1,13 @@
-/** The supply stop is a few short pages: the three shelves, and the round just played. */
-export const SHOP_TABS = ['shells', 'upgrades', 'gear', 'round'] as const
+/** The supply stop is a few short pages: the three shelves, and the round just played or, before the first, the player's own tank. */
+export const SHOP_TABS = ['tank', 'shells', 'upgrades', 'gear', 'round'] as const
 export type ShopTab = (typeof SHOP_TABS)[number]
 
-/** The tabs offered: a player gets the shelves and the round, someone watching only the round. */
-export function shopTabs(playing: boolean): ShopTab[] {
-  return SHOP_TABS.filter(id => playing || id === 'round')
+/**
+ * The tabs offered: a player gets the shelves and the round, someone watching only the round. Before the first round
+ * there is no round to look back on: a player gets their tank in its place, which can still be changed there.
+ */
+export function shopTabs(playing: boolean, first = false): ShopTab[] {
+  return SHOP_TABS.filter(id => (playing ? id !== (first ? 'round' : 'tank') : id === 'round'))
 }
 
 /** The tab to show: the one in use while it is offered, else the first. */

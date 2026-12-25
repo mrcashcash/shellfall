@@ -6,7 +6,7 @@ import { keysHelp } from './ui/controls'
 import { waitBar, waitOf, type Panel, type Wait } from './ui/waitBar'
 import './ui/waitBar.css'
 import { MEDALS, earned } from '../shared/achievements'
-import type { Action } from '../shared/match'
+import { firstStop, type Action } from '../shared/match'
 import { levelActions, stars } from '../shared/campaign'
 import { dailyActions, dayOf, isWeek, weekKey } from '../shared/daily'
 import { editorScreen } from './ui/editor'
@@ -104,7 +104,7 @@ function wearSavedLook(): void {
 }
 let lookSent = false
 
-/** A practice room: one easy bot, long turns, and straight into the match. */
+/** A practice room: one easy bot and long turns, then the room screen, where the player sets it up as they like and starts it. */
 let practising = false
 let pendingMap: string | null = null
 let editorEl: HTMLElement | null = null
@@ -208,14 +208,14 @@ function startPractice(): void {
   if (!v || v.phase !== 'lobby' || v.hostId !== store.you || v.players.length !== 1) return
   if (pendingLevel !== null) {
     // -1 is the target range, -2 today's challenge, -3 this week's twist, -4 the guided first match; anything else is a campaign level
-    const acts: Action[] = pendingLevel === -4 ? [{ a: 'addBot', skill: 1 }, { a: 'config', config: { rounds: 3, turnSecs: 90, size: 'compact', bank: false } }, { a: 'start' }] : pendingLevel === -3 ? dailyActions(weekKey(Date.now())) : pendingLevel === -2 ? dailyActions(dayOf(Date.now())) : pendingLevel < 0 ? [{ a: 'config', config: { mode: 'range', rounds: 3, turnSecs: 90 } }, { a: 'start' }] : levelActions(pendingLevel)
+    const acts: Action[] = pendingLevel === -4 ? [{ a: 'addBot', skill: 1 }, { a: 'config', config: { rounds: 3, turnSecs: 90, size: 'compact', bank: false, arm: false } }, { a: 'start' }] : pendingLevel === -3 ? dailyActions(weekKey(Date.now())) : pendingLevel === -2 ? dailyActions(dayOf(Date.now())) : pendingLevel < 0 ? [{ a: 'config', config: { mode: 'range', rounds: 3, turnSecs: 90 } }, { a: 'start' }] : levelActions(pendingLevel)
     for (const act of acts) link?.act(act)
     pendingLevel = null
     return
   }
   link?.act({ a: 'addBot', skill: 1 })
+  // not started: the player picks a tank and the settings in the room, and presses Start when ready
   link?.act({ a: 'config', config: { turnSecs: 90, rounds: 3 } })
-  link?.act({ a: 'start' })
 }
 
 /** A campaign level: a private room set up as the level says. From a finished level it leaves that room first. */
@@ -395,7 +395,8 @@ function render(): void {
   }
   homeEl = null
   const mine = store.me()
-  if (v.phase === 'lobby' && mine && lookSent) localStorage.setItem('shellfall.look', JSON.stringify({ color: mine.color, body: mine.body, paint: mine.paint ?? 0, top: mine.top ?? 0, gear: mine.gear ?? 0 }))
+  // the tank as it was last chosen, in the room or in the supply stop before the first round
+  if ((v.phase === 'lobby' || firstStop(v)) && mine && lookSent) localStorage.setItem('shellfall.look', JSON.stringify({ color: mine.color, body: mine.body, paint: mine.paint ?? 0, top: mine.top ?? 0, gear: mine.gear ?? 0 }))
   if (inMatch) { screen.replaceChildren(); hud.update(); return }
   if (!link) return
   // elsewhere with a seat kept: the panel stays as it is, and only the bar follows the table
