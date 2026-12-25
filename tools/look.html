@@ -1,0 +1,44 @@
+<!doctype html><meta charset="utf-8"><title>look</title>
+<!-- Development only: one vehicle close up, built from code (left) and from its Blender file (right), under the same lights.
+     Run `npx vite`, then open /tools/look.html?b=0 (b is the vehicle's place in VEHICLES). z sets the distance. -->
+<body style="margin:0;background:#3c4250;color:#fff;font:600 15px sans-serif">
+<div id="out" style="display:grid;grid-template-columns:repeat(2,1fr);gap:2px"></div>
+<script type="module">
+import * as THREE from 'three'
+import { buildTank } from '/src/client/scene/models.ts'
+import { loadAuthored } from '/src/client/scene/authored.ts'
+const q = new URLSearchParams(location.search), body = Number(q.get('b') ?? 0), dist = Number(q.get('z') ?? 1)
+const W = 1100, H = 620
+const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })
+r.setSize(W, H, false); r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.25; r.setClearColor(0x59606e, 1)
+function shot(label, view) {
+  const scene = new THREE.Scene()
+  scene.add(new THREE.HemisphereLight(0xcfd8ff, 0x2a2440, 1.1))
+  const key = new THREE.DirectionalLight(0xffd9a0, 3.2); key.position.set(6, 9, 7)
+  const rim = new THREE.DirectionalLight(0xbcd0ff, 0.9); rim.position.set(-7, 5, -6)
+  scene.add(key, rim)
+  const model = buildTank(body, 0x6b7a4a, 0, {})
+  model.setAim(0.35, 22); model.update(1, 0); model.update(1, 1)
+  scene.add(model.group)
+  model.group.traverse(o => { if (o.isSprite) o.visible = false })
+  model.group.updateWorldMatrix(true, true)
+  const box = new THREE.Box3()
+  model.group.traverse(o => { if (o.isMesh && o.visible && !o.material.transparent && o.material.depthWrite) { o.geometry.computeBoundingBox(); box.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld)) } })
+  const size = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3()), rad = Math.max(size.x, size.z) * 0.5
+  mid.y = box.min.y + Math.min(size.y, rad * 1.1) / 2
+  const cam = new THREE.PerspectiveCamera(26, W / H, 0.1, 200)
+  cam.position.copy(mid).add(new THREE.Vector3(...view).normalize().multiplyScalar(rad / Math.sin(13 * Math.PI / 180) * 1.05 * dist))
+  cam.lookAt(mid)
+  r.render(scene, cam)
+  const img = new Image(); img.src = r.domElement.toDataURL('image/png'); img.style.cssText = 'width:100%;display:block'
+  const d = document.createElement('div'); d.style.position = 'relative'
+  const t = document.createElement('span'); t.textContent = label; t.style.cssText = 'position:absolute;left:10px;top:8px;background:#000a;padding:3px 8px;border-radius:4px'
+  d.append(img, t); return d
+}
+const views = [[1, 0.42, 0.8], [-0.9, 0.5, 0.9], [0.25, 1, -0.5]]
+const old = views.map(v => shot('Built from code', v))
+await loadAuthored()
+const neu = views.map(v => shot('From the Blender file', v))
+for (let i = 0; i < views.length; i++) document.getElementById('out').append(old[i], neu[i])
+document.title = 'look done'
+</script>

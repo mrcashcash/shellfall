@@ -15,7 +15,7 @@ export interface Authored {
   shade: THREE.Texture
 }
 
-const NAMES = ['wedge'] as const
+const NAMES = ['wedge', 'crawler', 'hover', 'walker', 'bulwark', 'rover', 'manta', 'strider'] as const
 const MATS: readonly string[] = ['paint', 'steel', 'bright', 'rubber', 'glass', 'lamp', 'beacon', 'canvas', 'red', 'green', 'duct']
 const loaded = new Map<string, Authored>()
 
