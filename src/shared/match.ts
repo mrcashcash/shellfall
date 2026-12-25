@@ -414,7 +414,8 @@ function ringTurn(m: Match, by: string): number {
   let h = (0x811c9dc5 ^ (m.nextMine ?? 0)) >>> 0
   const stir = (v: number): void => { h = Math.imul(h ^ v, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16 }
   for (const k of key) stir(k)
-  for (let i = 0; i < by.length; i++) stir(by.charCodeAt(i))
+  // the seat, not the id: a shared replay puts stand-in ids in place of the real ones, and must sow the same ring
+  stir(m.players.findIndex(p => p.id === by) + 1)
   for (const k of key) stir(k)
   return ((h >>> 0) / 4294967296) * Math.PI * 2
 }

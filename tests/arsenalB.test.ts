@@ -407,6 +407,19 @@ describe('Sapper Charge', () => {
 })
 
 describe('Minelayer', () => {
+  it('sows the same ring when the match is played again under stand-in ids, as a shared replay is', () => {
+    const g = table([[0, 0], [80, 60]])
+    g.m.mineKey = [11, 22, 33]
+    g.player('a').ammo.minelayer = 1
+    const again = structuredClone(g.m), aim = aimAt(g.w, g.tankOf('a'), 60, 0, 'minelayer')
+    again.players[0].id = 'p1'; again.hostId = 'p1'
+    again.order = again.order.map(id => (id === 'a' ? 'p1' : id))
+    again.world!.tanks.find(t => t.id === 'a')!.id = 'p1'
+    apply(g.m, 'a', { a: 'fire', aim }, 2000)
+    apply(again, 'p1', { a: 'fire', aim }, 2000)
+    expect(g.m.mines).toHaveLength(SOWN_MINES)
+    expect(again.mines.map(k => [k.x, k.z])).toEqual(g.m.mines.map(k => [k.x, k.z]))
+  })
   it('turns the ring by the match\'s own dice, so the flight everyone watched does not say where the mines lie', () => {
     const lie = (dice: number) => { const g = table([[0, 0], [80, 60]]); g.m.mineKey = [dice]; g.fire('minelayer', 60, 0); return g.m.mines.map(k => [k.x, k.z]) }
     expect(lie(1)).toHaveLength(SOWN_MINES)
