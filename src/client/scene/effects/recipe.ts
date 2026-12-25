@@ -77,6 +77,13 @@ const KINDS: Partial<Record<ShellKind, Partial<Recipe>>> = {
   // no fire at all: the ground itself rolls away and dust jumps from the whole area
   quake: { flash: 0, light: 0.12, tint: 0xb890ff, fire: 0, crown: 14, crownLinks: 4, crownUp: 0.42, crownOut: 0.7, clods: 90, trails: 0, embers: 0, skirt: 40, column: 0, scorch: 0, rim: 0, rings: [ring(1.5, 1.5, 0, 3.6, 1, 0), ring(1.6, 1.6, 0.28, 2.8, 1, 0), ring(1.7, 1.8, 0.6, 1.9, 0.9, 0)], special: 'area' },
   mole: { flash: 0.7, light: 0.5, fire: 7, fireUp: 1.6, fireOut: 0.4, crown: 12, crownLinks: 6, crownUp: 1.7, crownOut: 0.6, clods: 60, trails: 2, embers: 20, column: 3.5, scorch: 1.1, rim: 0.5, rings: [ring(2.6, 0.8, 0, 1, 0.9, 0)], special: 'geyser' },
+  // between a Heavy Slug and a Sunfall: a tall, full fireball over a wide crown, and a second ring after the first
+  breaker: { flash: 1.7, light: 1.4, tint: 0xffd9a0, fire: 40, fireUp: 0.9, fireOut: 1.1, fireSize: 1.05, crown: 19, crownLinks: 5, crownUp: 0.9, crownOut: 1.3, clods: 80, trails: 10, embers: 110, skirt: 32, column: 7, scorch: 1.45, rim: 1.3, rings: [ring(2.6, 0.9, 0, 0.7, 0.9, 0.8), ring(3, 1.4, 0.3, 0, 0.5, 0.3)] },
+  // a hard white point and a thin jet: it is made to go through, not to throw earth about
+  piercer: { flash: 2.1, light: 1.2, tint: 0xc9a0ff, fire: 8, fireUp: 1.8, fireOut: 0.4, fireSize: 0.8, soot: 0.4, crown: 5, crownUp: 1.3, crownOut: 0.5, clods: 8, trails: 0, embers: 100, emberSpeed: 1.5, skirt: 6, column: 1.4, scorch: 1.1, rim: 1.6, rings: [ring(2.4, 0.3, 0, 0, 0.3, 1.2)] },
+  dropshot: { tint: 0x9fd8ff, fireUp: 1.2, fireOut: 0.85, crownUp: 1.2, crownOut: 0.8 },
+  // five of these in a row: earth thrown up and little fire in each
+  furrow: { flash: 0.9, light: 0.5, fire: 6, fireOut: 0.6, soot: 0.7, crown: 9, crownLinks: 5, crownUp: 1.1, crownOut: 0.9, clods: 30, trails: 0, embers: 16, skirt: 10, column: 1.2, scorch: 1, rim: 0.4, rings: [ring(1.8, 0.5, 0, 0.5, 0.9, 0)] },
   sunfall: { flash: 2, light: 1.6, tint: 0xfff0d0, fire: 46, fireUp: 0.9, fireOut: 1.05, fireSize: 1, crown: 18, crownLinks: 4, crownUp: 0.7, crownOut: 1.1, clods: 90, trails: 12, embers: 140, skirt: 40, column: 9, scorch: 1.4, rim: 1.6, rings: [ring(2.6, 1.3, 0, 1, 1, 1), ring(3.2, 2.2, 0.45, 0, 0.7, 0.3)], special: 'cap' },
 }
 

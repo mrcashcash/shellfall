@@ -44,6 +44,15 @@ describe('recipeFor', () => {
     expect(make('lance').special).toBe('line')
     expect(make('mole').special).toBe('geyser')
   })
+  it('makes a Breaker more than a Heavy Slug and less than a Sunfall, and a Furrow mostly earth', () => {
+    for (const k of ['fire', 'column', 'embers'] as const) {
+      expect(make('breaker')[k], k).toBeGreaterThan(make('heavy')[k])
+      expect(make('breaker')[k], k).toBeLessThan(make('sunfall')[k])
+    }
+    expect(make('breaker').rings.length).toBe(2)
+    expect(make('furrow').fire).toBeLessThan(make('slug').fire)
+    expect(make('furrow').crown).toBeGreaterThan(make('furrow').fire)
+  })
   it('throws a wider crown for a Heavy Slug than for a Slug, and a taller, narrower one for a Burrower', () => {
     expect(make('heavy').crownOut).toBeGreaterThan(make('slug').crownOut)
     expect(make('burrower').crownUp).toBeGreaterThan(make('heavy').crownUp)

@@ -5,6 +5,7 @@ export type Vec3 = { x: number; y: number; z: number }
 export type WeaponId =
   | 'slug' | 'heavy' | 'scatter' | 'burrower' | 'mud' | 'skipper'
   | 'ember' | 'roller' | 'airburst' | 'lance' | 'quake' | 'sunfall' | 'seeker' | 'trident' | 'napalm' | 'mole' | 'smoke' | 'magnet'
+  | 'breaker' | 'piercer' | 'dropshot' | 'furrow'
 export type UpgradeId = 'armour' | 'barrel' | 'tracks' | 'loader' | 'ward' | 'mender' | 'sight'
 export type ItemId = 'shield' | 'chute' | 'fuel' | 'repair' | 'teleport' | 'calm' | 'decoy' | 'mine'
 /** gear that is used by hand during a turn */
@@ -116,7 +117,7 @@ export type SimEvent =
   | { k: 'struct'; t: number; id: number; hp: number }
   | { k: 'collapse'; t: number; id: number }
   | { k: 'field'; t: number; kind: FieldKind; pos: Vec3; r: number }
-  | { k: 'hit'; t: number; tank: string; dmg: number; hp: number; shield: number; by: string; /** the shell landed on the tank itself */ direct?: boolean }
+  | { k: 'hit'; t: number; tank: string; dmg: number; hp: number; shield: number; by: string; /** the shell landed on the tank itself */ direct?: boolean; /** it went through a shield that was up, and left it as it was */ pierce?: boolean }
   | { k: 'fall'; t: number; tank: string; to: Vec3; chute: boolean }
   | { k: 'death'; t: number; tank: string; by: string }
   | { k: 'miss'; t: number }

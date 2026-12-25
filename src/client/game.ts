@@ -4,7 +4,7 @@ import { HOLD_RATE, beatFor } from './scene/show/beat'
 import { matchRecord } from './progress'
 import * as THREE from 'three'
 import { GRAVITY_MULT } from '../shared/match'
-import { ELEV_MAX, ELEV_MIN, FOG_SIGHT, GRAVITY, MAX_SPEED, POWER_MAX, POWER_MIN, SIM_DT } from '../shared/constants'
+import { ELEV_MAX, ELEV_MIN, FOG_SIGHT, GRAVITY, HALF, MAX_SPEED, POWER_MAX, POWER_MIN, SIM_DT } from '../shared/constants'
 import { PALETTE, type Effect } from '../shared/match'
 import { makeRng } from '../shared/rng'
 import { aimDir, flightOf, fly, muzzle } from '../shared/sim'
@@ -234,6 +234,10 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   guide.frustumCulled = false
   guide.visible = false
   stage.scene.add(guide)
+  // the ground under the top of the arc, shown for a shell that stops there and falls
+  const dropMark = new THREE.Mesh(new THREE.RingGeometry(1, 1.4, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 2.1, 0.8), transparent: true, opacity: 0.85, depthTest: false, fog: false }))
+  dropMark.visible = false
+  stage.scene.add(dropMark)
   const m4 = new THREE.Matrix4()
 
   // supply crates lying about the map
@@ -507,7 +511,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       for (const e of events) end = Math.max(end, e.k === 'path' ? e.t + (e.pts.length / 3 - 1) * e.dt : e.t)
       endSweep()
       play = { events, idx: 0, time: 0, end: end + (plan?.tail ?? 1), flying: [], done, pickups: [...pickups], final, film: plan && filmFor(events, plan), slow: plan?.slow, real: 0 }
-      guide.visible = false
+      guide.visible = dropMark.visible = false
       store.emit()
     })
   }
@@ -710,9 +714,9 @@ export function createGame(canvas: HTMLCanvasElement): Game {
           if (e.direct) fx.number({ x: p.x, y: p.y + 3, z: p.z }, say('hud.direct', { cash: DIRECT_CASH }), '#fff3d6')
           u.model.setShield(e.shield > 0)
           u.model.setDamage(1 - e.hp / (t?.max ?? 100))
-          u.model.hit(lastBlast, e.dmg, e.shield > 0)
+          u.model.hit(lastBlast, e.dmg, e.shield > 0 && !e.pierce)
           if (!play?.replay) holdLeft = Math.max(holdLeft, beatFor({ kill: false, direct: !!e.direct, dmg: e.dmg, last: !!play?.final }, calm.matches).hold)
-          audio.hit(heardFrom(p.x, p.y, p.z), e.shield > 0); if (!play?.replay && (e.tank === store.you || e.by === store.you)) buzz(e.tank === store.you ? 'hurt' : 'hit'); if (t?.target) audio.targetHit(heardFrom(p.x, p.y, p.z))
+          audio.hit(heardFrom(p.x, p.y, p.z), e.shield > 0 && !e.pierce); if (!play?.replay && (e.tank === store.you || e.by === store.you)) buzz(e.tank === store.you ? 'hurt' : 'hit'); if (t?.target) audio.targetHit(heardFrom(p.x, p.y, p.z))
         }
         store.emit()
         break
@@ -1038,6 +1042,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     const me = store.myTank()
     guide.visible = !!me && game.canAct()
     ghost.show(guide.visible, stage.time())
+    dropMark.visible = false
     if (!guide.visible || !me) return
     const a = game.aim, f = flightOf(a.weapon)
     const start = muzzle({ ...me, heading: a.heading, elevation: a.elevation })
@@ -1051,6 +1056,16 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     const v = { x: d.x * sp, y: d.y * sp, z: d.z * sp }, p = { ...start }
     const steps = Math.max(1, Math.round(span / SIM_DT / guide.count))
     const magnets = liveFields.filter(k => k.kind === 'magnet')
+    if (f.drop) {
+      // flown on its own to the top of the arc, which is further than the dots go
+      const q = { ...start }, u = { ...v }
+      for (let i = 0; i < 20 / SIM_DT; i++) {
+        if (!fly(f, q, u, g, wind, magnets)) continue
+        dropMark.visible = Math.abs(q.x) < HALF && Math.abs(q.z) < HALF
+        dropMark.position.set(q.x, ground(q.x, q.z) + 0.5, q.z)
+        break
+      }
+    }
     for (let i = 0; i < guide.count; i++) {
       for (let s = 0; s < steps; s++) {
         fly(f, p, v, g, wind, magnets)

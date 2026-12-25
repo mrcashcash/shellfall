@@ -551,7 +551,7 @@ function dropCrate(m: Match): void {
   m.crateRng = rng.state()
 }
 
-const CRATE_SHELLS: WeaponId[] = ['scatter', 'burrower', 'roller', 'airburst', 'ember', 'lance', 'quake']
+const CRATE_SHELLS: WeaponId[] = ['scatter', 'burrower', 'roller', 'airburst', 'ember', 'lance', 'quake', 'piercer', 'dropshot', 'furrow']
 
 /** Hands the shooter every crate a blast of this shot reached. */
 function collectCrates(m: Match, by: string, events: SimEvent[]): Pickup[] {

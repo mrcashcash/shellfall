@@ -11,6 +11,10 @@ const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 /** relative aiming error by skill: where a bot starts, and how tight it gets as it ranges in shot by shot */
 const START = [0, 0.16, 0.065, 0.035]
 const FLOOR = [0, 0.04, 0.01, 0.004]
+/** a bot fires no shell at anything nearer than this many of the shell's blast radii */
+const SAFE_BLASTS = 1.5
+/** when the best aim a bot can find still lands this far from its target, something is in the way */
+const BLOCKED = 8
 
 /** Finds the aim that lands nearest a point, by dry-running the ballistics and correcting. */
 function solve(w: World, me: Tank, at: { x: number; z: number }, weapon: WeaponId, elevations: number[]): { aim: Aim; miss: number } {
@@ -21,7 +25,8 @@ function solve(w: World, me: Tank, at: { x: number; z: number }, weapon: WeaponI
   let best: Aim = { heading: me.heading, elevation: 45, power: 50, weapon: 'slug' }, bestMiss = Infinity
   for (const elevation of elevations) {
     let heading = wanted
-    let power = clamp((Math.sqrt((range * g) / Math.sin((2 * elevation * Math.PI) / 180)) / topSpeed) * 100, POWER_MIN, POWER_MAX)
+    // a shell that drops comes down under the top of its arc: half as far as a plain one thrown as hard
+    let power = clamp((Math.sqrt((range * (f.drop ? 2 : 1) * g) / Math.sin((2 * elevation * Math.PI) / 180)) / topSpeed) * 100, POWER_MIN, POWER_MAX)
     for (let i = 0; i < 12; i++) {
       const aim: Aim = { heading, elevation, power, weapon }
       const land = predictLanding(w, me, aim)
@@ -91,18 +96,28 @@ export function botAim(m: Match, botId: string, rng: Rng): Aim {
     }
   }
 
-  // smoke and magnets do no harm, so they are never fired at anyone
-  const owned = WEAPON_IDS.filter(id => id !== 'slug' && id !== 'mud' && id !== 'smoke' && id !== 'magnet' && p.ammo[id] > 0 && !(range < 45 && WEAPONS[id].blast > 25))
+  // smoke and magnets do no harm, so they are never fired at anyone; and nothing is fired so near that its own blast would reach home
+  const owned = WEAPON_IDS.filter(id => id !== 'slug' && id !== 'mud' && id !== 'smoke' && id !== 'magnet' && p.ammo[id] > 0 && range >= WEAPONS[id].blast * SAFE_BLASTS)
   let weapon: WeaponId = 'slug'
   const toughness = target.hp + target.shield
-  if (owned.length > 0 && toughness > 30 && rng.next() < (skill === 1 ? 0.3 : 0.6)) {
+  // a shield worth going through is gone through
+  if (skill >= 2 && target.shield >= 20 && owned.includes('piercer')) weapon = 'piercer'
+  else if (owned.length > 0 && toughness > 30 && rng.next() < (skill === 1 ? 0.3 : 0.6)) {
     // the big shells are kept for targets that can take them
     const pricey = owned.reduce((a, b) => (WEAPONS[b].price > WEAPONS[a].price ? b : a))
     const modest = owned.filter(id => WEAPONS[id].price < 1000)
     weapon = skill >= 2 && toughness > 60 && rng.next() < 0.5 ? pricey : modest.length ? modest[rng.int(0, modest.length - 1)] : 'slug'
   }
 
-  const best = solve(w, me, target.pos, weapon, skill === 1 ? [45] : skill === 2 ? [70, 55, 40, 30] : [70, 60, 50, 40, 30]).aim
+  const elevations = skill === 1 ? [45] : skill === 2 ? [70, 55, 40, 30] : [70, 60, 50, 40, 30]
+  let found = solve(w, me, target.pos, weapon, elevations)
+  if (found.miss > BLOCKED) {
+    // nothing gets there, so there is ground in the way: a Furrow cuts into it. Failing that, a shell that drops
+    // is not thrown away on a place it cannot reach
+    const instead: WeaponId | null = skill >= 2 && weapon !== 'furrow' && owned.includes('furrow') ? 'furrow' : flightOf(weapon).drop ? 'slug' : null
+    if (instead) { weapon = instead; found = solve(w, me, target.pos, weapon, elevations) }
+  }
+  const best = found.aim
   // far things are hard to judge in fog
   const murky = m.weather === 'fog' && range > FOG_SIGHT
   // a target in smoke is a guess
@@ -234,7 +249,7 @@ export function botShop(m: Match, botId: string): (WeaponId | ItemId | UpgradeId
   }
   // and mud for a wall, in the rounds between
   if (p.bot >= 2 && money > 1200 && quirk % 2 === 0 && p.ammo.mud === 0) buy('mud')
-  const wish: WeaponId[] = ['sunfall', 'heavy', 'quake', 'scatter', 'skipper', 'airburst', 'roller', 'seeker', 'burrower', 'mole', 'lance', 'trident', 'napalm', 'ember', 'heavy']
+  const wish: WeaponId[] = ['sunfall', 'heavy', 'quake', 'scatter', 'skipper', 'airburst', 'roller', 'seeker', 'burrower', 'mole', 'lance', 'trident', 'napalm', 'ember', 'heavy', 'breaker', 'piercer', 'dropshot', 'furrow']
   const offset = (m.round + botId.length + botId.charCodeAt(botId.length - 1)) % wish.length
   for (let i = 0; i < wish.length; i++) {
     const id = wish[(i + offset) % wish.length]

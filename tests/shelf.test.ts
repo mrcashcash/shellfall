@@ -11,6 +11,9 @@ describe('the shop shelves', () => {
     expect(shellFacts('heavy')).toEqual([['dmg', '44'], ['blast', '12'], ['shot', '$167']])
     expect(shellFacts('scatter')[0]).toEqual(['dmg', '5 × 22'])
   })
+  it('print a Furrow\'s damage once: its five craters hurt a tank once', () => {
+    expect(shellFacts('furrow')).toEqual([['dmg', '20'], ['blast', '5'], ['shot', '$225']])
+  })
   it('do not print a damage figure for shells that do none, and give fire its own', () => {
     expect(shellFacts('smoke').map(f => f[0])).toEqual(['reach', 'shot'])
     expect(shellFacts('ember')[0]).toEqual(['fire', '18'])

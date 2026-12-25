@@ -4,7 +4,7 @@ import {
 import type { Rng } from './rng'
 import { crater, heightAt, inBounds, mound, normalAt } from './terrain'
 import type { Aim, FieldKind, ShellKind, Struct, SimEvent, Tank, Terrain, Vec3 } from './types'
-import { DIRECT_DAMAGE, FIRE_CELLS, FIRE_DAMAGE, WEAPONS, type WeaponDef } from './weapons'
+import { DIRECT_DAMAGE, FIRE_CELLS, FIRE_DAMAGE, FURROW_CUTS, WEAPONS, type WeaponDef } from './weapons'
 
 export interface World { /** which side each player is on, in a team match */ sides?: Record<string, number>; /** how much of a blast a team-mate takes: 1 unless the rules say less */ friendly?: number; terrain: Terrain; tanks: Tank[]; wind: Vec3; /** height of the sea, once it has started to rise */ water?: number; /** pull on shells, when the host has changed it */ gravity?: number; /** magnets in the ground, which pull at shells */ magnets?: { x: number; y: number; z: number }[]; /** rain: slopes are harder to climb */ wet?: boolean; structs?: Struct[] }
 
@@ -40,12 +40,13 @@ function blastOn(w: World, tank: Tank, by: string, amount: number): number {
   return mates ? Math.round(amount * (w.friendly ?? 1)) : amount
 }
 
-function damage(tank: Tank, amount: number, by: string, t: number, out: SimEvent[], direct = false): void {
+/** Takes damage off a tank: off its shield first, unless the shell is one that goes through shields. */
+function damage(tank: Tank, amount: number, by: string, t: number, out: SimEvent[], direct = false, pierce = false): void {
   if (!tank.alive || amount <= 0) return
-  const soaked = Math.min(tank.shield, amount)
+  const soaked = pierce ? 0 : Math.min(tank.shield, amount)
   tank.shield -= soaked
   tank.hp = Math.max(0, tank.hp - (amount - soaked))
-  out.push({ k: 'hit', t, tank: tank.id, dmg: amount, hp: tank.hp, shield: tank.shield, by, ...(direct ? { direct } : {}) })
+  out.push({ k: 'hit', t, tank: tank.id, dmg: amount, hp: tank.hp, shield: tank.shield, by, ...(direct ? { direct } : {}), ...(pierce && tank.shield > 0 ? { pierce } : {}) })
   if (tank.hp <= 0) {
     tank.alive = false
     out.push({ k: 'death', t, tank: tank.id, by })
@@ -154,8 +155,10 @@ export interface Flight {
   gravity: number
   /** whether the wind pushes it */
   wind: boolean
+  /** it loses all its sideways speed the moment it stops rising, and comes straight down from there */
+  drop: boolean
 }
-const PLAIN: Flight = { speed: 1, gravity: 1, wind: true }
+const PLAIN: Flight = { speed: 1, gravity: 1, wind: true, drop: false }
 /**
  * The shells that do not fly like a plain one, and how. Everything that flies a shell reads this through `flightOf`
  * and `fly`: the shot itself, the predicted landing, the bots' aiming and the player's aim guide. A new way of flying
@@ -163,20 +166,29 @@ const PLAIN: Flight = { speed: 1, gravity: 1, wind: true }
  */
 const FLIGHT: Partial<Record<ShellKind, Partial<Flight>>> = {
   lance: { speed: 2.2, gravity: 0.25, wind: false },
+  dropshot: { drop: true },
 }
 export const flightOf = (kind: ShellKind): Flight => ({ ...PLAIN, ...FLIGHT[kind] })
 
-/** One step of a shell through the air: magnets, the pull of the ground and the wind change its speed, then it moves. */
-export function fly(f: Flight, pos: Vec3, vel: Vec3, gravity: number, wind: { x: number; z: number }, magnets: readonly { x: number; y: number; z: number }[] = []): void {
+/**
+ * One step of a shell through the air: magnets, the pull of the ground and the wind change its speed, then it moves.
+ * Returns true on the step in which a shell that drops stopped rising and lost its sideways speed.
+ */
+export function fly(f: Flight, pos: Vec3, vel: Vec3, gravity: number, wind: { x: number; z: number }, magnets: readonly { x: number; y: number; z: number }[] = []): boolean {
+  const rising = vel.y > 0
   for (const mag of magnets) pull(pos, vel, mag)
   vel.y -= gravity * f.gravity * SIM_DT
   if (f.wind) {
     vel.x += wind.x * SIM_DT
     vel.z += wind.z * SIM_DT
   }
+  // the wind and any magnet go on pushing it afterwards, so it need not land right under the top of its arc
+  const dropped = f.drop && rising && vel.y <= 0
+  if (dropped) { vel.x = 0; vel.z = 0 }
   pos.x += vel.x * SIM_DT
   pos.y += vel.y * SIM_DT
   pos.z += vel.z * SIM_DT
+  return dropped
 }
 
 /**
@@ -211,8 +223,26 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
     out.push({ k: 'path', t: s.t0, id: s.id, kind: s.kind, dt: SIM_DT * PATH_EVERY, pts: s.pts })
   }
 
+  /** What a blast of this shell at this place would do to a tank: nothing beyond its reach, the most at its middle. */
+  const harm = (s: Shell, at: Vec3, tank: Tank, on: boolean): number => {
+    const dist = Math.hypot(tank.pos.x - at.x, tank.pos.y + 1 - at.y, tank.pos.z - at.z)
+    return dist < s.def.blast ? blastOn(w, tank, shooterId, Math.round(s.def.dmg * (1 - dist / s.def.blast) * (on ? DIRECT_DAMAGE : 1))) : 0
+  }
+  /** And to a building, measured from the blast to its nearest face. */
+  const wreck = (s: Shell, at: Vec3, b: Struct): number => {
+    const dist = Math.hypot(Math.max(Math.abs(at.x - b.x) - b.w / 2, 0), Math.max(at.y - (b.y + b.h), b.y - at.y, 0), Math.max(Math.abs(at.z - b.z) - b.d / 2, 0))
+    return dist < s.def.blast ? Math.round(s.def.dmg * (1 - dist / s.def.blast)) : 0
+  }
+  const knock = (b: Struct, amount: number, when: number) => {
+    if (amount <= 0) return
+    b.hp -= amount
+    if (b.hp > 0) out.push({ k: 'struct', t: when, id: b.id, hp: b.hp })
+    else { out.push({ k: 'collapse', t: when, id: b.id }); w.structs = w.structs!.filter(k => k !== b) }
+  }
+
   const explode = (s: Shell, at: Vec3, struck?: Tank) => {
     landed = true
+    if (s.kind === 'furrow') { trench(s, at, struck); return }
     const d = s.def
     out.push({ k: 'blast', t, pos: { x: r2(at.x), y: r2(at.y), z: r2(at.z) }, r: d.blast, kind: s.kind })
     if (d.dig > 0) out.push({ k: 'terrain', t, ...crater(w.terrain, at.x, at.z, d.blast, d.dig) })
@@ -220,21 +250,12 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
     if (d.dmg > 0) {
       for (const tank of w.tanks) {
         if (!tank.alive) continue
-        const dist = Math.hypot(tank.pos.x - at.x, tank.pos.y + 1 - at.y, tank.pos.z - at.z)
         const on = tank === struck && s.kind !== 'frag'
-        if (dist < d.blast) damage(tank, blastOn(w, tank, shooterId, Math.round(d.dmg * (1 - dist / d.blast) * (on ? DIRECT_DAMAGE : 1))), shooterId, t, out, on)
+        // only the Piercer's own blast passes a shield: a fall into its crater is stopped by one as any fall is
+        damage(tank, harm(s, at, tank, on), shooterId, t, out, on, s.kind === 'piercer')
       }
     }
-    if (d.dmg > 0) {
-      for (const b of [...(w.structs ?? [])]) {
-        // from the blast to the nearest face of the building
-        const dist = Math.hypot(Math.max(Math.abs(at.x - b.x) - b.w / 2, 0), Math.max(at.y - (b.y + b.h), b.y - at.y, 0), Math.max(Math.abs(at.z - b.z) - b.d / 2, 0))
-        if (dist >= d.blast) continue
-        b.hp -= Math.round(d.dmg * (1 - dist / d.blast))
-        if (b.hp > 0) out.push({ k: 'struct', t, id: b.id, hp: b.hp })
-        else { out.push({ k: 'collapse', t, id: b.id }); w.structs = w.structs!.filter(k => k !== b) }
-      }
-    }
+    if (d.dmg > 0) for (const b of [...(w.structs ?? [])]) knock(b, wreck(s, at, b), t)
     if (s.kind === 'ember') ignite(at)
     if (s.kind === 'napalm') strip(at, s.vel)
     out.push(...settleTanks(w, t, shooterId))
@@ -270,6 +291,36 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
     }
     out.push({ k: 'fire', t, cells: [...seen], dur: 2 })
     for (const tank of w.tanks) if (tank.alive && seen.has(cellOf(tr, tank.pos.x, tank.pos.z))) damage(tank, FIRE_DAMAGE, shooterId, t, out)
+  }
+
+  /**
+   * A row of craters along the way the shell was going: the first where it hit, the rest a blast radius apart beyond
+   * it and a moment after one another. Like the line of fire, the row hurts each tank and each building once only,
+   * by whichever crater is worst for it.
+   */
+  const trench = (s: Shell, at: Vec3, struck?: Tank) => {
+    const sp = Math.hypot(s.vel.x, s.vel.z), ux = sp > 0.01 ? s.vel.x / sp : 1, uz = sp > 0.01 ? s.vel.z / sp : 0
+    const cuts: Vec3[] = [{ ...at }]
+    for (let i = 1; i < FURROW_CUTS; i++) {
+      const x = at.x + ux * i * s.def.blast, z = at.z + uz * i * s.def.blast
+      if (inBounds(x, z)) cuts.push({ x, y: heightAt(w.terrain, x, z), z })
+    }
+    const worst = <T>(things: readonly T[], of: (c: Vec3, thing: T, first: boolean) => number) => things.map(thing => {
+      let cut = 0, amount = 0
+      cuts.forEach((c, i) => { const a = of(c, thing, i === 0); if (a > amount) { amount = a; cut = i } })
+      return { thing, cut, amount }
+    })
+    const tanks = worst(w.tanks.filter(k => k.alive), (c, tank, first) => harm(s, c, tank, first && tank === struck))
+    const structs = worst(w.structs ?? [], (c, b) => wreck(s, c, b))
+    let when = t
+    cuts.forEach((c, i) => {
+      when = r2Time(t + i * 0.08)
+      out.push({ k: 'blast', t: when, pos: { x: r2(c.x), y: r2(c.y), z: r2(c.z) }, r: s.def.blast, kind: s.kind })
+      out.push({ k: 'terrain', t: when, ...crater(w.terrain, c.x, c.z, s.def.blast, s.def.dig) })
+      for (const k of tanks) if (k.cut === i) damage(k.thing, k.amount, shooterId, when, out, i === 0 && k.thing === struck)
+      for (const k of structs) if (k.cut === i) knock(k.thing, k.amount, when)
+    })
+    out.push(...settleTanks(w, when, shooterId))
   }
 
   /** Smoke and magnets do no harm: they stay where they land. */

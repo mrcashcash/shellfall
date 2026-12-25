@@ -37,6 +37,10 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   mole: w('mole', 'Mole', 900, 2, 6, 40, 4, 'Digs in where it lands and comes up under the nearest tank.'),
   smoke: w('smoke', 'Smoke', 300, 2, 12, 0, 0, 'A cloud that hides whoever stands in it. Bots aim badly into it.'),
   magnet: w('magnet', 'Magnet', 500, 1, 30, 0, 0, 'Stuck in the ground, it drags passing shells off course. Everyone\'s.'),
+  breaker: w('breaker', 'Breaker', 1400, 1, 20, 65, 10, 'A proper bomb. Half a Sunfall at half the price.'),
+  piercer: w('piercer', 'Piercer', 600, 2, 4, 30, 2, 'Goes through a shield as if it were not there.'),
+  dropshot: w('dropshot', 'Dropshot', 600, 3, 7, 36, 4, 'Stops at the top of its arc and falls straight down.'),
+  furrow: w('furrow', 'Furrow', 450, 2, 5, 20, 9, 'Cuts a trench along the way the shell was flying.'),
   sunfall: w('sunfall', 'Sunfall', 2500, 1, 32, 95, 18, 'Ends arguments. Stand well back.'),
 }
 
@@ -77,6 +81,8 @@ export const REPAIR_POINTS = 40
 export const FIRE_DAMAGE = 18
 /** the most ground one ember pot can set alight */
 export const FIRE_CELLS = 60
+/** how many craters a Furrow cuts, the first where it lands and the rest one blast radius apart beyond it */
+export const FURROW_CUTS = 5
 
 export interface UpgradeDef { id: UpgradeId; name: string; desc: string; /** price of each level in turn */ prices: number[]; /** what one level adds */ step: number }
 /** Bought in the shop, kept until the match ends. */
