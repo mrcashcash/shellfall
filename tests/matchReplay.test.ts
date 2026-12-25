@@ -144,7 +144,7 @@ describe('the rules are deterministic', () => {
   it('plays a fixed script to a known end; if this fails the rules have changed: raise RULES_VERSION and note the new number here', () => {
     // up to 7 the mark took no account of what the players held; from 8 it does, so the older numbers are kept only as a
     // record of when the rules moved and cannot be made again by this script
-    const KNOWN: Record<number, number> = { 1: 2803106081, 2: 2803106081, 3: 2803106081, 4: 3479710741, 5: 4194088278, 6: 4194088278, 7: 3479710741, 8: 1315878256, 9: 1315878256, 10: 1315878256 }
+    const KNOWN: Record<number, number> = { 1: 2803106081, 2: 2803106081, 3: 2803106081, 4: 3479710741, 5: 4194088278, 6: 4194088278, 7: 3479710741, 8: 1315878256, 9: 1315878256, 10: 1315878256, 11: 1315878256 }
     const m = createMatch('GOLDN', 20261224)
     let at = 1_000_000
     apply(m, '@room', { a: 'join', id: 'x', name: 'X' }, at)

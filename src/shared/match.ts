@@ -193,8 +193,8 @@ export interface Match {
   nextCrate: number
   /** crates draw from their own stream, so they never change how a shot plays out */
   crateRng: number
-  /** where a Minelayer's ring is turned draws from its own stream, which the server sets and no shot or map ever shows */
-  mineRng?: number
+  /** a long secret the server sets, which no shot or map ever shows: with it, who sowed and which mine it is, it says how a Minelayer's ring is turned */
+  mineKey?: number[]
   /** the wind the next turn will be played in */
   nextWind?: Vec3
   mines: Mine[]
@@ -404,6 +404,20 @@ function fillTime(m: Match): number | undefined {
 }
 
 const STARTING_KIT = { slug: 9999, heavy: 2, mud: 2, skipper: 1 }
+
+/**
+ * How far round a Minelayer's ring is turned. The secret is stirred with who sowed and how many mines the match has seen, so the
+ * rings a player sees of their own say nothing about anyone else's, and the same match played again turns them the same way.
+ */
+function ringTurn(m: Match, by: string): number {
+  const key = m.mineKey ?? [m.crateRng ?? m.seed]
+  let h = (0x811c9dc5 ^ (m.nextMine ?? 0)) >>> 0
+  const stir = (v: number): void => { h = Math.imul(h ^ v, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16 }
+  for (const k of key) stir(k)
+  for (let i = 0; i < by.length; i++) stir(by.charCodeAt(i))
+  for (const k of key) stir(k)
+  return ((h >>> 0) / 4294967296) * Math.PI * 2
+}
 
 function freshLoadout(p: Player, cash = START_MONEY): void {
   p.money = cash
@@ -1547,9 +1561,8 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
         if (e.k === 'drop' && e.kind === 'slowfuse') m.charges = [...(m.charges ?? []), { id: m.nextCharge = (m.nextCharge ?? 0) + 1, x: e.pos.x, z: e.pos.z, r: e.r, by }]
         // a Minelayer's mines lie idle until the turn is over, so the shot that sowed them trips none of them
         if (e.k === 'drop' && e.kind === 'minelayer') {
-          // which way the ring is turned comes from dice kept apart from those the shots and the map use, and is told to nobody: the flight everyone watched says nothing about where the mines lie
-          const turn = makeRng(m.mineRng ?? m.crateRng ?? m.seed), ring = turn.range(0, Math.PI * 2)
-          m.mineRng = turn.state()
+          // which way the ring is turned comes from a secret the server keeps, and is told to nobody: the flight everyone watched says nothing about where the mines lie
+          const ring = ringTurn(m, by)
           for (const spot of sowSpots(m.world!, e.pos, ring)) {
             if ((m.mines ?? []).some(k => Math.hypot(k.x - spot.x, k.z - spot.z) < 3)) continue
             m.mines = [...(m.mines ?? []), { id: m.nextMine = (m.nextMine ?? 0) + 1, ...spot, by, armed: false }]
