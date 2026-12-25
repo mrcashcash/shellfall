@@ -758,11 +758,13 @@ function startRound(m: Match, now: number, fx: Effect[]): void {
     flatten(terrain, x, z, 5)
     const p = playerOf(m, id)!
     const up = p.upgrades ?? {}
-    const bought = p.items.shield > 0 ? SHIELD_POINTS + UPGRADES.ward.step * (up.ward ?? 0) : 0
+    const bought = p.items.shield > 0 ? SHIELD_POINTS : 0
     if (bought) p.items.shield--
     if (!rulesOf(m.config).banned.includes('heavy')) p.ammo.heavy += UPGRADES.loader.step * (up.loader ?? 0)
     p.bought = []
-    const body = BODIES[p.body] ?? BODIES[0], shield = bought + body.shield
+    const body = BODIES[p.body] ?? BODIES[0], raised = bought + body.shield
+    // the capacitor adds to the shield a tank goes into the round with, once: one bought, the one its body raises, or both together
+    const shield = raised > 0 ? raised + UPGRADES.ward.step * (up.ward ?? 0) : 0
     const hp = body.hp + UPGRADES.armour.step * (up.armour ?? 0)
     return {
       id, pos: { x, y: heightAt(terrain, x, z), z }, hp, max: hp, ...(up.barrel ? { barrel: 1 + UPGRADES.barrel.step * up.barrel } : {}), ...(up.tracks ? { tracks: up.tracks } : {}), ...(up.lining ? { lining: up.lining } : {}), shield, chutes: p.items.chute + body.chutes, fuel: p.items.fuel + body.fuel + TRACK_FUEL * (up.tracks ?? 0) + (m.config.mode === 'hill' || m.config.mode === 'flag' ? HILL_FUEL : 0), alive: true,

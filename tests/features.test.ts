@@ -725,6 +725,29 @@ describe('tank upgrades', () => {
     expect(tank(m, 'b').shield).toBe(SHIELD_POINTS)
     expect(tank(m, 'a').shield).toBe(SHIELD_POINTS + 2 * UPGRADES.ward.step)
   })
+  it('has the capacitor add to the shield a Bulwark raises by itself, and once only when one is bought as well', () => {
+    const bulwark = BODIES.findIndex(b => b.name === 'Bulwark')
+    const m = shopping()
+    player(m, 'a').body = bulwark
+    player(m, 'b').body = bulwark
+    apply(m, 'a', { a: 'buy', item: 'ward' }, T0)
+    apply(m, 'a', { a: 'buy', item: 'ward' }, T0)
+    nextRound(m)
+    expect(tank(m, 'b').shield).toBe(BODIES[bulwark].shield)
+    expect(tank(m, 'a').shield).toBe(BODIES[bulwark].shield + 2 * UPGRADES.ward.step)
+    const n = shopping()
+    player(n, 'a').body = bulwark
+    apply(n, 'a', { a: 'buy', item: 'ward' }, T0)
+    apply(n, 'a', { a: 'buy', item: 'shield' }, T0)
+    nextRound(n)
+    expect(tank(n, 'a').shield).toBe(SHIELD_POINTS + BODIES[bulwark].shield + UPGRADES.ward.step)
+  })
+  it('gives a tank with a capacitor and no shield at all nothing', () => {
+    const m = shopping()
+    apply(m, 'a', { a: 'buy', item: 'ward' }, T0)
+    nextRound(m)
+    expect(tank(m, 'a').shield).toBe(0)
+  })
   it('mends a few hull points at the start of each of your turns, never past full', () => {
     const m = shopping()
     apply(m, 'a', { a: 'buy', item: 'mender' }, T0)

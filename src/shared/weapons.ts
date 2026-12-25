@@ -113,7 +113,7 @@ export const UPGRADES: Record<UpgradeId, UpgradeDef> = {
   barrel: { id: 'barrel', name: 'Long barrel', desc: 'Shells leave 7% faster per level, so the same power reaches further.', prices: [350, 600, 950], step: 0.07 },
   tracks: { id: 'tracks', name: 'Wide tracks', desc: '8 fuel every round per level. Driving burns a quarter less of it and climbs steeper ground.', prices: [250, 450, 700], step: 0.25 },
   loader: { id: 'loader', name: 'Loader', desc: 'One free Heavy Slug every round, per level.', prices: [350, 600, 900], step: 1 },
-  ward: { id: 'ward', name: 'Shield capacitor', desc: 'Every shield you raise absorbs 20 more damage, per level.', prices: [300, 500, 800], step: 20 },
+  ward: { id: 'ward', name: 'Shield capacitor', desc: 'The shield you start a round with absorbs 20 more damage, per level: one you bought or one your tank raises itself.', prices: [300, 500, 800], step: 20 },
   mender: { id: 'mender', name: 'Field repairs', desc: 'Mends 4 hull at the start of each of your turns, per level.', prices: [450, 800, 1200], step: 4 },
   lining: { id: 'lining', name: 'Heat lining', desc: 'Fire does 5 less to you, per level.', prices: [300, 500, 800], step: 5 },
   detector: { id: 'detector', name: 'Mine detector', desc: 'Shows enemy mines within 30 units of your tank, per level.', prices: [350, 600], step: 30 },
