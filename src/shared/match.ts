@@ -410,6 +410,9 @@ function freshLoadout(p: Player, cash = START_MONEY): void {
   p.stats = { shots: 0, hits: 0, dmg: 0, best: 0, crates: 0 }
   delete p.shooting
   delete p.ranging
+  // who knocked a player out last round, and what their insurance paid, do not follow them into another match
+  delete p.outBy
+  delete p.roundPaid
   p.upgrades = {}
   p.ammo = Object.fromEntries(WEAPON_IDS.map(id => [id, 0])) as Record<WeaponId, number>
   Object.assign(p.ammo, STARTING_KIT)
@@ -1542,12 +1545,13 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
         if (e.k === 'drop' && e.kind === 'slowfuse') m.charges = [...(m.charges ?? []), { id: m.nextCharge = (m.nextCharge ?? 0) + 1, x: e.pos.x, z: e.pos.z, r: e.r, by }]
         // a Minelayer's mines lie idle until the turn is over, so the shot that sowed them trips none of them
         if (e.k === 'drop' && e.kind === 'minelayer') {
-          for (const spot of sowSpots(m.world!, e.pos, e.heading ?? 0)) {
+          // which way the ring is turned comes from the match's own dice and is told to nobody: the flight everyone watched says nothing about where the mines lie
+          const turn = makeRng(m.rngState), ring = turn.range(0, Math.PI * 2)
+          m.rngState = turn.state()
+          for (const spot of sowSpots(m.world!, e.pos, ring)) {
             if ((m.mines ?? []).some(k => Math.hypot(k.x - spot.x, k.z - spot.z) < 3)) continue
             m.mines = [...(m.mines ?? []), { id: m.nextMine = (m.nextMine ?? 0) + 1, ...spot, by, armed: false }]
           }
-          // which way it flew is what says where the mines lie, so it goes no further than this: the event is sent to everyone
-          delete e.heading
         }
       }
       // the shot that settles the round is given room to be watched

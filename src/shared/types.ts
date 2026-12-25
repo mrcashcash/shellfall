@@ -134,8 +134,8 @@ export type SimEvent =
   | { k: 'fall'; t: number; tank: string; to: Vec3; chute: boolean }
   /** a Shunt slid this tank along the ground to here; any fall from where it ends up comes after */
   | { k: 'shove'; t: number; tank: string; to: Vec3 }
-  /** a shell that has no blast of its own came to rest: a Slow Fuse lying there, a Sapper Charge or a Patch Round going off, a Minelayer sowing. `heading` is the way a Minelayer was flying */
-  | { k: 'drop'; t: number; kind: DropKind; pos: Vec3; r: number; heading?: number }
+  /** a shell that has no blast of its own came to rest: a Slow Fuse lying there, a Sapper Charge or a Patch Round going off, a Minelayer sowing. */
+  | { k: 'drop'; t: number; kind: DropKind; pos: Vec3; r: number }
   /** a Patch Round put this much hull back */
   | { k: 'mend'; t: number; tank: string; gain: number; hp: number }
   | { k: 'death'; t: number; tank: string; by: string }

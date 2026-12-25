@@ -103,7 +103,7 @@ export function doused(t: Terrain, cells: readonly number[], at: { x: number; z:
 }
 
 /**
- * Where a Minelayer that landed here, flying this way, puts its mines: evenly round a ring, the first straight ahead.
+ * Where a Minelayer that landed here puts its mines: evenly round a ring, the first at this angle.
  * A place off the map or inside a building gets none.
  */
 export function sowSpots(w: World, at: { x: number; z: number }, heading: number): { x: number; z: number }[] {
@@ -460,7 +460,7 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
     landed = true
     const pos = { x: r2(at.x), y: r2(heightAt(w.terrain, at.x, at.z)), z: r2(at.z) }
     if (s.kind === 'slowfuse') out.push({ k: 'drop', t, kind: s.kind, pos, r: s.def.blast })
-    else if (s.kind === 'minelayer') out.push({ k: 'drop', t, kind: s.kind, pos, r: s.def.blast, heading: r2(Math.atan2(s.vel.z, s.vel.x)) })
+    else if (s.kind === 'minelayer') out.push({ k: 'drop', t, kind: s.kind, pos, r: s.def.blast })
     else out.push({ k: 'field', t, kind: s.kind === 'mire' ? 'bog' : (s.kind as FieldKind), pos, r: s.def.blast })
   }
 

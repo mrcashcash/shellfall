@@ -407,6 +407,12 @@ describe('Sapper Charge', () => {
 })
 
 describe('Minelayer', () => {
+  it('turns the ring by the match\'s own dice, so the flight everyone watched does not say where the mines lie', () => {
+    const lie = (dice: number) => { const g = table([[0, 0], [80, 60]]); g.m.rngState = dice; g.fire('minelayer', 60, 0); return g.m.mines.map(k => [k.x, k.z]) }
+    expect(lie(1)).toHaveLength(SOWN_MINES)
+    expect(lie(1)).toEqual(lie(1))
+    expect(lie(1)).not.toEqual(lie(2))
+  })
   it('sows three mines of the shooter\'s on a ring six units out, a third of a turn apart', () => {
     const g = table([[0, 0], [80, 60]])
     const evs = g.fire('minelayer', 60, 0)
@@ -421,7 +427,8 @@ describe('Minelayer', () => {
       expect(Math.hypot(k.x - drop.pos.x, k.z - drop.pos.z)).toBeCloseTo(SOWN_RING, 1)
       return Math.round((Math.atan2(k.z - drop.pos.z, k.x - drop.pos.x) * 180) / Math.PI)
     })
-    expect(angles).toEqual([0, 120, -120])
+    // which way the ring is turned is the match's secret; only the spacing is fixed
+    for (const a of angles) expect((((a - angles[0]) % 120) + 120) % 120 % 119).toBeLessThanOrEqual(1)
     expect(new Set(g.m.mines.map(k => k.id)).size).toBe(3)
   })
   it('shows them to the shooter\'s side only', () => {
@@ -453,6 +460,8 @@ describe('Minelayer', () => {
     const g = table([[0, 0], [70, 0]])
     g.fire('minelayer', 60, 0)
     g.pass()
+    // the ring is turned by the dice, so one mine is put where the drive will pass
+    Object.assign(g.m.mines[0], { x: 66, z: 0 })
     g.tankOf('b').fuel = 10
     const fx = g.act('b', { a: 'drive', dx: -2, dz: 0 })
     expect(fx.some(e => e.e === 'burn')).toBe(true)
@@ -650,9 +659,12 @@ describe('what is kept of them', () => {
   it('is wiped when the room goes back to its lobby for another match', () => {
     const g = table([[0, 0], [80, 0]])
     g.m.charges = [{ id: 1, x: 3, z: 0, r: 14, by: 'a' }]
+    // who knocked a player out, and what insurance paid, belong to the match that is over
+    Object.assign(g.m.players[1], { outBy: 'a', roundPaid: 600 })
     g.m.phase = 'over'
     expect(g.act('a', { a: 'rematch' }).some(e => e.e === 'reject')).toBe(false)
     expect(g.m.phase).toBe('lobby')
+    expect(g.m.players.some(p => 'outBy' in p || 'roundPaid' in p)).toBe(false)
     expect(g.m.charges).toEqual([])
     expect(g.m.mines).toEqual([])
     expect(g.m.fields).toEqual([])
