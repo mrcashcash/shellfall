@@ -687,8 +687,8 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     if (!calm.matches) {
       rig.follow(null)
       // from well above: a wreck often lies in the crater that finished it, and the hand goes down there after it.
-      // The air strike is seen from further off, to have the plane in the picture
-      const [up, far, pitch] = f.kind === 'strike' ? [11, 52, 0.74] : [2, 36, 0.92]
+      // The air strike is seen from further off, to have the plane in the picture, and the anvil from lower, to see it coming
+      const [up, far, pitch] = f.kind === 'strike' ? [11, 52, 0.74] : f.kind === 'piano' ? [5, 32, 0.7] : [2, 36, 0.92]
       rig.target(p.x, p.y + up, p.z)
       rig.frame(far, pitch)
     }

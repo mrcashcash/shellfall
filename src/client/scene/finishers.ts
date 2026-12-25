@@ -1,7 +1,7 @@
 // Finishers in the scene: the models, and the runner that acts out a finisher's beats on a wreck.
 // What happens when is decided in ../finisher.ts; this file only shows and sounds it. Nothing here touches the
-// ground, the tanks' state or the match: every mesh it adds it takes away again, but for the sink, which
-// lies on the wreck it fell on until the ground is new.
+// ground, the tanks' state or the match: every mesh it adds it takes away again, but for the sink and the anvil, which
+// lie on the wreck they fell on until the ground is new.
 import * as THREE from 'three'
 import type { FinisherId } from '../../shared/finish'
 import { finisherPlan, planEnd, type Cue, type FinisherStep } from '../finisher'
@@ -53,6 +53,12 @@ const UP = new THREE.Vector3(0, 1, 0), FORE = new THREE.Vector3(1, 0, 0)
 const FLY = 27, SPAN = 44
 /** the bombs and the sink are on their way down for this long; the sink spends the rest of its beat on its one bounce */
 const SINK_FALL = 0.35
+/** the anvil and the piano start their fall this far up: from just out of the picture */
+const DROP = 32
+/** how tall the anvil stands: the piano lands on top of it */
+const ANVIL_TOP = 2.95
+/** what flies off the piano: white keys, black keys, and splinters of its case */
+const BITS = [{ n: 26, size: [1.1, 0.16, 0.26] }, { n: 16, size: [0.75, 0.2, 0.17] }, { n: 16, size: [1.3, 0.1, 0.34] }] as const
 
 /**
  * The hand: a huge gauntlet, palm down. Fingers point along +x, the knuckles run along z, and the underside of the
@@ -163,6 +169,45 @@ function buildSink(mats: Record<Mat, THREE.Material>): THREE.Group {
   return b.build(mats)
 }
 
+/** The anvil, standing at y = 0 with its horn along +x. */
+function buildAnvil(mats: Record<Mat, THREE.Material>): THREE.Group {
+  const b = new Builder()
+  b.add(slab([[-1.7, 0], [1.7, 0], [1.7, 0.5], [0.9, 0.9], [0.8, 1.55], [1.75, 2.05], [1.75, 2.85], [-1.95, 2.85], [-1.95, 2.2], [-0.8, 1.55], [-0.9, 0.9], [-1.7, 0.5]], 1.7, 0.09), 'steel')
+  b.add(rod(0.08, 0.62, 2, 'x', 18), 'steel', 2.7, 2.3, 0)
+  // the working face, worn bright
+  b.add(rbox(3.6, 0.1, 1.55, 0.04), 'bright', -0.1, ANVIL_TOP - 0.05, 0)
+  return b.build(mats)
+}
+
+/**
+ * Half of an upright piano: `side` is which way its outer end lies along z. The keyboard faces +x, the foot is at y = 0
+ * and the middle of the half at z = 0; the broken face shows the gilded frame and the strings.
+ */
+function buildPiano(mats: Record<Mat, THREE.Material>, side: number): THREE.Group {
+  const b = new Builder(), W = 2.75
+  b.add(rbox(1.4, 4.7, W, 0.08), 'paint', -0.45, 2.35, 0)
+  b.add(rbox(1.75, 0.2, W + 0.06, 0.06), 'paint', -0.38, 4.78, 0)
+  // panels, a shade proud of the case
+  b.add(rbox(0.12, 1.5, W * 0.78, 0.05), 'canvas', 0.27, 3.65, 0)
+  b.add(rbox(0.12, 1.15, W * 0.78, 0.05), 'canvas', 0.27, 0.95, 0)
+  // the keyboard on its shelf
+  b.add(rbox(1.35, 0.32, W, 0.06), 'paint', 0.9, 1.85, 0)
+  const n = 9, step = (W - 0.2) / n
+  for (let i = 0; i < n; i++) {
+    const z = -(W - 0.2) / 2 + (i + 0.5) * step
+    b.add(box(1, 0.16, step * 0.88), 'glass', 0.93, 2.07, z)
+    if (i < n - 1 && i % 7 !== 2 && i % 7 !== 6) b.add(box(0.6, 0.16, step * 0.5), 'rubber', 0.72, 2.2, z + step / 2)
+  }
+  b.add(rbox(1.35, 0.6, 0.2, 0.06), 'paint', 0.9, 2.1, side * (W / 2 - 0.06))
+  b.add(rod(0.16, 0.11, 1.7, 'y', 12), 'paint', 1.35, 0.86, side * (W / 2 - 0.25))
+  b.add(rbox(0.5, 0.08, 0.2, 0.03), 'bright', 0.45, 0.2, -side * (W / 2 - 0.35))
+  // where it broke in two
+  const inner = -side * (W / 2 + 0.02)
+  b.add(box(1.15, 4.3, 0.05), 'bright', -0.45, 2.35, inner)
+  for (let i = 0; i < 6; i++) b.add(rod(0.03, 0.03, 4, 'y', 5), 'steel', -0.9 + i * 0.18, 2.35, inner - side * 0.05)
+  return b.build(mats)
+}
+
 let dustTex: THREE.Texture | null = null
 /** a soft round puff */
 function dustTexture(): THREE.Texture {
@@ -210,9 +255,13 @@ interface Run {
   /** things on their way down, and what each does when it gets there */
   falls: Fall[]
   sink?: { at: number; secs: number; obj: THREE.Object3D; from: THREE.Vector3; to: THREE.Vector3; rest: THREE.Quaternion; hit: boolean }
+  anvil?: { at: number; obj: THREE.Object3D; rest: THREE.Quaternion }
+  piano?: { at: number; secs: number; hit?: number; ends: number[] }
+  bits: Bit[]
 }
 
 interface Fall { obj: THREE.Object3D; at: number; secs: number; from: THREE.Vector3; to: THREE.Vector3; land(): void }
+interface Bit { kind: number; idx: number; pos: THREE.Vector3; vel: THREE.Vector3; rot: THREE.Euler; spin: THREE.Vector3; lain: boolean }
 /** something a finisher left lying on a wreck */
 interface Left { obj: THREE.Object3D; at: FinishAt }
 
@@ -224,10 +273,11 @@ export function createFinishers(deps: FinisherDeps): Finishers {
   let shadow: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> | null = null
   let dustMat: THREE.SpriteMaterial | null = null
   let craft: { plane: THREE.Group; prop: THREE.Object3D } | null = null
-  let bomb: THREE.Group | null = null, sink: THREE.Group | null = null
+  let bomb: THREE.Group | null = null, sink: THREE.Group | null = null, anvil: THREE.Group | null = null
+  let piano: { whole: THREE.Group; halves: THREE.Group[]; bits: THREE.InstancedMesh[]; mats: THREE.MeshStandardMaterial[] } | null = null
   let run: Run | null = null
   const lefts: Left[] = []
-  const v3 = new THREE.Vector3(), q = new THREE.Quaternion()
+  const v3 = new THREE.Vector3(), q = new THREE.Quaternion(), m4 = new THREE.Matrix4(), one = new THREE.Vector3(1, 1, 1)
   const ray = new THREE.Raycaster()
 
   function materials(): Record<Mat, THREE.Material> {
@@ -251,6 +301,24 @@ export function createFinishers(deps: FinisherDeps): Finishers {
     return (craft = buildPlane(over))
   }
   const sinkModel = () => (sink ??= buildSink(dressed({ paint: matt(0xeeeeea, 0.22) }))).clone()
+  const anvilModel = () => (anvil ??= buildAnvil(dressed({ steel: matt(0x5a5f66, 0.48, 0.7) }))).clone()
+  function pianoModel() {
+    if (piano) return piano
+    const wood = matt(0x5b2a17, 0.3), panel = matt(0x7a3d22, 0.35), ivory = matt(0xf2ead6, 0.4), ebony = matt(0x121212, 0.3), gilt = matt(0xc99a3f, 0.35, 0.85), wire = matt(0xb9bcc0, 0.3, 0.9)
+    const mats = [wood, panel, ivory, ebony, gilt, wire]
+    // it fades away at the end, all of it together
+    for (const m of mats) m.transparent = true
+    const over = dressed({ paint: wood, canvas: panel, glass: ivory, rubber: ebony, bright: gilt, steel: wire })
+    const halves = [buildPiano(over, -1), buildPiano(over, 1)], whole = new THREE.Group()
+    whole.add(...halves)
+    const bits = BITS.map((b, i) => {
+      const m = new THREE.InstancedMesh(box(b.size[0], b.size[1], b.size[2]), [ivory, ebony, panel][i], b.n)
+      m.frustumCulled = false
+      m.castShadow = true
+      return m
+    })
+    return (piano = { whole, halves, bits, mats })
+  }
 
   /** Where something dropped on the middle of a wreck comes to rest: on whatever of it is highest there. */
   function topOf(wreck: THREE.Object3D): THREE.Vector3 {
@@ -315,11 +383,12 @@ export function createFinishers(deps: FinisherDeps): Finishers {
     if (hand) scene.remove(hand)
     if (shadow) scene.remove(shadow)
     if (craft) scene.remove(craft.plane)
+    if (piano) { scene.remove(piano.whole); for (const b of piano.bits) scene.remove(b) }
     const r = run
     if (!r) return
     for (const d of r.dust) scene.remove(d.sprite)
     for (const f of r.falls) scene.remove(f.obj)
-    if (r.sink?.obj.parent === scene) scene.remove(r.sink.obj)
+    for (const o of [r.sink?.obj, r.anvil?.obj]) if (o && o.parent === scene) scene.remove(o)
     r.dust = []
     r.falls = []
   }
@@ -332,6 +401,13 @@ export function createFinishers(deps: FinisherDeps): Finishers {
       s.obj.position.copy(s.to)
       s.obj.quaternion.copy(s.rest)
       leave(r, s.obj)
+    } else if (r.kind === 'piano') {
+      const a = r.anvil ?? (r.anvil = makeAnvil(r, 0))
+      // it has been lying there since it landed
+      if (a.obj.parent !== scene) return
+      a.obj.position.copy(r.top)
+      a.obj.quaternion.copy(a.rest)
+      leave(r, a.obj)
     }
   }
   function makeSink(r: Run, at: number, secs: number): NonNullable<Run['sink']> {
@@ -340,6 +416,13 @@ export function createFinishers(deps: FinisherDeps): Finishers {
     const rest = r.face.clone().multiply(q.setFromAxisAngle(UP, 0.45)).multiply(q.setFromEuler(new THREE.Euler(0.13, 0, -0.24)))
     scene.add(obj)
     return { at, secs, obj, from: r.top.clone().setY(r.top.y + FLY), to: r.top.clone().setY(r.top.y - 0.15), rest, hit: false }
+  }
+  function makeAnvil(r: Run, at: number): NonNullable<Run['anvil']> {
+    const obj = anvilModel()
+    // horn across the picture, leaning a little with the ground
+    const rest = new THREE.Quaternion().slerp(r.tilt, 0.5).multiply(r.face).multiply(q.setFromAxisAngle(UP, 1.2)).multiply(q.setFromEuler(new THREE.Euler(0.03, 0, -0.05)))
+    scene.add(obj)
+    return { at, obj, rest }
   }
 
   /** where along its path the plane is, 0 to 1 from the start of the beat: it dawdles over the wreck */
@@ -452,9 +535,79 @@ export function createFinishers(deps: FinisherDeps): Finishers {
         deps.rig.target(r.top.x, r.top.y, r.top.z)
         deps.rig.frame(34, 0.8)
         break
-      // the beats of the anvil and piano are not acted out yet
+      case 'anvil': {
+        const a = r.anvil = makeAnvil(r, s.at)
+        a.obj.quaternion.copy(a.rest)
+        r.falls.push({
+          obj: a.obj, at: s.at, secs: s.secs ?? 0.35, from: r.top.clone().setY(r.top.y + DROP), to: r.top.clone(),
+          land: () => {
+            leave(r, a.obj)
+            thump(r, s.at + (s.secs ?? 0.35), 8, 3, 7, 0.3)
+            deps.fx.gust(r.pos, 7)
+            deps.audio.cue('anvil', heard(r.top), true)
+          },
+        })
+        break
+      }
+      case 'piano': {
+        const p = pianoModel()
+        r.piano = { at: s.at, secs: s.secs ?? 0.4, ends: [] }
+        for (const m of p.mats) m.opacity = 1
+        p.whole.quaternion.copy(r.face)
+        scene.add(p.whole)
+        break
+      }
+      case 'keys':
+        smash(r, s.at)
+        break
     }
     deps.audio.cue(s.cue, heard(r.pos))
+  }
+
+  /** the piano has met the anvil: it breaks in two, and its keys go everywhere */
+  function smash(r: Run, at: number): void {
+    const p = pianoModel(), pi = r.piano ?? (r.piano = { at, secs: 0, ends: [] })
+    pi.hit = at
+    // each half comes down on its own side, on the ground there or on the wreck
+    pi.ends = [-1, 1].map(side => {
+      v3.set(0.3, 0, side * 3.6).applyQuaternion(r.face).add(r.pos)
+      return Math.min(r.top.y + 0.6, Math.max(ground(v3.x, v3.z), r.top.y - 2.2)) - r.top.y - ANVIL_TOP
+    })
+    r.bits = []
+    BITS.forEach((b, kind) => {
+      scene.add(p.bits[kind])
+      for (let idx = 0; idx < b.n; idx++) {
+        const z = ((idx + 0.5) / b.n - 0.5) * 5.4
+        const pos = new THREE.Vector3(0.9, 2.1 + (kind === 2 ? Math.random() * 2 : 0), z).applyQuaternion(r.face).add(r.top)
+        pos.y += ANVIL_TOP
+        // toward whoever is watching more than away, and up
+        const vel = new THREE.Vector3(2 + Math.random() * 8 - (idx % 3 === 0 ? 9 : 0), 7 + Math.random() * 10, z * 1.6 + (Math.random() - 0.5) * 7).applyQuaternion(r.face)
+        r.bits.push({ kind, idx, pos, vel, rot: new THREE.Euler(0, -deps.rig.yaw, 0), spin: new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(24), lain: false })
+      }
+    })
+    thump(r, at, 14, 4, 11, 0.5)
+    deps.fx.gust(r.pos, 9)
+  }
+
+  /** the scattered keys and splinters fly, fall, hop once or twice and lie still */
+  function fly(r: Run, dt: number): void {
+    if (!piano || !r.bits.length) return
+    for (const b of r.bits) {
+      if (!b.lain) {
+        b.vel.y -= 32 * dt
+        b.pos.addScaledVector(b.vel, dt)
+        b.rot.x += b.spin.x * dt; b.rot.y += b.spin.y * dt; b.rot.z += b.spin.z * dt
+        const floor = Math.max(ground(b.pos.x, b.pos.z), deps.sea()) + 0.12
+        if (b.pos.y < floor) {
+          b.pos.y = floor
+          if (b.vel.y > -6) { b.lain = true; b.rot.set(0, b.rot.y, 0) }
+          b.vel.set(b.vel.x * 0.45, -b.vel.y * 0.32, b.vel.z * 0.45)
+          b.spin.multiplyScalar(0.5)
+        }
+      }
+      piano.bits[b.kind].setMatrixAt(b.idx, m4.compose(b.pos, q.setFromEuler(b.rot), one))
+    }
+    for (const m of piano.bits) m.instanceMatrix.needsUpdate = true
   }
 
   /** puts everything where it is at this moment of the finisher */
@@ -491,6 +644,23 @@ export function createFinishers(deps: FinisherDeps): Finishers {
         s.obj.position.y += 2.1 * 4 * hop * (1 - hop)
         s.obj.quaternion.copy(s.rest).multiply(q.setFromAxisAngle(FORE, Math.sin(hop * Math.PI) * 0.45))
       }
+    }
+    if (r.piano && piano) {
+      const p = r.piano, { whole, halves, mats } = piano
+      const k = Math.min(1, (t - p.at) / Math.max(0.01, p.secs)), since = p.hit === undefined ? 0 : t - p.hit
+      whole.position.copy(r.top)
+      whole.position.y += ANVIL_TOP + (p.hit === undefined ? DROP * (1 - k * k) : 0)
+      // it comes down a little crooked; then the halves topple away from each other and slide off the anvil
+      whole.quaternion.copy(r.face).multiply(q.setFromAxisAngle(FORE, p.hit === undefined ? 0.13 : 0.13 * Math.max(0, 1 - since * 8)))
+      const fall = Math.min(1, since / 0.42), rock = since > 0.42 ? 0.09 * Math.sin((since - 0.42) * 17) * Math.exp(-(since - 0.42) * 7) : 0
+      halves.forEach((h, i) => {
+        const side = i ? 1 : -1, e = fall * fall
+        h.position.set(0.3 * e, (p.ends[i] ?? 0) * e, side * (1.38 + 1.9 * fall))
+        h.rotation.set(side * (1.08 * e - Math.abs(rock)), side * 0.25 * e, 0)
+      })
+      // the last third of a second: it is gone before the next player's turn
+      const gone = Math.min(1, Math.max(0, (t - (r.end - 0.32)) / 0.3))
+      for (const m of mats) m.opacity = 1 - gone
     }
     if (r.shadow && shadow) {
       const grow = Math.min(1, (t - r.shadow.at) / r.shadow.secs), gone = r.lift ? Math.min(1, (t - r.lift.at) / 0.45) : 0
@@ -534,7 +704,7 @@ export function createFinishers(deps: FinisherDeps): Finishers {
       const pos = at.wreck.getWorldPosition(new THREE.Vector3())
       const e = 6, n = new THREE.Vector3(ground(pos.x - e, pos.z) - ground(pos.x + e, pos.z), e * 2, ground(pos.x, pos.z - e) - ground(pos.x, pos.z + e)).normalize()
       run = {
-        steps, idx: 0, time: 0, end, at, kind, low: o.low, pos, falls: [], dusty: { at: 0, from: 0, to: 0 },
+        steps, idx: 0, time: 0, end, at, kind, low: o.low, pos, falls: [], bits: [], dusty: { at: 0, from: 0, to: 0 },
         face: new THREE.Quaternion().setFromAxisAngle(UP, -deps.rig.yaw), top: kind === 'hand' || !steps.length ? pos.clone() : topOf(at.wreck),
         tilt: new THREE.Quaternion().setFromUnitVectors(UP, n), lie: new THREE.Quaternion(), rest: REST, dust: [],
       }
@@ -553,6 +723,7 @@ export function createFinishers(deps: FinisherDeps): Finishers {
       r.time += dt
       while (r.idx < r.steps.length && r.steps[r.idx].at <= r.time) cue(r, r.steps[r.idx++])
       pose(r)
+      fly(r, dt)
       if (r.idx < r.steps.length || r.time < r.end) return
       if (r.steps.length) settleAll(r)
       removeAll()

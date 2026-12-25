@@ -52,7 +52,7 @@ export function finisherPlan(kind: FinisherId, o: { calm: boolean; low: boolean 
         // the anvil lands at 0.45; then nothing at all until the piano
         { at: 0.1, cue: 'anvil', secs: 0.35 },
         { at: 1.4, cue: 'piano', secs: 0.4 },
-        { at: 1.8, cue: 'keys', secs: 0.9 },
+        { at: 1.8, cue: 'keys', secs: 1.15 },
       ]
       break
   }

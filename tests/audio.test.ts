@@ -170,11 +170,15 @@ describe('music', () => {
 })
 
 describe('finisher sounds', () => {
-  it.each([['plane', false], ['bomb', false], ['bomb', true], ['sink', false], ['sink', true]] as const)('%s sounds (landed: %s)', (cue, landed) => {
+  it.each([['plane', false], ['bomb', false], ['bomb', true], ['sink', false], ['sink', true], ['anvil', false], ['anvil', true], ['piano', false], ['keys', false]] as const)('%s sounds (landed: %s)', (cue, landed) => {
     audio.cue(cue, 40, landed)
     expect(made.length).toBeGreaterThan(0)
     // nothing is left running with no end to it
     expect(made.every(o => o.started && o.stopped)).toBe(true)
+  })
+  it('gives the piano three notes that clash', () => {
+    audio.cue('keys', 0)
+    for (const hz of [131, 185, 196]) expect(freqs()).toContain(hz)
   })
   it('silences everything when a finisher is cut short, and only the engine when it ends by itself', () => {
     const closed: number[] = []

@@ -722,7 +722,7 @@ export const audio = {
   /**
    * One beat of a finisher, heard from `dist` away. Each is short and starts when its beat does, so a finisher that
    * is cut short has nothing still waiting to sound. Beats with no sound of their own are silent.
-   * `landed` is the thing the beat dropped arriving, for those that fall: a bomb, the sink.
+   * `landed` is the thing the beat dropped arriving, for those that fall: a bomb, the sink, the anvil.
    */
   cue(name: Cue, dist = 0, landed = false): void {
     safe(() => {
@@ -784,6 +784,37 @@ export const audio = {
           osc(v, 'sine', 2290, 2280, at, 0.25, 0.13 * vol, 0.001)
           osc(v, 'sine', 170, 90, at, 0.12, 0.5 * vol, 0.002)
         }
+      } else if (name === 'anvil' && !landed) {
+        const v = gated(voice(HIGH, 0.4, dist, 0.08), 0.4)
+        if (!v) return
+        osc(v, 'sine', 1700, 480, 0, 0.36, 0.2, 0.05)
+        hiss(v, 'bandpass', 2200, 700, 0, 0.36, 0.2, 5, 0.12)
+      } else if (name === 'anvil') {
+        // the clang: a struck bar's own uneven overtones. It is gone well before the piano, so that there is a silence
+        const v = gated(voice(HIGH, 0.65, dist, 0.1), 0.65)
+        if (!v) return
+        for (const [hz, dur, vol] of [[622, 0.5, 0.42], [1715, 0.42, 0.34], [3360, 0.26, 0.2], [5550, 0.14, 0.1]] as const) osc(v, 'sine', hz, hz * 0.996, 0, dur, vol, 0.001)
+        osc(v, 'sine', 110, 42, 0, 0.3, 0.9, 0.002)
+        hiss(v, 'highpass', 4000, 4000, 0, 0.03, 0.5, 0.7, 0.001)
+      } else if (name === 'piano') {
+        // lower than the anvil's whistle: this is a bigger thing
+        const v = gated(voice(HIGH, 0.45, dist, 0.1), 0.45)
+        if (!v) return
+        osc(v, 'sine', 1050, 260, 0, 0.41, 0.24, 0.06)
+        hiss(v, 'bandpass', 1500, 400, 0, 0.41, 0.35, 4, 0.14)
+      } else if (name === 'keys') {
+        // the case goes, and the strings all speak at once: three notes that do not belong together
+        const v = gated(voice(HIGH, 1.6, dist, 0.3), 1.6)
+        if (!v) return
+        for (const hz of [130.8, 185, 196]) {
+          osc(v, 'triangle', hz, hz, 0, 1.5, 0.34, 0.003)
+          osc(v, 'sine', hz * 2.003, hz * 2.003, 0, 1.1, 0.16, 0.003)
+          osc(v, 'sawtooth', hz * 1.004, hz * 1.004, 0, 0.45, 0.07, 0.003)
+        }
+        osc(v, 'sine', 95, 34, 0, 0.4, 0.8, 0.003)
+        hiss(v, 'lowpass', 1900, 160, 0, 0.35, 0.65, 0.7, 0.002)
+        for (let i = 0; i < 4; i++) hiss(v, 'bandpass', 900 + Math.random() * 900, 500, 0.01 + Math.random() * 0.22, 0.05, 0.4, 2.5, 0.001) // boards
+        for (let i = 0; i < 11; i++) { const hz = 1300 + Math.random() * 1500; osc(v, 'triangle', hz, hz * 0.9, 0.35 + Math.random() * 0.6, 0.035, 0.1, 0.001) } // keys on the ground
       } else if (name === 'shadow') {
         // something very large is on its way: a low swell of air
         const v = voice(NORMAL, 0.8, dist, 0.2)
