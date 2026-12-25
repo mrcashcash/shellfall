@@ -12,7 +12,7 @@ import { WATER_Y, type Stage } from './stage'
 interface Glow { sprite: THREE.Sprite; age: number; span: number; r: number; soft: boolean }
 interface Beam { mesh: THREE.Mesh; age: number }
 interface Chunk { mesh: THREE.Mesh; vel: THREE.Vector3; spin: THREE.Vector3; age: number; smoke: number }
-interface Floater { sprite: THREE.Sprite; age: number }
+interface Floater { sprite: THREE.Sprite; age: number; x: number; z: number }
 interface Bubble { sprite: THREE.Sprite; anchor: THREE.Object3D; age: number }
 const BUBBLE_SECS = 3
 interface Vent { x: number; z: number; r: number; left: number; total: number; dark: number; next: number }
@@ -253,9 +253,12 @@ export function createEffects(stage: Stage, ground: (x: number, z: number) => nu
       const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true, sizeAttenuation: false, fog: false, toneMapped: false }))
       sprite.scale.set(0.15 * w / 192, 0.05, 1)
       sprite.position.set(pos.x, pos.y + 8, pos.z)
+      // drawn above the name tag that sits at the same height, and above any number that rose from the same tank a moment ago
+      const under = floaters.filter(f => f.age < 0.5 && Math.abs(f.x - pos.x) < 4 && Math.abs(f.z - pos.z) < 4).length
+      sprite.center.set(0.5, -0.7 - under * 1.05)
       sprite.renderOrder = 11
       scene.add(sprite)
-      floaters.push({ sprite, age: 0 })
+      floaters.push({ sprite, age: 0, x: pos.x, z: pos.z })
     },
     bubble(anchor, text) {
       const old = bubbles.findIndex(b => b.anchor === anchor)

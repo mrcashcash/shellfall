@@ -801,7 +801,11 @@ export function buildTank(body: number, color: number, paintScheme = 0, world: T
       const aloft = mid + shift.position.y < -1.2 || chute.visible
       const lean = aloft ? 0 : kind === 3 ? 0.4 : kind === 2 ? 0.75 : 1
       // the slope along the hull and across it, no steeper than it could stand
-      const along = THREE.MathUtils.clamp((f - b) / (2 * L), -0.75, 0.75) * lean, across = THREE.MathUtils.clamp((r - l) / (2 * W), -0.6, 0.6) * lean
+      let along = THREE.MathUtils.clamp((f - b) / (2 * L), -0.75, 0.75) * lean
+      const across = THREE.MathUtils.clamp((r - l) / (2 * W), -0.6, 0.6) * lean
+      // the Hover's fans hang low well behind the point measured above: with a bank rising behind it, it noses down as far as the fans need
+      const FAN = 4.3, low2 = which === 2 && !aloft, fan = low2 ? rise(-c * FAN, -s * FAN) : 0
+      if (low2) along = Math.min(along, THREE.MathUtils.clamp((f - fan) / (L + FAN), -0.75, 0.75))
       a3.set(-c * along + s * across, 1, -s * along - c * across).normalize()
       const list = live && damageStage(damage) === 3 ? 0.085 : wreck ? 0.11 : 0
       goal.setFromUnitVectors(UP, a3).multiply(q.setFromAxisAngle(UP, -nose)).multiply(q.setFromAxisAngle(b3.set(1, 0, 0), list))
@@ -809,7 +813,9 @@ export function buildTank(body: number, color: number, paintScheme = 0, world: T
       if (groundAge > 8) tilt.copy(goal); else tilt.slerp(goal, 1 - Math.exp(-dt * 9))
       frame.quaternion.copy(tilt)
       const sit = aloft ? 0 : THREE.MathUtils.clamp((f + b + r + l) / 4 - mid, -0.5, 0.5)
-      const y = sit - (wreck ? (kind === 3 ? 0.85 : kind === 2 ? 0.45 : 0.22) : 0)
+      // and rides a little higher where even that leaves the fans in the bank (their underside is 0.63 above the hull's foot)
+      const clear = low2 && !wreck ? THREE.MathUtils.clamp(fan + 0.1 - (sit - along * FAN + 0.63), 0, 0.9) : 0
+      const y = sit + clear - (wreck ? (kind === 3 ? 0.85 : kind === 2 ? 0.45 : 0.22) : 0)
       frame.position.y += (y - frame.position.y) * (groundAge > 8 ? 1 : 1 - Math.exp(-dt * 9))
 
       // ---- springs: recoil, knocks, engine
