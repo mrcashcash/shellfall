@@ -87,6 +87,46 @@ describe('replays', () => {
     expect(core.match.players.map(p => p.id)).toEqual(['a', 'b'])
     expect(JSON.stringify(r)).not.toContain('ABCDE')
   })
+  it('keeps the finisher in the round replay under the stand-in id', () => {
+    const { shooter, victim, aim } = setUpKill()
+    core.receive(shooter, JSON.stringify({ t: 'act', action: { a: 'fire', aim, finish: 'piano' } }), now)
+    const live = (shotMsgs()[0].effect as Extract<Effect, { e: 'shot' }>).finish!
+    // the players' own copy names the room's tank
+    expect(live).toMatchObject({ kind: 'piano', tank: victim })
+    const r = kept[0]
+    const standIn = `p${core.match.players.findIndex(p => p.id === victim) + 1}`
+    expect(r.shot.finish).toEqual({ kind: 'piano', tank: standIn, t: live.t })
+    expect(r.tanks.map(t => t.id)).toContain(r.shot.finish!.tank)
+    expect(r.shot.duration).toBe((shotMsgs()[0].effect as Extract<Effect, { e: 'shot' }>).duration)
+    // nothing in the replay names a room id
+    for (const v of Object.values(r.shot.finish!)) { expect(v).not.toBe('a'); expect(v).not.toBe('b') }
+    expect(JSON.stringify(r)).not.toMatch(/"(tank|by|shooter|id)":"[ab]"/)
+  })
+  it('has no finisher in the replay of a round that ended without one', () => {
+    const { shooter, aim } = setUpKill()
+    core.receive(shooter, JSON.stringify({ t: 'act', action: { a: 'fire', aim, finish: 7 } }), now)
+    expect(kept).toHaveLength(1)
+    expect('finish' in kept[0].shot).toBe(false)
+  })
+  it('marks a replay from a Serious room and no other', () => {
+    const fun = setUpKill()
+    core.receive(fun.shooter, JSON.stringify({ t: 'act', action: { a: 'fire', aim: fun.aim, finish: 'hand' } }), now)
+    expect(kept[0].serious).toBeUndefined()
+    expect('serious' in kept[0]).toBe(false)
+    // the next round, with funny moments switched off
+    for (let i = 0; i < 20 && core.match.phase !== 'playing'; i++) {
+      now += 60_000
+      if (core.match.phase === 'shop') for (const id of ['a', 'b']) core.receive(id, JSON.stringify({ t: 'act', action: { a: 'ready' } }), now)
+      else core.alarm(now)
+    }
+    expect(core.match.phase).toBe('playing')
+    core.match.config.fun = false
+    const serious = setUpKill()
+    core.receive(serious.shooter, JSON.stringify({ t: 'act', action: { a: 'fire', aim: serious.aim, finish: 'hand' } }), now)
+    expect(kept).toHaveLength(2)
+    expect(kept[1].serious).toBe(true)
+    expect(kept[1].shot.finish).toBeUndefined()
+  })
   it('sends the code out with the shot', () => {
     const { shooter, aim } = setUpKill()
     core.receive(shooter, JSON.stringify({ t: 'act', action: { a: 'fire', aim } }), now)

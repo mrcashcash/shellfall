@@ -1,3 +1,4 @@
+import { isFinisher, type Finish } from './finish'
 import { apply, type Action, type Match } from './match'
 import type { Aim, Charge, Field, MapId, SimEvent, Struct, Tank, Vec3, Weather } from './types'
 
@@ -37,7 +38,9 @@ export interface ReplayData {
   charges?: Charge[]
   /** heights to 2 decimals, row by row */
   terrain: number[]
-  shot: { shooter: string; aim: Aim; events: SimEvent[]; duration: number }
+  shot: { shooter: string; aim: Aim; events: SimEvent[]; duration: number; /** the finisher the shot earned, on which tank and when; left out when it earned none */ finish?: Finish }
+  /** the room had funny moments switched off, so the shot is shown with no shame moment; left out when they were on */
+  serious?: true
 }
 
 export function randomReplayCode(bytes: Uint8Array = crypto.getRandomValues(new Uint8Array(8))): string {
@@ -116,7 +119,10 @@ function plain(a: Action): Action | null | 'no' {
     case 'start': case 'ready': case 'timeout': case 'resolved': case 'here': case 'fill': return { a: a.a }
     case 'aim': case 'fire': {
       const { heading, elevation, power, weapon } = a.aim
-      return num(heading) && num(elevation) && num(power) && typeof weapon === 'string' ? { a: a.a, aim: { heading, elevation, power, weapon } } : 'no'
+      if (!(num(heading) && num(elevation) && num(power) && typeof weapon === 'string')) return 'no'
+      // the finisher a shot has armed goes with it; anything else in its place is no finisher, as it was to the rules
+      const finish = a.a === 'fire' ? (a as { finish?: unknown }).finish : undefined
+      return { a: a.a, aim: { heading, elevation, power, weapon }, ...(isFinisher(finish) ? { finish } : {}) }
     }
     case 'drive': return num(a.dx) && num(a.dz) ? { a: 'drive', dx: a.dx, dz: a.dz } : 'no'
     case 'use': return typeof a.item === 'string' ? { a: 'use', item: a.item, ...(num(a.x) && num(a.z) ? { x: a.x, z: a.z } : {}) } : 'no'

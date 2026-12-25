@@ -1,7 +1,7 @@
 import type { ReportIn } from '../shared/account'
 import { clearSky } from '../shared/sky'
 import { botAim, botBanter, botDrive, botGear } from '../shared/bot'
-import { DEFAULT_RULES, SYSTEM, apply, bankOn, currentPlayerId, minesFor, publicView, rulesOf, type Action, type Effect, type Match } from '../shared/match'
+import { DEFAULT_RULES, SYSTEM, apply, bankOn, currentPlayerId, funOn, minesFor, publicView, rulesOf, type Action, type Effect, type Match } from '../shared/match'
 import { EMOTE_GAP_MS, MAX_CHAT, MAX_MSGS_PER_SEC, MAX_MSG_BYTES, isEmote, type ClientMsg, type ServerMsg } from '../shared/protocol'
 import { makeRng } from '../shared/rng'
 import { resultOf, type MatchResult } from '../shared/ranking'
@@ -103,7 +103,8 @@ export function buildReplay(m: Match, before: Before, shot: Shot, now: number): 
     tanks: before.tanks.map(t => ({ ...t, id: as(t.id), ...(t.decoy ? { decoy: as(t.decoy) } : {}) })),
     structs: before.structs, fires: before.fires, fields: before.fields, ...(before.charges.length ? { charges: before.charges.map(c => ({ ...c, by: as(c.by) })) } : {}),
     terrain: Array.from(before.heights, h => Math.round(h * 100) / 100),
-    shot: { shooter: as(shot.shooter), aim: shot.aim, events, duration: shot.duration },
+    shot: { shooter: as(shot.shooter), aim: shot.aim, events, duration: shot.duration, ...(shot.finish ? { finish: { ...shot.finish, tank: as(shot.finish.tank) } } : {}) },
+    ...(funOn(m.config) ? {} : { serious: true as const }),
   }
 }
 

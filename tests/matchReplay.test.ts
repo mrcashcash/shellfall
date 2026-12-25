@@ -16,7 +16,8 @@ vi.mock('../src/shared/match', async original => {
   }
 })
 
-import { createMatch, currentPlayerId, type Action, type Match } from '../src/shared/match'
+import { createMatch, currentPlayerId, type Action, type Effect, type Match } from '../src/shared/match'
+import type { Finish, FinisherId } from '../src/shared/finish'
 import type { ServerMsg } from '../src/shared/protocol'
 import { MAX_MATCH_REPLAYS, MAX_MATCH_REPLAY_CHARS, RULES_VERSION, admitReplay, matchFingerprint, packMatchReplay, record, runMatchReplay, type MatchReplay, type Recording } from '../src/shared/replay'
 import { encodeMap } from '../src/shared/custommap'
@@ -27,11 +28,13 @@ let core: RoomCore
 let now: number
 let alarm: number | null
 let saved: Saved | null | undefined
+/** every shot the room sent out to its players */
+let shots: Extract<Effect, { e: 'shot' }>[]
 
 function room(seed = 4242): void {
-  now = 1_700_000_000_000; alarm = null; calls.list = []
+  now = 1_700_000_000_000; alarm = null; calls.list = []; shots = []
   core = new RoomCore({
-    send: (_to: string, _msg: ServerMsg) => {}, broadcast: () => {},
+    send: (_to: string, _msg: ServerMsg) => {}, broadcast: msg => { if (msg.t === 'fx' && msg.effect.e === 'shot') shots.push(msg.effect) },
     setAlarm: at => { alarm = at }, save: s => { saved = s },
   }, { match: createMatch('ABCDE', seed), emptySince: now })
 }
@@ -80,7 +83,7 @@ function keep(id: string): MatchReplay {
 }
 
 /** Two people play it out: they aim, drive, shop, use gear, and one of them drops for a moment. */
-function humanMatch(opts: { rounds?: number; junk?: boolean; /** Ann has an account, so the match opens in the supply stop */ member?: boolean } = {}): void {
+function humanMatch(opts: { rounds?: number; junk?: boolean; /** Ann has an account, so the match opens in the supply stop */ member?: boolean; /** what both have armed beside Fire */ finish?: FinisherId } = {}): void {
   core.hello(ANN, 'Ann', now, opts.member ? 0 : undefined)
   core.hello(BOB, 'Bob', now)
   say(ANN, { a: 'config', config: { rounds: opts.rounds ?? 2, turnSecs: 30, cash: 4000 } })
@@ -119,7 +122,7 @@ function humanMatch(opts: { rounds?: number; junk?: boolean; /** Ann has an acco
       now += 500
       if (currentPlayerId(core.match) === me && core.match.phase === 'playing') {
         if (n % 7 === 6) { now = alarm!; core.alarm(now) } // lets the clock run out
-        else say(me, { a: 'fire', aim: mine ? { heading, elevation: 89, power: 8, weapon: 'slug' } : { heading, elevation: 45, power: 30 + ((n * 17) % 60), weapon: n % 4 === 1 && p.ammo.heavy > 0 ? 'heavy' : 'slug' } })
+        else say(me, { a: 'fire', aim: mine ? { heading, elevation: 89, power: 8, weapon: 'slug' } : { heading, elevation: 45, power: 30 + ((n * 17) % 60), weapon: n % 4 === 1 && p.ammo.heavy > 0 ? 'heavy' : 'slug' }, ...(opts.finish ? { finish: opts.finish } : {}) })
       }
     }
   }
@@ -232,6 +235,62 @@ describe('a whole match kept as a replay', () => {
     // the sky seen in the room is the sky seen in the replay
     const code = (JSON.parse(packed) as MatchReplay).setup.code
     for (const round of [0, 1, 5]) expect(clearSky(code, round)).toBe(clearSky('ABCDE', round))
+  })
+  it('re-runs a match with an armed knock-out to the same fingerprint, finisher included', () => {
+    humanMatch({ finish: 'hand' })
+    const live = shots.flatMap(s => (s.finish ? [s.finish] : []))
+    expect(live.length).toBeGreaterThan(0)
+    const r = keep(BOB)
+    expect(r.steps.filter(s => s[1].a === 'fire').every(s => (s[1] as Extract<Action, { a: 'fire' }>).finish === 'hand')).toBe(true)
+    expect(replayed(r)).toBe(publicForm(core.match, [ANN, BOB]))
+    // run again by hand, every shot earns the finisher it earned in the room, on the same tank at the same moment
+    const again = structuredClone(r.setup), seen: Finish[] = []
+    for (const [by, action, at] of r.steps) for (const e of apply(again, by, action, r.at + at)) if (e.e === 'shot' && e.finish) seen.push(e.finish)
+    const standIn = (id: string) => id.replaceAll(ANN, 'p1').replaceAll(BOB, 'p2')
+    expect(seen).toEqual(live.map(f => ({ ...f, tank: standIn(f.tank) })))
+    expect(matchFingerprint(again)).toBe(r.check)
+  })
+  it('writes down a fire with junk for a finisher as a plain fire, and the match stays keepable', () => {
+    const aim = { heading: 0, elevation: 45, power: 50, weapon: 'slug' } as const
+    for (const junk of [7, {}, null, 'none', 'x'.repeat(5000)]) {
+      const rec: Recording = { setup: createMatch('AA', 1), at: 0, steps: [], chars: 0 }
+      record(rec, 'a', { a: 'fire', aim, finish: junk } as never, 10)
+      expect(rec.full).toBeFalsy()
+      expect(rec.steps).toEqual([['a', { a: 'fire', aim }, 10]])
+      expect('finish' in rec.steps[0][1]).toBe(false)
+    }
+    const rec: Recording = { setup: createMatch('AA', 1), at: 0, steps: [], chars: 0 }
+    record(rec, 'a', { a: 'fire', aim, finish: 'strike' }, 10)
+    expect(rec.steps).toEqual([['a', { a: 'fire', aim, finish: 'strike' }, 10]])
+    // an aim preview has no finisher to carry
+    record(rec, 'b', { a: 'aim', aim, finish: 'strike' } as never, 20)
+    expect(rec.steps[1]).toEqual(['b', { a: 'aim', aim }, 20])
+    // and in a room: the shot is fired, and the finished match can still be kept and run again
+    core.hello(ANN, 'Ann', now)
+    core.hello(BOB, 'Bob', now)
+    say(ANN, { a: 'config', config: { rounds: 1 } })
+    say(ANN, { a: 'start' })
+    for (let i = 0; i < 400 && core.match.phase !== 'over'; i++) {
+      if (core.match.phase === 'playing') { now += 500; core.receive(currentPlayerId(core.match)!, JSON.stringify({ t: 'act', action: { a: 'fire', aim: { heading: 1, elevation: 89, power: 8, weapon: 'slug' }, finish: i % 2 ? 7 : { kind: 'hand' } } }), now) }
+      else { now = alarm!; core.alarm(now) }
+    }
+    expect(core.match.phase).toBe('over')
+    const r = keep(BOB)
+    expect(r.steps.some(s => s[1].a === 'fire')).toBe(true)
+    expect(r.steps.some(s => 'finish' in s[1])).toBe(false)
+    expect(shots.some(s => s.finish)).toBe(false)
+    expect(runMatchReplay(r).ok).toBe(true)
+  })
+  it('still accepts or cleanly refuses a match saved before finishers', () => {
+    // what was written down before there were finishers: the same match, with no fire naming one
+    humanMatch({ finish: 'piano' })
+    const now_ = keep(BOB)
+    const old: MatchReplay = { ...now_, steps: now_.steps.map(([by, action, at]) => { const { finish: _f, ...rest } = action as Action & { finish?: unknown }; return [by, rest as Action, at] }) }
+    expect(old.steps.some(s => 'finish' in s[1])).toBe(false)
+    const run = runMatchReplay(old)
+    expect(run.ok || run.why === 'version').toBe(true)
+    // nothing a finisher touches is in the mark of how a match ended
+    if (run.ok) expect(matchFingerprint(run.match)).toBe(old.check)
   })
   it('leaves out what those watching guessed, and still gives the same match', () => {
     core.hello(ANN, 'Ann', now)
