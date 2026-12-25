@@ -2,6 +2,12 @@ import { boltRow, box, Builder, rbox, rod, torus } from './build'
 
 /** The box a hull or a turret fills, in its own space: +x is forward, +y up. */
 export interface Space { min: [number, number, number]; max: [number, number, number] }
+/**
+ * Where a vehicle's hull armour hangs, for bodies whose sides are not the sides of a box (a rounded hovercraft, a
+ * delta, a pod between legs): each run goes from `from` to `to` along `axis`, standing out from `edge`, and all of
+ * them share one band of height.
+ */
+export interface Hang { band: [number, number]; runs: { axis: 'x' | 'z'; from: number; to: number; edge: number; out: 1 | -1 }[] }
 
 const whole = (n: number) => (Number.isInteger(n) ? n : 0)
 
@@ -73,13 +79,13 @@ export function topPart(n: number, t: Space): Builder | null {
  *   3  sandbags: two courses of filled bags on a shelf, as crews pile on in the field
  * A walker's sides belong to its legs, so there the same armour goes across the nose and the tail.
  */
-export function gearPart(n: number, h: Space, legged: boolean): Builder | null {
+export function gearPart(n: number, h: Space, legged: boolean, hang?: Hang): Builder | null {
   const kind = whole(n)
   if (kind < 1 || kind > 3) return null
   const b = new Builder(), tall = h.max[1] - h.min[1]
   const off = kind === 1 ? 0.07 : kind === 2 ? 0.24 : 0.12
   // a band at about wheel-top height, never a wall: tall bodies do not get taller plates
-  const high = Math.min(tall * 0.4, 0.5), y0 = h.min[1] + tall * 0.34, y1 = y0 + high, mid = (y0 + y1) / 2
+  const y0 = hang ? hang.band[0] : h.min[1] + tall * 0.34, high = hang ? hang.band[1] - hang.band[0] : Math.min(tall * 0.4, 0.5), y1 = y0 + high, mid = (y0 + y1) / 2
   /** one run of armour from `a` to `b` along `axis`, standing `off` beyond `edge` */
   const run = (axis: 'x' | 'z', a: number, c: number, edge: number, out: number) => {
     const len = c - a, at = edge + out * off, centre = (a + c) / 2
@@ -124,7 +130,8 @@ export function gearPart(n: number, h: Space, legged: boolean): Builder | null {
       }
     }
   }
-  if (legged) {
+  if (hang) for (const r of hang.runs) run(r.axis, r.from, r.to, r.edge, r.out)
+  else if (legged) {
     const half = (h.max[2] - h.min[2]) * 0.36
     run('z', -half, half, h.max[0], 1)
     run('z', -half, half, h.min[0], -1)
