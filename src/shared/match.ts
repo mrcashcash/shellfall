@@ -10,6 +10,7 @@ import {
   ELEV_MAX, ELEV_MIN, GRAVITY, KILL_BONUS, MAX_PLAYERS, MONEY_PER_DMG, POWER_MAX, POWER_MIN, ROUND_STIPEND, CATCH_UP, SELF_DMG_PENALTY, SPAWN_MAX, SPAWN_MIN, START_MONEY,
   SURVIVE_BONUS, TANK_HP, WIND_MAX,
 } from './constants'
+import { FINISH_SECS, isFinisher, type Finish, type FinisherId } from './finish'
 import { makeRng } from './rng'
 import { UNAIMED, emptyShooting, noteShot, type Shot } from './shooting'
 import { blastAt, bogged, cellOf, doused, driveTank, fireDamage, hurt, inStruct, resolveShot, settleTanks, sowSpots, spotShot, type World } from './sim'
@@ -293,14 +294,14 @@ export type Action =
   | { a: 'config'; config: Partial<Config> } | { a: 'addBot'; skill: 1 | 2 | 3 } | { a: 'kick'; target: string }
   /** the host puts players on sides: player id to 0 or 1; anyone not named stays put */
   | { a: 'sides'; sides: Record<string, number> }
-  | { a: 'start' } | { a: 'aim'; aim: Aim } | { a: 'drive'; dx: number; dz: number } | { a: 'fire'; aim: Aim }
+  | { a: 'start' } | { a: 'aim'; aim: Aim } | { a: 'drive'; dx: number; dz: number } | { a: 'fire'; aim: Aim; /** the finisher the shooter has armed, if any: shown on an enemy tank this shot knocks out */ finish?: FinisherId }
   | { a: 'buy'; item: WeaponId | ItemId | UpgradeId } | { a: 'undo' } | { a: 'ready' } | { a: 'timeout' } | { a: 'resolved' } | { a: 'rematch' }
   /** at the end of a match: whether this person wants another, and the map they would like. Each vote replaces their last */
   | { a: 'vote'; again?: boolean; map?: MapId }
 
 export type Effect =
   | { e: 'state'; terrain?: boolean }
-  | { e: 'shot'; shooter: string; aim: Aim; events: SimEvent[]; duration: number; pickups?: Pickup[]; /** this shot ends the round */ final?: boolean; /** a Spotting Round: nothing was fired from the kit, and the turn goes on when it is down */ spot?: true }
+  | { e: 'shot'; shooter: string; aim: Aim; events: SimEvent[]; duration: number; pickups?: Pickup[]; /** this shot ends the round */ final?: boolean; /** a Spotting Round: nothing was fired from the kit, and the turn goes on when it is down */ spot?: true; /** the finisher this shot earned, for every player to watch on the wreck */ finish?: Finish }
   | { e: 'burn'; events: SimEvent[] }
   | { e: 'aim'; id: string; aim: Aim }
   | { e: 'moved'; id: string; pos: Vec3; fuel: number }
@@ -510,6 +511,23 @@ function allied(m: Match, a: string, b: string): boolean {
   if (!m.config.teams) return false
   const pa = playerOf(m, a), pb = playerOf(m, b)
   return !!pa && !!pb && pa.team !== undefined && pa.team === pb.team
+}
+/**
+ * The finisher a shot earned, if any: the one its shooter asked for, on the last enemy tank the shot itself knocked out.
+ * None in a serious room, none for anything but a known finisher (what was asked for comes from a browser and may be
+ * anything), and none for a team-mate, the shooter's own tank, a decoy or a range target. Purely for show: it reads the
+ * match and changes nothing in it.
+ */
+export function finishFor(m: Match, by: string, events: readonly SimEvent[], asked: unknown): Finish | undefined {
+  if (!funOn(m.config) || !isFinisher(asked)) return undefined
+  let last: Extract<SimEvent, { k: 'death' }> | undefined
+  for (const e of events) {
+    if (e.k !== 'death' || e.by !== by) continue
+    const tank = tankOf(m, e.tank)
+    if (!tank || tank.decoy || tank.target || allied(m, ownerOf(m, e.tank), by)) continue
+    last = e
+  }
+  return last ? { kind: asked, tank: last.tank, t: last.t } : undefined
 }
 /** one tank left, or only one side */
 function roundOver(m: Match): boolean {
@@ -1627,10 +1645,12 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       }
       // the shot that settles the round is given room to be watched
       const final = roundOver(m)
-      const duration = Math.round((end + 1.5 + (final ? 2.5 : 0)) * 1000) / 1000
+      // a finisher is pictures and sound only: all it changes is how long the next turn waits
+      const finish = finishFor(m, by, events, (action as { finish?: unknown }).finish)
+      const duration = Math.round((end + 1.5 + (final ? 2.5 : 0) + (finish ? FINISH_SECS : 0)) * 1000) / 1000
       m.phase = 'resolving'
       m.turnEndsAt = now + Math.round(duration * 1000)
-      fx.push({ e: 'shot', shooter: by, aim, events, duration, ...(pickups.length ? { pickups } : {}), ...(final ? { final } : {}) })
+      fx.push({ e: 'shot', shooter: by, aim, events, duration, ...(pickups.length ? { pickups } : {}), ...(final ? { final } : {}), ...(finish ? { finish } : {}) })
       return null
     }
     case 'resolved': {
