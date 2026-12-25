@@ -311,7 +311,10 @@ def _join(objs, name):
     return objs[0]
 
 
-def finish(out_dir, name, occluders=(), gun_at=(0.0, 0.0, 0.0), size=2048, samples=96, preview=True):
+def finish(out_dir, name, occluders=(), gun_at=(0.0, 0.0, 0.0), size=1024, fine=2, samples=96, preview=True):
+    # the shade is worked out `fine` times larger each way than the picture the game fetches, then averaged down to
+    # `size`: that smooths the grain of the bake, and the smaller picture is a third of the download
+    big = size * fine
     scene = bpy.context.scene
     buckets = {}
     for ob, group, mat in PARTS:
@@ -358,7 +361,7 @@ def finish(out_dir, name, occluders=(), gun_at=(0.0, 0.0, 0.0), size=2048, sampl
     scene.world = world
     world.light_settings.distance = 1.1
 
-    img = bpy.data.images.new(f'{name}-ao', size, size, alpha=False, float_buffer=False)
+    img = bpy.data.images.new(f'{name}-ao', big, big, alpha=False, float_buffer=False)
     img.generated_color = (1, 1, 1, 1)
     img.colorspace_settings.name = 'Non-Color'
     for mat in bpy.data.materials:
@@ -376,10 +379,14 @@ def finish(out_dir, name, occluders=(), gun_at=(0.0, 0.0, 0.0), size=2048, sampl
     bpy.ops.object.bake(type='AO')
     os.makedirs(out_dir, exist_ok=True)
     # parts the game adds itself have no place in this picture and all read its first corner: keep that clear
-    px = np.empty(size * size * 4, dtype=np.float32)
+    px = np.empty(big * big * 4, dtype=np.float32)
     img.pixels.foreach_get(px)
-    px = px.reshape(size, size, 4)
-    px[size - 6:, :6, :] = 1.0
+    px = px.reshape(big, big, 4)
+    px[big - 6:, :6, :] = 1.0
+    if fine > 1:
+        # every dot of the smaller picture is the mean of the square of dots it stands for
+        px = px.reshape(size, fine, size, fine, 4).mean(axis=(1, 3))
+        img.scale(size, size)
     img.pixels.foreach_set(px.ravel())
     ao_path = os.path.join(out_dir, f'{name}-ao.webp')
     img.filepath_raw = ao_path
