@@ -1,6 +1,7 @@
 <!doctype html><meta charset="utf-8"><title>look</title>
 <!-- Development only: one vehicle close up, built from code (left) and from its Blender file (right), under the same lights.
-     Run `npx vite`, then open /tools/look.html?b=0 (b is the vehicle's place in VEHICLES). z sets the distance, e how high the gun points; top and gear put on
+     Run `npx vite`, then open /tools/look.html?b=0 (b is the vehicle's place in VEHICLES). z sets the distance, e how high the gun points; d how hurt it is (0 to 1), w=1 a wreck
+     and w=2 one just blown apart (t is the seconds since), low the low quality setting, c the colour, p the paint; top and gear put on
      the add-ons a player can unlock. With all=1 every vehicle is drawn once, from its file. -->
 <body style="margin:0;background:#3c4250;color:#fff;font:600 15px sans-serif">
 <div id="out" style="display:grid;grid-template-columns:repeat(2,1fr);gap:2px"></div>
@@ -19,8 +20,11 @@ function shot(label, view, body = one) {
   const key = new THREE.DirectionalLight(0xffd9a0, 3.2); key.position.set(6, 9, 7)
   const rim = new THREE.DirectionalLight(0xbcd0ff, 0.9); rim.position.set(-7, 5, -6)
   scene.add(key, rim)
-  const model = buildTank(body, 0x6b7a4a, 0, {}, wear)
-  model.setAim(0.35, Number(q.get('e') ?? 22)); model.update(1, 0); model.update(1, 1)
+  const model = buildTank(body, Number(q.get('c') ?? 0x6b7a4a), Number(q.get('p') ?? 0), { low: q.has('low') }, wear)
+  model.setAim(0.35, Number(q.get('e') ?? 22)); if (q.has('d')) model.setDamage(Number(q.get('d')))
+  if (q.has('w')) model.setWreck(true, q.get('w') === '2')
+  model.update(1, 0); model.update(1, 1)
+  for (let i = 0; i < Number(q.get('t') ?? 0) * 30; i++) model.update(1 / 30, 2 + i / 30)
   scene.add(model.group)
   model.group.traverse(o => { if (o.isSprite) o.visible = false })
   model.group.updateWorldMatrix(true, true)
