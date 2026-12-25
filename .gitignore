@@ -4,3 +4,4 @@ dist
 .superpowers
 .dev.vars
 __pycache__
+public/models/preview
