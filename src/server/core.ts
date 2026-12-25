@@ -9,10 +9,13 @@ import { MAP_CHARS } from '../shared/custommap'
 import { RULES_VERSION, matchFingerprint, newRecording, packMatchReplay, record, runMatchReplay, type MatchReplay, type Recording, type ReplayData } from '../shared/replay'
 import { MAX_PLAYERS, WATER_LEVEL } from '../shared/constants'
 import { queueOf } from '../shared/queue'
+import { warResult, type ClubWarResult } from '../shared/clubs'
 import type { Aim, Field, SimEvent, Struct, Tank } from '../shared/types'
 
 /** A room with no human connected for this long deletes itself. */
 export const EMPTY_ROOM_MS = 10 * 60 * 1000
+/** A room on the public list says so again after this long: well inside the time the list keeps an entry it has not heard of. */
+export const RELIST_MS = 10 * 60 * 1000
 /** How long a bot "thinks" before firing. */
 export const BOT_DELAY_MS = 1500
 export const BOT_QUICK_MS = 500
@@ -28,7 +31,7 @@ export interface Paid { id: string; at: string; net: Record<string, number> }
 export interface Live { code: string; phase: string; round: number; rounds: number; players: number; people: number; host: string; mode: string; open: boolean; /** the people in it now, so a friend can be found; never shown on a page */ ids?: string[]; /** not a room a newcomer can be seated in */ closed?: boolean }
 
 /** What the public list shows about an open room. */
-export interface Listing { code: string; host: string; players: number; seats: number; map: string; teams: boolean; /** connected people, bots left out */ people: number; mode: string; rounds: number; /** a host has changed the rules */ custom: boolean; /** an open game: which kind */ queue?: string; /** the average rank points of its people, added by the room when it can ask the books */ level?: number }
+export interface Listing { code: string; host: string; players: number; seats: number; map: string; teams: boolean; /** connected people, bots left out */ people: number; mode: string; rounds: number; /** a host has changed the rules */ custom: boolean; /** an open game: which kind */ queue?: string; /** an open game that is full or being played: it can be watched, not sat at */ watch?: boolean; /** the average rank points of its people, added by the room when it can ask the books */ level?: number }
 
 // whole words only (after undoing the usual digit-for-letter swaps), so place names and surnames are left alone
 const RUDE = /\b(fuck\w*|shit\w*|cunt\w*|bitch\w*|asshole\w*|nigg\w*|fag\w*|rape\w*|nazi\w*|whore\w*|dick|cock|pussy|slut\w*)\b/
@@ -36,6 +39,14 @@ const RUDE = /\b(fuck\w*|shit\w*|cunt\w*|bitch\w*|asshole\w*|nigg\w*|fag\w*|rape
 export function publicName(name: string): string {
   const plain = name.toLowerCase().replace(/1|!/g, 'i').replace(/3/g, 'e').replace(/4|@/g, 'a').replace(/0/g, 'o').replace(/5|\$/g, 's')
   return RUDE.test(plain) || /https?:|www\.|\.\w{2,}\b/.test(plain) ? 'A player' : name
+}
+
+/** A result as the books are sent it: a club match also says which challenge it settles and which club won. */
+export type Recorded = MatchResult & { clubMatch?: ClubWarResult }
+
+/** A finished match's result with the names strangers may see, and for a club match how it is counted between the two clubs. */
+function forBooks(m: Match, result: MatchResult): Recorded {
+  return { ...result, players: result.players.map(p => ({ ...p, name: publicName(p.name) })), ...(m.config.clubMatch ? { clubMatch: warResult(m.config.clubMatch, result.players) } : {}) }
 }
 
 export interface Transport {
@@ -49,7 +60,7 @@ export interface Transport {
   /** null means: delete everything */
   save(state: Saved | null): void
   /** a match has finished: write it in the record books. Called once a match */
-  record?(result: MatchResult): void
+  record?(result: Recorded): void
   /** keep the shot that ended a round where anyone can watch it; returns its code, or null if it was not kept */
   keepReplay?(data: ReplayData): string | null
   /** what a match has won or lost for logged-in players since the room last said */
@@ -114,9 +125,13 @@ export function buildMatchReplay(rec: Recording, m: Match): MatchReplay {
   // an open game's record begins in its roll-call: who had answered goes by the same stand-in ids
   // only those still seated: someone who answered and then left is not in the match, and their id is not kept
   if (setup.check) setup.check.here = setup.check.here.filter(id => alias.has(id)).map(as)
+  // seats kept for players who dropped decide who is in the match, so they go by the stand-in ids too
+  if (setup.away) setup.away = Object.fromEntries(Object.entries(setup.away).filter(([id]) => alias.has(id)).map(([id, at]) => [as(id), at]))
   // the scene picks the clear-weather sky from the first and last letters of the room code: these two give the same sky
   const sky = clearSky(m.code, 0)
   setup.code = 'A' + (['B', 'C', 'D', 'E', 'F', 'G'].find(c => clearSky('A' + c, 0) === sky) ?? 'B')
+  // rank points decide the sides of an open game, so they too go by the stand-in ids
+  if (setup.rank) setup.rank = Object.fromEntries(Object.entries(setup.rank).filter(([id]) => alias.has(id)).map(([id, points]) => [as(id), points]))
   delete setup.held; delete setup.allow; delete setup.picks; delete setup.watchers
   // left from an earlier match's mode, keyed by real ids, and set afresh when a match starts
   delete setup.bases; delete setup.prize; delete setup.hill; delete setup.bolt
@@ -173,8 +188,8 @@ export class RoomCore {
    */
   private apply(by: string, action: Action, now: number): Effect[] {
     const m = this.match
-    // an open game is never sent a start: it begins on the last answer to its roll-call, or when the roll-call runs out
-    const starts = m.phase === 'lobby' && (action?.a === 'start' || (!!m.config.queue && (action?.a === 'here' || action?.a === 'timeout')))
+    // an open game is never sent a start: it begins on the last answer to its roll-call, when the roll-call runs out, or against bots
+    const starts = m.phase === 'lobby' && (action?.a === 'start' || (!!m.config.queue && (action?.a === 'here' || action?.a === 'timeout' || action?.a === 'fill')))
     if (starts) {
       // The accounts set each bank aside just before a start. A start that reaches here without that brings none: what
       // was heard when a player joined is not money to play with.
@@ -243,10 +258,12 @@ export class RoomCore {
 
   /**
    * A socket has identified itself. Unknown ids join in the lobby, or just watch once the match is on.
-   * `bank` is given for a logged-in player: what their account holds.
+   * `bank` is given for a logged-in player: what their account holds. `club` is the club the books say they are in,
+   * asked only where it decides their seat.
    */
-  hello(id: string, name: string, now: number, bank?: number): void {
-    const fx = this.apply(SYSTEM, { a: 'join', id, name }, now)
+  hello(id: string, name: string, now: number, bank?: number, club?: string, watch?: boolean): void {
+    // `watch` is for a visitor the table is not for: they get no new seat, and a seat they already hold is theirs still
+    const fx = watch && !this.match.players.some(p => p.id === id) ? [] : this.apply(SYSTEM, { a: 'join', id, name, ...(club ? { club } : {}) }, now)
     // only between matches: a match under way goes on with what it began with
     if (bank !== undefined && this.match.phase === 'lobby') this.apply(SYSTEM, { a: 'bank', id, money: bank }, now)
     this.emptySince = null
@@ -280,6 +297,22 @@ export class RoomCore {
     if (this.match.phase !== 'lobby') return
     this.granted = true
     for (const p of [...this.match.players]) if (!p.bot && p.bank !== undefined) this.dispatch(this.apply(SYSTEM, { a: 'bank', id: p.id, money: granted[p.id] ?? 0 }, now).filter(e => e.e !== 'reject'), now)
+  }
+
+  /** Whether this room wants the ranks of those seated: an open game in sides, before it begins. */
+  wantsRanks(): boolean {
+    const m = this.match
+    return m.phase === 'lobby' && !!queueOf(m.config.queue)?.teams
+  }
+
+  /** What the record books say of people here: the points of those seated who have a rank, so the sides can be made even. */
+  rank(ranks: Record<string, { placed: boolean; points: number } | undefined>, now: number): void {
+    if (!this.wantsRanks()) return
+    for (const p of this.match.players) {
+      const r = p.bot ? undefined : ranks[p.id]
+      if (r?.placed && Number.isFinite(r.points)) this.apply(SYSTEM, { a: 'rank', id: p.id, points: r.points }, now)
+    }
+    this.io.save(this.saved())
   }
 
   /** A line to the whole room from the people who run the game. */
@@ -380,12 +413,14 @@ export class RoomCore {
     // in a tournament someone still goes through, or the draw would stall: those who left rank last, then score decides
     const kept = result
     this.at = result.at
-    try { this.io.record?.({ ...kept, players: kept.players.map(p => ({ ...p, name: publicName(p.name) })) }) } catch { /* not recorded */ }
+    try { this.io.record?.(forBooks(m, kept)) } catch { /* not recorded */ }
   }
 
   /** The room's single timer went off. */
   alarm(now: number): void {
-    if (this.emptySince !== null) {
+    // a seat kept at an open game is given up on time even when nobody is left to see it
+    const due = this.openAt()
+    if (this.emptySince !== null && !(due !== null && now >= due)) {
       if (now >= this.emptySince + EMPTY_ROOM_MS) {
         this.abandon(now)
         this.io.save(null)
@@ -437,11 +472,15 @@ export class RoomCore {
     return p === 'playing' || p === 'resolving' || p === 'shop'
   }
 
-  /** When an open game in its lobby next needs the clock: the end of its roll-call, or else the end of its wait. Null for anything else. */
+  /**
+   * When an open game in its lobby next needs the clock: the end of its roll-call, or else the end of its wait, or
+   * sooner the end of a seat kept for someone who dropped. Null for anything else.
+   */
   private openAt(): number | null {
     const m = this.match
     if (m.phase !== 'lobby' || !m.config.queue) return null
-    return m.check?.until ?? m.startsAt ?? null
+    const at = Math.min(m.check?.until ?? m.startsAt ?? Infinity, ...Object.values(m.away ?? {}))
+    return Number.isFinite(at) ? at : null
   }
 
   private botToMove(): string | null {
@@ -486,6 +525,7 @@ export class RoomCore {
 
   // empty, so the first change after the room wakes always reports: what it last told the list is not remembered
   private lastListing = ''
+  private listedAt = 0
 
   private lastLive = ''
 
@@ -524,20 +564,23 @@ export class RoomCore {
       const result = resultOf(this.match, now)
       // the books are a nicety: failing to write in them must never get in the way of the room
       if (result) this.at = result.at
-      try { if (result) this.io.record?.({ ...result, players: result.players.map(p => ({ ...p, name: publicName(p.name) })) }) } catch { /* not recorded */ }
+      try { if (result) this.io.record?.(forBooks(this.match, result)) } catch { /* not recorded */ }
     }
     const anyone = this.match.players.some(p => !p.bot && p.connected)
     // an open room is listed only while it is a lobby with someone in it and a seat to spare
     const m = this.match
     // and never one a stranger could not take a seat in: a set challenge, a tournament duel, a one-player mode
-    const closed = !!m.config.daily || !!m.config.tournament || !!m.allow || m.config.campaign != null || m.config.mode === 'range'
+    const closed = !!m.config.daily || !!m.config.tournament || !!m.allow || m.config.campaign != null || m.config.mode === 'range' || !!m.config.clubMatch
     // an open game has as many seats as its kind, nobody's name on it, and is not for newcomers while it asks who is there
     const q = queueOf(m.config.queue), seats = q?.seats ?? MAX_PLAYERS
-    const entry: Listing | null = m.config.open && !closed && m.phase === 'lobby' && anyone && m.players.length < seats && !(q && m.check)
-      ? { code: m.code, host: q ? '' : publicName(m.players.find(p => p.id === m.hostId)?.name ?? ''), ...(q ? { queue: q.id } : {}), players: m.players.length, people: m.players.filter(p => !p.bot && p.connected).length, seats, map: m.config.map ?? 'hills', teams: !!m.config.teams, mode: m.config.mode ?? 'classic', rounds: m.config.rounds, custom: JSON.stringify(rulesOf(m.config)) !== JSON.stringify(DEFAULT_RULES) || !!m.config.custom }
+    // an open game that is full, or being played, is listed to be watched until its match is over
+    const watch = !!q && (m.phase === 'lobby' ? m.players.length >= seats : m.phase !== 'over')
+    const entry: Listing | null = m.config.open && !closed && anyone && (watch || (m.phase === 'lobby' && m.players.length < seats && !(q && m.check)))
+      ? { code: m.code, host: q ? '' : publicName(m.players.find(p => p.id === m.hostId)?.name ?? ''), ...(q ? { queue: q.id } : {}), ...(watch ? { watch } : {}), players: m.players.length, people: m.players.filter(p => !p.bot && p.connected).length, seats, map: m.config.map ?? 'hills', teams: !!m.config.teams, mode: m.config.mode ?? 'classic', rounds: m.config.rounds, custom: JSON.stringify(rulesOf(m.config)) !== JSON.stringify(DEFAULT_RULES) || !!m.config.custom }
       : null
     const key = JSON.stringify(entry)
-    if (key !== this.lastListing) { this.lastListing = key; this.io.list?.(entry) }
+    // the list drops an entry it has not heard of for a long while: a match that goes on is said again now and then
+    if (key !== this.lastListing || (entry && now - this.listedAt >= RELIST_MS)) { this.lastListing = key; this.listedAt = now; this.io.list?.(entry) }
     const live: Live = { code: m.code, phase: m.phase, round: m.round, rounds: m.config.rounds, players: m.players.length, people: m.players.filter(p => !p.bot && p.connected).length, host: m.players.find(p => p.id === m.hostId)?.name ?? '', mode: m.config.mode ?? 'classic', open: !!m.config.open, ids: m.players.filter(p => !p.bot && p.connected).map(p => p.id), closed }
     const liveKey = JSON.stringify(live)
     if (liveKey !== this.lastLive) { this.lastLive = liveKey; try { this.io.track?.(live) } catch { /* not listed */ } }
@@ -545,7 +588,7 @@ export class RoomCore {
     else if (this.emptySince === null) this.emptySince = now
     // the time of the result is part of what is kept, whatever else did or did not change
     if (changed || this.at !== was) this.io.save(this.saved())
-    if (this.emptySince !== null) return this.io.setAlarm(this.emptySince + EMPTY_ROOM_MS)
+    if (this.emptySince !== null) return this.io.setAlarm(Math.min(this.emptySince + EMPTY_ROOM_MS, this.openAt() ?? Infinity))
     if (!this.timed()) return this.io.setAlarm(this.openAt())
     const aimed = this.planned?.turn === this.match.turnEndsAt
     this.io.setAlarm(this.botToMove() ? Math.min(this.botAt() - (aimed ? 0 : this.botLead()), this.match.turnEndsAt) : this.match.turnEndsAt)

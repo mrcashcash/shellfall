@@ -152,7 +152,7 @@ export class Records extends DurableObject<Env> {
         last: log[0] ?? null,
         shooting: this.shootingOf(id),
         // today's missions are the player's own business: shown on their own page only
-        ...(q.get('own') === '1' ? { club: this.clubs.of(id) ?? undefined, missions: missionView(dayOf(Date.now()), cleanProgress(this.sql.exec('SELECT progress FROM missions WHERE day = ? AND id = ?', dayOf(Date.now()), id).toArray()[0]?.progress)) } : {}),
+        ...(q.get('own') === '1' ? { club: this.clubs.of(id) ?? undefined, clubInvites: this.clubs.invitesOf(id), missions: missionView(dayOf(Date.now()), cleanProgress(this.sql.exec('SELECT progress FROM missions WHERE day = ? AND id = ?', dayOf(Date.now()), id).toArray()[0]?.progress)) } : {}),
       })
     }
     // the rank of each player in a room, for the badge by their seat
@@ -161,11 +161,11 @@ export class Records extends DurableObject<Env> {
       const out: Record<string, unknown> = {}
       for (const id of ids) {
         const row = this.sql.exec('SELECT rating, rd, ranked, tier FROM players WHERE id = ?', id).toArray()[0]
-        // their club's tag and colour ride along, for the same badge
+        // their club's tag and colour ride along, for the same badge; and which club it is, for the room of a club match
         const club = this.clubs.of(id)
-        if (row) out[id] = { ...rankOf({ r: row.rating as number, rd: row.rd as number }, row.ranked as number, row.tier as string), ...(club ? { tag: club.tag, clubColour: club.colour } : {}) }
+        if (row) out[id] = { ...rankOf({ r: row.rating as number, rd: row.rd as number }, row.ranked as number, row.tier as string), ...(club ? { tag: club.tag, clubColour: club.colour, club: club.id } : {}) }
         // a club member who has not finished a match yet still wears the tag, on the blank plate of someone unplaced
-        else if (club) out[id] = { ...rankOf(START, 0, ''), tag: club.tag, clubColour: club.colour }
+        else if (club) out[id] = { ...rankOf(START, 0, ''), tag: club.tag, clubColour: club.colour, club: club.id }
       }
       return Response.json({ ranks: out })
     }
@@ -372,6 +372,8 @@ export class Records extends DurableObject<Env> {
     const n = this.sql.exec('INSERT INTO matches (at, mode, map, ranked, players) VALUES (?, ?, ?, ?, ?) RETURNING n', at, String(r.mode).slice(0, 12), String(r.map).slice(0, 12), r.ranked ? 1 : 0, JSON.stringify(players)).one().n as number
     for (const p of people) this.sql.exec('INSERT OR IGNORE INTO seats (id, n) VALUES (?, ?)', p.id, n)
     this.rate(r, people.map(p => p.id), at, n)
+    // one club against another: the match is counted between the two, and its challenge is finished
+    this.clubs.warDone((r as MatchResult & { clubMatch?: unknown }).clubMatch, at)
     // shooting is kept from real matches: the range and the daily challenge are target practice
     if (counts) for (const p of people) {
       if (!p.shooting) continue
@@ -382,7 +384,11 @@ export class Records extends DurableObject<Env> {
         this.sql.exec('INSERT INTO missions (day, id, progress) VALUES (?, ?, ?) ON CONFLICT (day, id) DO UPDATE SET progress = excluded.progress', day, p.id, JSON.stringify(step.progress))
         // experience already held was pinned above, so this only ever adds to it
         if (step.xp > 0) this.sql.exec('UPDATE progress SET xp = xp + ? WHERE id = ?', step.xp, p.id)
+        // each mission finished also counts toward their club's goal for the week
+        this.clubs.missionsDone(p.id, step.finished.length, at)
       }
+      // their hardest shot of the match may be the best their club has seen this week
+      this.clubs.shot(p.id, cleanShooting(p.shooting).best, at)
       const was = this.sql.exec('SELECT total, recent FROM shooting WHERE id = ?', p.id).toArray()[0]
       const kept = keepShooting(parse(was?.total), parse(was?.recent), p.shooting)
       this.sql.exec('INSERT INTO shooting (id, total, recent, shots, grade) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET total = excluded.total, recent = excluded.recent, shots = excluded.shots, grade = excluded.grade', p.id, JSON.stringify(kept.total), JSON.stringify(kept.recent), kept.recentShots, kept.grade)

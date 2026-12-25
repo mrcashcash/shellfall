@@ -32,3 +32,72 @@
 .club-line small { opacity: 0.7; }
 .club-line button { flex: 1 1 130px; }
 .club-line bdi ~ button { flex: none; }
+
+/* the week's goal: one line of what and how far, the bar, then what it pays */
+.club-goal { display: grid; gap: 6px; padding: 10px 12px; border-radius: var(--r-s, 9px); background: rgba(243, 234, 216, 0.06); }
+.club-goal .goal-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.club-goal .goal-line span { flex: 1 1 auto; font-size: 14px; font-variant-numeric: tabular-nums; }
+.club-goal .goal-line b { font-size: 13px; color: #7df0c4; }
+.club-goal .bar { height: 8px; border-radius: 4px; background: rgba(243, 234, 216, 0.14); overflow: hidden; }
+.club-goal .bar i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, #ff8a3d, var(--amber)); }
+.club-goal.done .bar i { background: #7df0c4; }
+
+/* the message board: the box to write in first, since the newest post is on top */
+.club-board, .club-board .posts ul { display: grid; gap: 8px; }
+.club-board h2 { margin: 0; }
+.club-board form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; }
+.club-board .count { grid-column: 1 / -1; justify-self: end; font-size: 12px; opacity: 0.7; font-variant-numeric: tabular-nums; }
+.club-board .posts ul { list-style: none; margin: 0; padding: 0; gap: 6px; }
+.club-board .posts li { display: grid; gap: 2px; padding: 8px 10px; border-radius: var(--r-s, 9px); background: rgba(243, 234, 216, 0.05); }
+.club-board .post-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.club-board .post-head bdi { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.club-board li.you .post-head bdi { color: var(--amber); }
+.club-board .post-head small { font-size: 12px; opacity: 0.7; }
+.club-board .post-head button.link { margin-inline-start: auto; padding: 0; font-size: 12px; }
+.club-board .posts li p { margin: 0; overflow-wrap: anywhere; }
+
+/* the clubs' table of the record books: a club's name is the button to its page, and reads as the name it is */
+.tables .who button.link { padding: 2px 0; font: inherit; color: inherit; text-align: start; overflow-wrap: anywhere; }
+
+/* inviting: who waits for an answer, then who can be asked; the small heading sits between the two lists */
+.club-invite, .club-lately { display: grid; gap: 8px; }
+.club-invite h2, .club-invite h3, .club-lately h2 { margin: 0; }
+.club-invite h3 { font-size: 14px; font-weight: 600; opacity: 0.8; }
+
+/* a member who is in a room right now */
+.club .met .online { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #7df0c4; align-self: center; }
+
+/* the week's best shot, and the latest matches: mode and when, then everyone in order of place, members in amber */
+.club-lately .best { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 0; padding: 10px 12px; border-radius: var(--r-s, 9px); background: rgba(243, 234, 216, 0.06); }
+.club-lately .best bdi { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.club-lately .best strong { color: var(--amber); font-variant-numeric: tabular-nums; }
+.club-lately small { font-size: 12px; opacity: 0.7; }
+.club-lately .best small { margin-inline-start: auto; }
+.club-lately .recent, .club-lately .recent ol { list-style: none; margin: 0; padding: 0; }
+.club-lately .recent { display: grid; gap: 6px; }
+.club-lately .recent > li { display: grid; gap: 4px; padding: 8px 10px; border-radius: var(--r-s, 9px); background: rgba(243, 234, 216, 0.05); }
+.club-lately .recent-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; }
+.club-lately .recent ol { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 14px; }
+.club-lately .recent ol li { display: flex; gap: 4px; min-width: 0; }
+.club-lately .recent ol span { opacity: 0.7; font-variant-numeric: tabular-nums; }
+.club-lately .recent ol bdi { min-width: 0; overflow-wrap: anywhere; }
+.club-lately .recent ol li.in bdi { color: var(--amber); font-weight: 600; }
+
+/* invitations on the player's own page: one club a row, the buttons wrapping under the name on a phone */
+.club-invited { display: grid; gap: 6px; }
+.club-invited ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.club-invited li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 10px 12px; border-radius: var(--r-s, 9px); background: rgba(243, 234, 216, 0.06); }
+.club-invited bdi { font-weight: 600; flex: 1 1 9ch; min-width: 0; overflow-wrap: anywhere; }
+.club-invited .problem { color: #ffb3a1; }
+.club-invited .problem:empty { display: none; }
+
+/* club matches: what waits for an answer, what is agreed, and what was played; the record sits small beside the club's name */
+.club-head small { flex-basis: 100%; font-size: 13px; opacity: 0.75; font-variant-numeric: tabular-nums; }
+.club-wars { display: grid; gap: 8px; }
+.club-wars h2, .club-wars h3 { margin: 0; }
+.club-wars h3 { font-size: 14px; font-weight: 600; opacity: 0.8; }
+.club-wars .met small { font-size: 12px; opacity: 0.7; }
+.club-wars .met strong { margin-inline-start: auto; font-size: 14px; }
+.club-wars .met li.won strong { color: #7df0c4; }
+.club-wars .met li.lost strong { color: #ffb3a1; }
+.club-wars input[type="datetime-local"] { max-width: 100%; min-width: 0; }

@@ -1,10 +1,12 @@
 import { friendRooms } from '../shared/friends'
+import { inRooms } from '../shared/clubs'
 import { MAX_PLAYERS } from '../shared/constants'
 import { DurableObject } from 'cloudflare:workers'
 import type { Listing, Live } from './core'
 import type { Env } from './index'
 import { pickRoom } from '../shared/quick'
-import { queueOf, seatAt } from '../shared/queue'
+import { modeOfDay, queueOf, seatAt, shown } from '../shared/queue'
+import { dayOf } from '../shared/daily'
 
 /** how long a room stays listed without news from it */
 const STALE_MS = 30 * 60_000
@@ -36,6 +38,12 @@ export class Directory extends DurableObject<Env> {
       const all = await this.ctx.storage.list<Live & { at: number }>({ prefix: 'a:' })
       return Response.json({ rooms: friendRooms(ids, [...all.values()].filter(e => Date.now() - e.at <= 86_400_000), MAX_PLAYERS) })
     }
+    // who of the ids given is in a room right now, for a club's page: read only, and no room is named
+    if (url.pathname === '/in') {
+      const ids = (url.searchParams.get('ids') ?? '').split(',').filter(Boolean).slice(0, 200)
+      const all = await this.ctx.storage.list<Live & { at: number }>({ prefix: 'a:' })
+      return Response.json({ ids: inRooms(ids, [...all.values()].filter(e => Date.now() - e.at <= 86_400_000)) })
+    }
     if (url.pathname === '/live') {
       const all = await this.ctx.storage.list<Live & { at: number }>({ prefix: 'a:' })
       // a room with no news for a day has gone without saying so
@@ -59,7 +67,7 @@ export class Directory extends DurableObject<Env> {
       if (found) return Response.json({ code: found, made: false })
       // a room already listed under that code keeps its listing: the one asking tries another code
       if (all.has(`r:${code}`)) return Response.json({ error: 'taken' }, { status: 409 })
-      const entry: Listing = { code, host: '', players: 0, people: 0, seats: q.seats, map: 'hills', teams: false, mode: 'classic', rounds: q.rounds, custom: false, queue: q.id }
+      const entry: Listing = { code, host: '', players: 0, people: 0, seats: q.seats, map: 'hills', teams: !!q.teams, mode: q.mode === 'day' ? modeOfDay(dayOf(now)) : 'classic', rounds: q.rounds, custom: false, queue: q.id }
       await this.ctx.storage.put(`r:${code}`, { ...entry, at: now })
       return Response.json({ code, made: true })
     }
@@ -69,6 +77,6 @@ export class Directory extends DurableObject<Env> {
       // an open game fills by its own door, and a held seat is not yet a room
       return Response.json({ code: pickRoom(fresh.filter(e => !e.queue), (url.searchParams.get('skip') ?? '').split(',').filter(Boolean), points === null ? undefined : Number(points)) })
     }
-    return Response.json({ rooms: fresh.filter(e => e.players > 0).slice(0, MAX_LISTED).map(({ at: _at, ...e }) => e) })
+    return Response.json({ rooms: shown(fresh, MAX_LISTED).map(({ at: _at, ...e }) => e) })
   }
 }

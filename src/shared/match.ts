@@ -1,4 +1,7 @@
-import { CHECK_MS, queueOf, startTime } from './queue'
+import { CHECK_MS, FILL_SKILL, FILL_WAIT, SEAT_GRACE, modeOfDay, queueOf, startTime } from './queue'
+import { balanceTeams } from './fair'
+import { BEGINNER } from './quick'
+import { cleanWar, warSide, type ClubWar } from './clubs'
 import { decodeMap } from './custommap'
 import { dailySeed, dailySetup, dayOf, isDay, isWeek, weekKey } from './daily'
 import {
@@ -28,7 +31,7 @@ export const MAPS: MapId[] = ['hills', 'islands', 'canyon', 'plains', 'peaks']
 export const MAP_NAMES: Record<MapId, string> = { hills: 'Rolling hills', islands: 'Islands', canyon: 'Canyon', plains: 'Open plains', peaks: 'High peaks' }
 export const TEAM_NAMES = ['Hawks', 'Wolves']
 export const GEAR: GearId[] = ['teleport', 'calm', 'decoy', 'mine']
-export interface Config { rounds: number; turnSecs: number; teams: boolean; map: MapId; size?: 'full' | 'compact'; cash?: number; /** shown in the public list while in the lobby */ open?: boolean; /** set when this is an open game nobody hosts: which kind (see queue.ts) */ queue?: string; rules?: Rules; mode?: Mode; /** which campaign level this room is playing, if any */ campaign?: number | null; /** the day this room is playing as its daily challenge, if any */ daily?: string | null; /** true when the host has put their own drawn map on */ custom?: boolean; /** set when this room is one duel of a tournament */ tournament?: { code: string; round: number; slot: number }; /** false when the host wants everyone on the room's starting money, whatever their accounts hold */ bank?: boolean; /** what the shop charges, as a percentage of the listed prices: set by the operator when the room is made, never by the host */ prices?: number }
+export interface Config { rounds: number; turnSecs: number; teams: boolean; map: MapId; size?: 'full' | 'compact'; cash?: number; /** shown in the public list while in the lobby */ open?: boolean; /** set when this is an open game nobody hosts: which kind (see queue.ts) */ queue?: string; rules?: Rules; mode?: Mode; /** which campaign level this room is playing, if any */ campaign?: number | null; /** the day this room is playing as its daily challenge, if any */ daily?: string | null; /** true when the host has put their own drawn map on */ custom?: boolean; /** set when this room is one duel of a tournament */ tournament?: { code: string; round: number; slot: number }; /** false when the host wants everyone on the room's starting money, whatever their accounts hold */ bank?: boolean; /** what the shop charges, as a percentage of the listed prices: set by the operator when the room is made, never by the host */ prices?: number; /** set when this room is the match of one club against another: the challenge it settles and the two clubs */ clubMatch?: ClubWar }
 
 /**
  * What something costs in this room. The operator can make the whole shop dearer or cheaper; a match played for a public
@@ -203,6 +206,12 @@ export interface Match {
   startsAt?: number
   /** an open game about to begin: who has said they are there, and until when the rest may */
   check?: { until: number; here: string[] }
+  /** an open game's lobby: since when it has had someone at it, for the wait before they may start against bots */
+  waiting?: number
+  /** an open game's lobby: seats kept for players whose connection went, and when each is given up */
+  away?: Record<string, number>
+  /** an open game played in sides: the rank points of those seated who have a rank, told by the room, for even sides */
+  rank?: Record<string, number>
 }
 
 /** what one person asks for at the end of a match */
@@ -227,18 +236,24 @@ function mapCounts(m: Match): Partial<Record<MapId, number>> {
 }
 
 export type Action =
-  | { a: 'join'; id: string; name: string } | { a: 'leave'; id: string } | { a: 'connected'; id: string; on: boolean }
+  | { a: 'join'; id: string; name: string; /** the club they are in, as the books told the room: it decides their side in a club match */ club?: string } | { a: 'leave'; id: string } | { a: 'connected'; id: string; on: boolean }
   | { a: 'setup'; name?: string; color?: number; body?: number; team?: number; paint?: number; top?: number; gear?: number }
   | { a: 'use'; item: GearId; x?: number; z?: number }
   | { a: 'map'; data: string | null }
   | { a: 'seed'; allow: string[]; tournament: { code: string; round: number; slot: number } }
   /** the server makes a fresh room into an open game of one kind */
   | { a: 'queue'; id: string }
+  /** the server makes a fresh room into the match of one club against another */
+  | { a: 'war'; war: ClubWar }
   /** a seated player says they are there, when an open game asks before it begins */
   | { a: 'here' }
+  /** a seated player at an open game that has waited long enough: make up the numbers with bots and begin */
+  | { a: 'fill' }
   | { a: 'pick'; target: string; name?: string }
   /** the room tells the match what a logged-in player's account holds; null for a seat that is nobody's account */
   | { a: 'bank'; id: string; money: number | null }
+  /** the room tells an open game the rank points of someone seated */
+  | { a: 'rank'; id: string; points: number }
   | { a: 'config'; config: Partial<Config> } | { a: 'addBot'; skill: 1 | 2 | 3 } | { a: 'kick'; target: string }
   /** the host puts players on sides: player id to 0 or 1; anyone not named stays put */
   | { a: 'sides'; sides: Record<string, number> }
@@ -260,6 +275,8 @@ export interface MatchView {
   /** an open game: when it will begin, and the roll-call before it does */
   startsAt?: number
   check?: { until: number; here: string[] }
+  /** an open game with too few seated: the server time from which a seated player may start it against bots */
+  fillAt?: number
   /** someone began on more money than the room gives, so the match is not rated */
   banked?: boolean
   /** tallies of those watching, best first; their own call this round; and whether a call can still be made */
@@ -322,7 +339,7 @@ export function minesFor(m: Match, viewer?: string): Mine[] {
 export function publicView(m: Match, now: number, withTerrain: boolean, viewer?: string): MatchView {
   const v: MatchView = {
     code: m.code, phase: m.phase, config: m.config, hostId: m.hostId, ...(m.banked ? { banked: true } : {}),
-    ...(m.startsAt !== undefined ? { startsAt: m.startsAt } : {}), ...(m.check ? { check: m.check } : {}),
+    ...(m.startsAt !== undefined ? { startsAt: m.startsAt } : {}), ...(m.check ? { check: m.check } : {}), ...(fillTime(m) !== undefined ? { fillAt: fillTime(m) } : {}),
     // what an account holds, and what it staked, are between it and the room: nobody is shown them
     players: m.players.some(p => p.bank !== undefined || p.stake !== undefined) ? m.players.map(({ bank: _bank, stake: _stake, ...p }) => p) : m.players, tanks: m.world?.tanks ?? [],
     wind: m.world?.wind ?? { x: 0, y: 0, z: 0 }, round: m.round, order: m.order, turn: currentPlayerId(m), turnEndsAt: m.turnEndsAt,
@@ -340,6 +357,16 @@ export function publicView(m: Match, now: number, withTerrain: boolean, viewer?:
     v.votes = { again: here.filter(p => m.votes?.[p.id]?.again).length, of: here.length, maps: mapCounts(m), open: mapVotesOpen(m.config), ...(mine ? { mine } : {}) }
   }
   return v
+}
+
+/**
+ * From when an open game may be started against bots: only while it waits with too few seated, and not during a roll-call.
+ * Nor while a seat is kept for someone who dropped: they may be back in a moment, and bots would take their place.
+ */
+function fillTime(m: Match): number | undefined {
+  const q = queueOf(m.config.queue)
+  if (!q || m.phase !== 'lobby' || m.check || m.waiting === undefined || humansOn(m).length >= q.min || Object.keys(m.away ?? {}).length) return undefined
+  return m.waiting + FILL_WAIT
 }
 
 const STARTING_KIT = { slug: 9999, heavy: 2, mud: 2, skipper: 1 }
@@ -904,7 +931,8 @@ function resume(m: Match, now: number, fx: Effect[]): void {
 function rematch(m: Match, fx: Effect[]): void {
   if (mapVotesOpen(m.config)) m.config.map = leadingMap(mapCounts(m), m.config.map)
   delete m.votes
-  m.players = m.players.filter(p => p.bot || p.connected)
+  // the bots that made up the numbers at an open game go: the next one waits for people again
+  m.players = m.players.filter(p => (p.bot ? !m.config.queue : p.connected))
   for (const p of m.players) {
     // what the match won or lost goes with them into the next one
     if (p.bank !== undefined && p.stake !== undefined) p.bank = Math.min(MAX_BANK, Math.max(0, p.bank + p.money - p.stake))
@@ -918,7 +946,28 @@ function rematch(m: Match, fx: Effect[]): void {
 /** Everyone still here has asked for another match, and there are enough of them to play one: nobody need wait for the host. */
 function allWantAgain(m: Match): boolean {
   const here = humansOn(m)
-  return m.phase === 'over' && !m.config.tournament && here.length >= 2 && here.every(p => m.votes?.[p.id]?.again)
+  // at an open game one is enough: the table goes back to waiting for more
+  return m.phase === 'over' && !m.config.tournament && here.length >= (m.config.queue ? 1 : 2) && here.every(p => m.votes?.[p.id]?.again)
+}
+
+/** An open game's roll-call is over once everyone with a seat has answered: it begins, if they are still enough to play. */
+function allAnswered(m: Match, now: number, fx: Effect[]): string | null {
+  if (!m.check || !m.players.every(p => m.check!.here.includes(p.id))) return null
+  delete m.check
+  delete m.startsAt
+  // some may have gone while the rest answered: too few is a wait for more, not a game
+  if (m.players.length < (queueOf(m.config.queue)?.min ?? 2)) return null
+  return run(m, SYSTEM, { a: 'start' }, now, fx)
+}
+
+/**
+ * An open game played in sides: nobody picked them, so they are made even by rank points as it begins. Someone without
+ * a rank, and a bot, counts as a beginner. Ties go by seat, never by id, so a replay with stand-in ids splits the same way.
+ */
+function evenSides(m: Match): void {
+  const seat = (i: number) => String(i).padStart(2, '0')
+  const sides = balanceTeams(m.players.map((p, i) => ({ id: seat(i), points: (p.bot ? undefined : m.rank?.[p.id]) ?? BEGINNER })))
+  m.players.forEach((p, i) => { p.team = sides[seat(i)] })
 }
 
 function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): string | null {
@@ -929,6 +978,8 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
   const myTurn = m.phase === 'playing' && currentPlayerId(m) === by
   // a tournament duel is played as it was set up: nobody changes the rules, adds a bot, or plays it twice
   if (m.config.tournament && ['config', 'addBot', 'kick', 'sides', 'map', 'rematch', 'vote', 'start'].includes(action.a) && !sys) return 'not in a tournament match'
+  // a club match is played as the two clubs agreed it, and once: the host starts it and nothing more, and nobody changes sides
+  if (m.config.clubMatch && !sys && (['config', 'addBot', 'kick', 'sides', 'map', 'rematch', 'vote'].includes(action.a) || (action.a === 'setup' && action.team !== undefined))) return 'not in a club match'
 
   switch (action.a) {
     case 'pick': {
@@ -972,29 +1023,56 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
     case 'queue': {
       const q = queueOf(action.id)
       if (!sys || !inLobby || m.players.length > 0 || m.config.tournament || !q) return 'not allowed'
-      m.config = { ...m.config, rounds: q.rounds, turnSecs: 40, teams: false, open: true, mode: 'classic', campaign: null, daily: null, custom: false, queue: q.id }
+      m.config = { ...m.config, rounds: q.rounds, turnSecs: 40, teams: !!q.teams, open: true, mode: q.mode === 'day' ? modeOfDay(dayOf(now)) : 'classic', campaign: null, daily: null, custom: false, queue: q.id }
+      return null
+    }
+    case 'war': {
+      // two sides on the room's own money and rules, off the public list: only the two clubs' people sit
+      const war = cleanWar(action.war)
+      if (!sys || !inLobby || m.players.length > 0 || m.config.tournament || m.config.queue || !war) return 'not allowed'
+      m.config = { ...m.config, teams: true, open: false, mode: 'classic', campaign: null, daily: null, custom: false, bank: false, clubMatch: war }
+      return null
+    }
+    case 'rank': {
+      if (!sys || !inLobby || !m.config.queue) return 'not allowed'
+      if (!playerOf(m, action.id) || !Number.isFinite(action.points)) return 'not now'
+      ;(m.rank ??= {})[action.id] = action.points
       return null
     }
     case 'here': {
       if (!me || !inLobby || !m.check) return 'nothing to answer'
       if (!m.check.here.includes(by)) m.check.here.push(by)
       fx.push({ e: 'state' })
-      if (!m.players.every(p => m.check!.here.includes(p.id))) return null
-      delete m.check
+      return allAnswered(m, now, fx)
+    }
+    case 'fill': {
+      const q = queueOf(m.config.queue), at = fillTime(m)
+      if (!q || !me || !me.connected) return 'not now'
+      if (at === undefined || now < at) return 'too soon to start against bots'
+      // a kept seat has been waited out by now: nobody who is not here goes into the match
+      m.players = m.players.filter(p => p.connected)
+      const uneven = () => m.config.teams && m.players.filter(p => p.team === 0).length !== m.players.filter(p => p.team === 1).length
+      while (m.players.length < q.seats && (m.players.length < q.min || uneven())) {
+        const n = m.nextBot++
+        m.players.push(newPlayer(m, `bot${n}`, BOT_NAMES[(n - 1) % BOT_NAMES.length], FILL_SKILL))
+      }
       delete m.startsAt
-      // some may have gone while the rest answered: too few is a wait for more, not a game
-      if (m.players.length < (queueOf(m.config.queue)?.min ?? 2)) return null
       return run(m, SYSTEM, { a: 'start' }, now, fx)
     }
     case 'join': {
       if (!sys || typeof action.id !== 'string') return 'not allowed'
       const known = playerOf(m, action.id)
       const wasEmpty = humansOn(m).length === 0
+      // in a club match the side is the club's, and whoever is of neither club has no seat
+      const war = m.config.clubMatch, side = war ? warSide(war, action.club) : null
       if (known) {
         known.connected = true
+        if (m.away) delete m.away[known.id]
         if (wasEmpty) resume(m, now, fx)
         giveClockBack(m, known.id)
       } else if (!inLobby) return 'match already started'
+      else if (war && side === null) return 'that room is a club match'
+      else if (war && m.players.filter(k => k.team === side).length >= war.size) return 'that side is full'
       else if (m.players.length >= (queueOf(m.config.queue)?.seats ?? MAX_PLAYERS)) return 'room is full'
       else if (m.check && !m.held?.[action.id]) return 'that game is starting'
       else if (m.config.daily && humansIn(m) >= 1) return 'that room is a daily challenge'
@@ -1013,6 +1091,7 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
           if (was.host) m.hostId = p.id
         }
         if (m.held) delete m.held[action.id]
+        if (side !== null) p.team = side
       }
       fixHost(m)
       fx.push({ e: 'state' })
@@ -1020,19 +1099,23 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
     }
     case 'leave':
     case 'connected': {
-      if (!sys) return 'not allowed'
+      // at an open game's table a player may give up their own seat: pressing Leave is not a dropped connection, and is not waited for
+      if (!sys && !(action.a === 'leave' && action.id === by && inLobby && m.config.queue)) return 'not allowed'
       const p = playerOf(m, action.id)
       if (!p) return null
       const on = action.a === 'connected' && action.on
       const wasEmpty = humansOn(m).length === 0
       if (on) {
         p.connected = true
+        if (m.away) delete m.away[p.id]
         if (wasEmpty && !p.bot) resume(m, now, fx)
         giveClockBack(m, p.id)
       }
       else if (inLobby) {
         if (!p.bot) (m.held ??= {})[p.id] = { color: p.color, body: p.body, team: p.team, host: p.id === m.hostId, at: now }
-        m.players = m.players.filter(k => k !== p)
+        // at an open game a connection that went is not yet a seat given up: it is kept a short while
+        if (m.config.queue && action.a === 'connected' && !p.bot) { p.connected = false; (m.away ??= {})[p.id] ??= now + SEAT_GRACE }
+        else m.players = m.players.filter(k => k !== p)
         // an answer to the roll-call goes with the seat
         if (m.check) m.check.here = m.check.here.filter(id => id !== p.id)
       }
@@ -1169,7 +1252,11 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
         m.rngState = m.seed
         m.crateRng = (m.seed ^ 0x9e3779b9) >>> 0
       }
+      if (m.config.clubMatch && m.players.filter(p => p.team === 0).length !== m.players.filter(p => p.team === 1).length) return 'both sides need the same number'
+      // one player a side could settle a match their clubs meant to play as teams
+      if (m.config.clubMatch && m.players.length < 4) return 'a club match needs at least two a side'
       if (m.config.mode === 'range' ? m.players.length !== 1 : m.players.length < 2) return m.config.mode === 'range' ? 'the range is for one player' : 'need at least two players'
+      if (m.config.queue && m.config.teams && m.players.length >= 2) evenSides(m)
       if (m.config.teams && new Set(m.players.map(p => p.team)).size < 2) return 'both sides need a tank'
       // a logged-in player brings what their account holds, if that is more than the room gives everyone
       delete m.banked
@@ -1301,8 +1388,12 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       }
       else if (m.phase === 'shop') startRound(m, now, fx)
       else if (inLobby && m.config.queue) {
+        // a seat kept for someone who dropped is given up when its time is out
+        const late = m.players.filter(p => now >= (m.away?.[p.id] ?? Infinity))
+        if (late.length) { m.players = m.players.filter(p => !late.includes(p)); fx.push({ e: 'state' }) }
         if (m.check) {
-          if (now < m.check.until) return null
+          // the roll-call may have been waiting for them alone
+          if (now < m.check.until) return late.length ? allAnswered(m, now, fx) : null
           // whoever did not answer is left out; the rest play if they are still enough, and wait for more if not
           const here = m.check.here
           m.players = m.players.filter(p => here.includes(p.id))
@@ -1379,6 +1470,17 @@ export function apply(m: Match, by: string, action: Action, now: number): Effect
   const q = queueOf(m.config.queue)
   if (q) {
     const was = m.startsAt
+    // the wait before bots may be asked for runs from when the table last got its first player
+    if (m.phase !== 'lobby' || !m.players.some(p => !p.bot)) delete m.waiting
+    else m.waiting ??= now
+    // a kept seat is noted only while its player is away from the lobby
+    for (const id of Object.keys(m.away ?? {})) if (m.phase !== 'lobby' || playerOf(m, id)?.connected !== false) delete m.away![id]
+    if (m.away && !Object.keys(m.away).length) delete m.away
+    // a rank goes with its seat
+    for (const id of Object.keys(m.rank ?? {})) if (!playerOf(m, id)) delete m.rank![id]
+    if (m.rank && !Object.keys(m.rank).length) delete m.rank
+    // the mode of the day is the day's the game begins on, not the day the table was made
+    if (q.mode === 'day' && m.phase === 'lobby') m.config.mode = modeOfDay(dayOf(now))
     if (m.phase !== 'lobby') { delete m.startsAt; delete m.check }
     // nobody is left to answer: the roll-call is off, and the table is anyone's again
     else if (m.check && !m.players.some(p => !p.bot && p.connected)) { delete m.check; delete m.startsAt }

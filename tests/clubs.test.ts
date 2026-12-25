@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CLUB_BEST, CLUB_ID, MAX_MEMBERS, cleanClubName, cleanTag, clubPoints, goodColour, heir, mayAnswer, mayKick, mayRule, nameKey, newClubId } from '../src/shared/clubs'
+import { CLUB_BEST, CLUB_ID, GOAL_REWARD, RECENT_SHOWN, MAX_INVITES, MAX_MEMBERS, POSTS_KEPT, POSTS_SHOWN, POST_GAP_MS, cleanClubName, cleanPost, cleanTag, clubPoints, goalTarget, goodColour, heir, inRooms, mayAnswer, mayInvite, mayKick, mayRule, mayUnpost, nameKey, newClubId, recentMatches } from '../src/shared/clubs'
 
 describe('a club name', () => {
   it('is kept as typed, with the ends and doubled spaces taken off', () => {
@@ -111,5 +111,85 @@ describe('what a role may do', () => {
   })
   it('holds a club to thirty', () => {
     expect(MAX_MEMBERS).toBe(30)
+  })
+})
+
+describe('a line on the club board', () => {
+  it('is kept as typed, with the ends taken off and control characters made spaces', () => {
+    expect(cleanPost('  gg\tall \n')).toBe('gg all')
+  })
+  it('is one to two hundred characters: nothing is refused, and the rest of a long one is cut', () => {
+    expect(cleanPost('   ')).toBeNull()
+    expect(cleanPost('x')).toBe('x')
+    expect(cleanPost('x'.repeat(300))).toBe('x'.repeat(200))
+  })
+  it('is nothing when it is not text', () => {
+    expect(cleanPost(7)).toBeNull()
+    expect(cleanPost(undefined)).toBeNull()
+  })
+  it('is taken down by its author, the owner or an officer', () => {
+    expect(mayUnpost('member', true)).toBe(true)
+    expect(mayUnpost('member', false)).toBe(false)
+    expect(mayUnpost('officer', false)).toBe(true)
+    expect(mayUnpost('owner', false)).toBe(true)
+  })
+  it('waits five seconds after the same member\'s last, and the club keeps two hundred', () => {
+    expect(POST_GAP_MS).toBe(5000)
+    expect(POSTS_KEPT).toBe(200)
+    expect(POSTS_SHOWN).toBe(50)
+  })
+})
+
+describe('the weekly goal', () => {
+  it('is three missions a member', () => {
+    expect(goalTarget(4)).toBe(12)
+    expect(goalTarget(15)).toBe(45)
+  })
+  it('is never under six nor over forty-five', () => {
+    expect(goalTarget(0)).toBe(6)
+    expect(goalTarget(1)).toBe(6)
+    expect(goalTarget(2)).toBe(6)
+    expect(goalTarget(30)).toBe(45)
+  })
+  it('pays each member a hundred and fifty experience', () => {
+    expect(GOAL_REWARD).toBe(150)
+  })
+})
+
+describe('inviting', () => {
+  it('is for the owner and officers', () => {
+    expect(mayInvite('owner')).toBe(true)
+    expect(mayInvite('officer')).toBe(true)
+    expect(mayInvite('member')).toBe(false)
+  })
+  it('stops at twenty waiting', () => {
+    expect(MAX_INVITES).toBe(20)
+  })
+})
+
+describe("a club's recent matches", () => {
+  const row = (at: number, players: unknown, mode = 'classic') => ({ at, mode, players })
+  const two = [{ id: 'a', name: 'Ann', place: 2 }, { id: '', name: 'Bot', place: 1, bot: 1 }]
+  it('are the newest five, as given, with each player marked member or not', () => {
+    const rows = [6, 5, 4, 3, 2, 1].map(at => row(at, two))
+    const out = recentMatches(rows, ['a'])
+    expect(out.map(m => m.at)).toEqual([6, 5, 4, 3, 2])
+    expect(out[0]).toEqual({ at: 6, mode: 'classic', players: [{ name: 'Bot', place: 1, member: false }, { name: 'Ann', place: 2, member: true }] })
+    expect(RECENT_SHOWN).toBe(5)
+  })
+  it('leave out a match of one, which was practice', () => {
+    expect(recentMatches([row(2, [{ id: 'a', name: 'Ann', place: 1 }]), row(1, two)], ['a']).map(m => m.at)).toEqual([1])
+  })
+  it('give away no ids, and survive rubbish', () => {
+    expect(JSON.stringify(recentMatches([row(1, two)], ['a']))).not.toContain('"id"')
+    expect(recentMatches([row(1, 'x'), row(2, [null, 7])], ['a'])).toEqual([])
+    expect(recentMatches([row(1, [{ id: 'a' }, {}])], ['a'])[0].players).toEqual([{ name: 'A player', place: 0, member: true }, { name: 'A player', place: 0, member: false }])
+  })
+})
+
+describe('who is in a room', () => {
+  it('is those of the ids asked that any room holds', () => {
+    expect(inRooms(['a', 'b', 'c'], [{ ids: ['a', 'x'] }, {}, { ids: ['c', 'a'] }])).toEqual(['a', 'c'])
+    expect(inRooms([], [{ ids: ['a'] }])).toEqual([])
   })
 })
