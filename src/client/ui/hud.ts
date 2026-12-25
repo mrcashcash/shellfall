@@ -2,7 +2,7 @@ import { art, picture } from './art'
 import { confirmBox } from './dialog'
 import { needsShop, type Snap } from '../../shared/tutorial'
 import { coach } from '../coach'
-import { ELEV_MAX, ELEV_MIN, POWER_MAX, POWER_MIN, RANGE_SHOTS, WIND_MAX } from '../../shared/constants'
+import { DRIVE_STEP, ELEV_MAX, ELEV_MIN, POWER_MAX, POWER_MIN, RANGE_SHOTS, WIND_MAX } from '../../shared/constants'
 import { GEAR } from '../../shared/match'
 import type { WeaponId } from '../../shared/types'
 import { UPGRADE_IDS, WEAPON_IDS } from '../../shared/weapons'
@@ -12,8 +12,9 @@ import { nm, t, td } from '../i18n'
 import type { Game } from '../game'
 import { grain, shotCam } from '../scene/show/setting'
 import { store } from '../store'
+import { driveCost } from '../../shared/sim'
 import { portrait } from '../scene/portrait'
-import { solutionText, turnShare, vitalTone } from '../../shared/hudBits'
+import { moneyText, solutionText, turnShare, vitalTone } from '../../shared/hudBits'
 import { ranksFor } from '../ranks'
 import { fillRankSlot } from './rankBadge'
 import { rankIds } from './rankIds'
@@ -97,10 +98,25 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
     return {
       onpointerdown: (e: PointerEvent) => { if (e.button !== 0) return; act(); stop(); timer = window.setInterval(act, 150) },
       onpointerup: stop, onpointerleave: stop, onpointercancel: stop,
-      onkeydown: (e: KeyboardEvent) => { if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) act() },
+      // the key is this button's alone: it must not also reach the game's own keys, where Space fires the gun
+      onkeydown: (e: KeyboardEvent) => { if (e.key !== 'Enter' && e.key !== ' ') return; e.preventDefault(); e.stopPropagation(); if (!e.repeat) act() },
     }
   }
   const weapons = h('div', { class: 'weapons', role: 'group', 'aria-label': t('hud.shell') })
+  // the shelf scrolls once there are more shells than it shows: a line along its foot says how many are still below
+  const below = h('small', null, '')
+  const more = h('div', { class: 'more', hidden: true, 'aria-hidden': 'true' }, below)
+  const shelfHint = () => {
+    const edge = weapons.getBoundingClientRect().bottom + 4
+    const n = [...weapons.querySelectorAll('button')].filter(b => b.getBoundingClientRect().bottom > edge).length
+    more.hidden = n === 0
+    // the strip is kept while the shelf is scrolled, so the shells do not jump as its last row comes into view
+    weapons.classList.toggle('long', n > 0 || weapons.scrollTop > 0)
+    if (n) below.textContent = t('hud.more', { n })
+    if (more.parentElement !== weapons) weapons.append(more)
+  }
+  weapons.addEventListener('scroll', shelfHint, { passive: true })
+  window.addEventListener('resize', shelfHint)
   const aboutText = h('p', null), aboutShot = picture('shell', 'slug', 'shot')
   const about = h('div', { class: 'about' }, aboutShot, aboutText)
   const fuelText = h('span', null), fuelBar = h('i', null)
@@ -119,6 +135,10 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
     h('span', { class: 'igniter' }, sight), h('span', { class: 'word' }, h('strong', null, t('hud.fire')), solution), h('kbd', null, t('hud.fire.hint')))
   const gear = h('div', { class: 'gear', role: 'group', 'aria-label': t('hud.gear') })
   const rack = h('div', { class: 'rack' }, vitals, kit, weapons, about, gear, drive, fire)
+  // A click must not leave the focus on a button of the rack, or the next press of Space would press that button again
+  // as well as fire the gun. And a button reached with Tab keeps Space and Enter for itself.
+  rack.addEventListener('mousedown', e => { if ((e.target as HTMLElement).closest('button')) e.preventDefault() })
+  rack.addEventListener('keydown', e => { if ((e.key === ' ' || e.key === 'Enter') && (e.target as HTMLElement).closest('button')) e.stopPropagation() })
 
   const toasts = h('div', { class: 'toasts', 'aria-live': 'polite' })
   /** a corner button: a drawing, with its words kept for the tooltip, for screen readers and for narrow screens that show them */
@@ -311,8 +331,9 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
       const held = me ? GEAR.filter(id => (me.items[id] ?? 0) > 0) : []
       gear.hidden = held.length === 0
       gear.replaceChildren(...held.map(id => h('button', {
-        type: 'button', class: 'quiet' + (game.picking === id ? ' on' : ''), disabled: !can, title: t(`item.${id}.desc`), onclick: () => game.useGear(id),
-      }, picture('gear', id, 'thumb'), t(`item.${id}.name`), h('small', null, ` ${me!.items[id]}`))))
+        // one Spotting Round a turn: once it has been fired its button is dead until the next
+        type: 'button', class: 'quiet' + (game.picking === id ? ' on' : ''), disabled: !can || (id === 'spotting' && !!v.spotted), title: id === 'spotting' && v.spotted ? t('game.spot.used') : t(`item.${id}.desc`), onclick: () => game.useGear(id),
+      }, picture('gear', id, 'thumb'), h('span', null, t(`item.${id}.name`)), h('small', null, ` ${me!.items[id]}`))))
       if (me && tank) {
         const chip = (label: string, value: string, on: boolean) => h('li', { class: on ? '' : 'none' }, h('span', null, label), h('b', null, value))
         const max = tank.max ?? 100, hp = Math.max(0, Math.round(tank.hp))
@@ -321,35 +342,42 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
         vitals.replaceChildren(
           gauge('hull ' + vitalTone(hp, max), t('kit.hull'), hp, (hp * 100) / max),
           gauge('shield' + (tank.shield > 0 ? '' : ' none'), t('kit.shield'), Math.round(tank.shield), tank.shield),
-          h('div', { class: 'cash' }, h('span', null, t('kit.cash')), h('b', null, `$${me.money.toLocaleString('en-US')}`)),
+          h('div', { class: 'cash' }, h('span', null, t('kit.cash')), h('b', null, moneyText(me.money))),
         )
         kit.replaceChildren(
           chip(t('kit.chutes'), String(tank.chutes), tank.chutes > 0),
           chip(t('kit.repair'), String(me.items.repair), me.items.repair > 0),
+          // held, not used: it is shown only while there is one
+          ...((me.items.insurance ?? 0) > 0 ? [chip(t('kit.insurance'), String(me.items.insurance), true)] : []),
           ...UPGRADE_IDS.filter(id => (me.upgrades?.[id] ?? 0) > 0).map(id => chip(t(`upgrade.${id}.name`), String(me.upgrades![id]), true)),
         )
       }
       const f = tank ? Math.floor(tank.fuel) : 0
-      fuelText.textContent = f > 0 ? t('hud.fuel', { n: f }) : t('hud.noFuel')
+      // in a bog the fuel is there and no use: the reading says why the buttons are dead
+      const stuck = game.bogged()
+      fuelText.textContent = stuck ? t('hud.bogged') : f > 0 ? t('hud.fuel', { n: f }) : t('hud.noFuel')
       fuelBar.style.width = `${Math.min(100, f)}%`
-      back.disabled = fwd.disabled = !can || f < 2
+      // what one step really costs: less on wide tracks, so the last of the fuel can still be driven on
+      back.disabled = fwd.disabled = !can || !tank || tank.fuel < driveCost(DRIVE_STEP, tank.tracks) || stuck
       fire.disabled = !can
       // the same three readings as the line a screen reader gets, set apart so each can be found at a glance
       const said = solutionText(t(`weapon.${game.aim.weapon}.name`), game.aim.elevation, game.aim.power)
       if (solution.title !== said) { solution.title = said; solution.replaceChildren(...said.split('  ').map(part => h('span', null, part))) }
       rack.hidden = gunner.hidden = !me || !tank
+      shelfHint()
       hud.tick()
     },
     tick() {
       const v = store.view
       if (!v) return
       const s = store.secondsLeft()
-      clock.textContent = v.phase === 'playing' && !game.busy() ? t('unit.secs', { n: s }) : ''
+      // while a Spotting Round flies the clock is shown standing still: the turn is not over, and that is what it comes back to
+      const ticking = (v.phase === 'playing' && !game.busy()) || store.held !== null
+      clock.textContent = ticking ? t('unit.secs', { n: s }) : ''
       clock.classList.toggle('low', s <= 5)
-      const ticking = v.phase === 'playing' && !game.busy()
       timeBar.style.width = `${ticking ? turnShare(s, v.config.turnSecs) : 0}%`
       timeBar.classList.toggle('low', s <= 5)
-      if (v.phase === 'playing' && v.turn === store.you && s !== lastSecond && s <= 5 && s > 0) audio.tick()
+      if (v.phase === 'playing' && v.turn === store.you && store.held === null && s !== lastSecond && s <= 5 && s > 0) audio.tick()
       lastSecond = s
       const force = Math.hypot(v.wind.x, v.wind.z)
       const rel = Math.atan2(v.wind.z, v.wind.x) - (game.yaw() + Math.PI)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { solutionText, turnShare, vitalTone } from '../src/shared/hudBits'
+import { moneyText, solutionText, turnShare, vitalTone } from '../src/shared/hudBits'
 import { en } from '../src/client/lang/en'
 import { rankIds } from '../src/client/ui/rankIds'
 
@@ -49,5 +49,18 @@ describe('whose rank a list of players asks for', () => {
   })
   it('is nobody for an empty room', () => {
     expect(rankIds([])).toEqual([])
+  })
+})
+
+describe('a sum of money as it is written', () => {
+  it('has its thousands apart and no cents', () => {
+    expect(moneyText(0)).toBe('$0')
+    expect(moneyText(1500)).toBe('$1,500')
+    expect(moneyText(249.6)).toBe('$250')
+  })
+  it('puts the sign of a loss before the dollar', () => {
+    expect(moneyText(-102)).toBe('-$102')
+    expect(moneyText(-1234.4)).toBe('-$1,234')
+    expect(moneyText(-0.2)).toBe('$0')
   })
 })

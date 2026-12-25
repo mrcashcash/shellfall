@@ -4,13 +4,14 @@ import { HOLD_RATE, beatFor } from './scene/show/beat'
 import { matchRecord } from './progress'
 import * as THREE from 'three'
 import { GRAVITY_MULT } from '../shared/match'
-import { ELEV_MAX, ELEV_MIN, FOG_SIGHT, GRAVITY, MAX_SPEED, POWER_MAX, POWER_MIN, SIM_DT } from '../shared/constants'
-import { PALETTE, type Effect } from '../shared/match'
+import { DECOY_RANGE, DRIVE_STEP, ELEV_MAX, ELEV_MIN, FLARE_RANGE, FOG_SIGHT, GRAVITY, HALF, MAX_SPEED, MINE_TRIGGER, POWER_MAX, POWER_MIN, SIM_DT } from '../shared/constants'
+import { placeProblem } from '../shared/placing'
+import { PALETTE, PLACED, type Effect } from '../shared/match'
 import { makeRng } from '../shared/rng'
-import { aimDir, muzzle, pull } from '../shared/sim'
+import { SHOVE_SECS, aimDir, doused, driveCost, flightOf, fly, muzzle } from '../shared/sim'
 import { applyPatch, flatten, generateTerrain, heightAt, type Patch } from '../shared/terrain'
-import type { Aim, Field, GearId, Pickup, SimEvent, Tank, Terrain, WeaponId } from '../shared/types'
-import { DIRECT_CASH, WEAPONS, arcShare } from '../shared/weapons'
+import type { Aim, Charge, Field, GearId, Pickup, SimEvent, Tank, Terrain, WeaponId } from '../shared/types'
+import { DIRECT_CASH, WEAPONS, arcShare, driveOf } from '../shared/weapons'
 import { audio } from './audio'
 // many things here are called `t` (a tank), so the dictionary lookup goes by another name
 import { crateText, nm, t as say, td } from './i18n'
@@ -20,6 +21,7 @@ import type { Link } from './net'
 import { createCameraRig } from './scene/camera'
 import { createEffects } from './scene/effects'
 import { BODY_NAMES, buildShell, buildTank, SHELL_COLOR, type TankModel } from './scene/models'
+import { printHeading } from './scene/wear'
 import { createScenery } from './scene/scenery'
 import { buildCrate } from './scene/crate'
 import { createTracks } from './scene/tracks'
@@ -42,7 +44,7 @@ import { attachTouchAim } from './touchAim'
 type PathEvent = Extract<SimEvent, { k: 'path' }>
 interface Flying { ev: PathEvent; obj: THREE.Object3D; prev: THREE.Vector3; whistled: boolean }
 interface Playback { events: SimEvent[]; idx: number; time: number; end: number; flying: Flying[]; done: () => void; pickups: Pickup[]; final: boolean; /** a second showing: pictures and sound only, nothing changes */ replay?: boolean; /** shot seconds per real second, for a second showing */ speed?: number; /** a kill cam: the view rides with the shell */ cam?: boolean; /** how this shot is filmed: the take, and when in the shot's time it starts */ film?: { take: ShotTake; at: number; begun: boolean }; /** the stretch played slowly */ slow?: ShotPlan['slow']; /** real seconds since it began */ real: number }
-interface Unit { wreck?: boolean; model: TankModel; fall: { from: number; to: number; age: number; span: number } | null }
+interface Unit { wreck?: boolean; model: TankModel; fall: { from: number; to: number; age: number; span: number } | null; /** a Shunt is sliding it along the ground */ slide?: { fx: number; fy: number; fz: number; tx: number; ty: number; tz: number; age: number; air: boolean } | null }
 
 export interface Game {
   /** the local player's aim; the HUD reads and edits this */
@@ -51,6 +53,8 @@ export interface Game {
   fire(): void
   /** +1 forward along the barrel's heading, -1 back */
   drive(dir: number): void
+  /** true while the player's own tank stands in a bog and so cannot drive */
+  bogged(): boolean
   /** true while it is this player's turn and they have not fired yet */
   canAct(): boolean
   /** true while a shot is being played back */
@@ -163,11 +167,98 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   const magMat = new THREE.MeshStandardMaterial({ color: 0x55121c, emissive: 0xff3355, emissiveIntensity: 1.6, roughness: 0.4, metalness: 0.6 })
   const magRing = new THREE.RingGeometry(2.6, 3, 40).rotateX(-Math.PI / 2)
   const magRingMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 0.4, 0.6), transparent: true, opacity: 0.7, depthWrite: false })
+  /** A flat ring, or a disc when `inner` is 0, laid over the ground so that it follows every rise and hollow. Made in world coordinates. */
+  function draped(cx: number, cz: number, inner: number, outer: number, around: number, across: number, lift: number): THREE.BufferGeometry {
+    const pos: number[] = [], idx: number[] = []
+    for (let j = 0; j <= across; j++) {
+      const r = inner + ((outer - inner) * j) / across
+      for (let i = 0; i <= around; i++) {
+        const a = (i / around) * Math.PI * 2, x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r
+        pos.push(x, Math.max(ground(x, z), seaShown) + lift, z)
+      }
+    }
+    for (let j = 0; j < across; j++) for (let i = 0; i < around; i++) {
+      const a = j * (around + 1) + i, b = a + around + 1
+      idx.push(a, a + 1, b, a + 1, b + 1, b)
+    }
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+    geo.setIndex(idx)
+    geo.computeVertexNormals()
+    return geo
+  }
+  // a bog: wet, dark ground with a paler edge
+  // unlit, so that it stays dark mud under any sky and never shines like water
+  const bogMat = new THREE.MeshBasicMaterial({ color: 0x1f160d, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })
+  const bogEdgeMat = new THREE.MeshBasicMaterial({ color: 0x4a3a22, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 })
+  // and a thin line round it that the ground never hides: on a slope the mud itself is seen edge-on, and the line still says how far it reaches
+  const bogRimMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(SHELL_COLOR.mire).multiplyScalar(1.15), transparent: true, opacity: 0.7, depthWrite: false, depthTest: false, side: THREE.DoubleSide, fog: false })
+  const inBog = (x: number, z: number) => liveFields.some(f => f.kind === 'bog' && Math.hypot(f.x - x, f.z - z) < f.r)
+
+  // Slow Fuses lying on the ground: the ring its blast will reach, and a lamp at the middle. Both beat, and beat fast once its owner is next to move
+  let liveCharges: Charge[] = []
+  const chargeObjs: THREE.Group[] = []
+  const chargeCalm = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.8, 0.5, 0.3), transparent: true, opacity: 0.7, depthWrite: false, depthTest: false, side: THREE.DoubleSide, fog: false })
+  const chargeSoon = chargeCalm.clone()
+  const chargeCase = new THREE.CylinderGeometry(0.7, 0.9, 0.9, 12).translate(0, 0.45, 0), chargeLamp = new THREE.SphereGeometry(0.32, 10, 8).translate(0, 1.15, 0)
+  const chargeLampCalm = new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 0.5, 0.3) }), chargeLampSoon = chargeLampCalm.clone()
+  /** whose turn comes next: the first after the one moving now who is still in it */
+  function nextUp(): string | null {
+    const v = store.view
+    if (!v || !v.turn) return null
+    const at = v.order.indexOf(v.turn)
+    for (let i = 1; i <= v.order.length; i++) {
+      const id = v.order[(at + i) % v.order.length]
+      if (v.tanks.some(t => t.id === id && t.alive) && v.players.some(p => p.id === id && (p.bot || p.connected))) return id
+    }
+    return null
+  }
+  function syncCharges(): void {
+    for (const o of chargeObjs.splice(0)) { stage.scene.remove(o); (o.userData.ring as THREE.Mesh).geometry.dispose() }
+    const soon = nextUp()
+    for (const c of mode === 'match' ? liveCharges : []) {
+      const g = new THREE.Group(), urgent = c.by === soon
+      const ring = new THREE.Mesh(draped(c.x, c.z, c.r - 0.45, c.r, 72, 1, 0.35), urgent ? chargeSoon : chargeCalm)
+      ring.renderOrder = 5
+      const box = new THREE.Mesh(chargeCase, mineMat), lamp = new THREE.Mesh(chargeLamp, urgent ? chargeLampSoon : chargeLampCalm)
+      box.position.set(c.x, ground(c.x, c.z), c.z)
+      lamp.position.copy(box.position)
+      g.add(ring, box, lamp)
+      g.userData.ring = ring
+      chargeObjs.push(g)
+      stage.scene.add(g)
+    }
+  }
+
+  // a ring that runs out along the ground from where a harmless shell went off, and is gone
+  const pulses: { mesh: THREE.Mesh; r: number; age: number }[] = []
+  const pulseGeo = new THREE.RingGeometry(0.9, 1, 64).rotateX(-Math.PI / 2)
+  function pulse(pos: { x: number; y: number; z: number }, r: number, color: number): void {
+    const mesh = new THREE.Mesh(pulseGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(2.2), transparent: true, opacity: 0.9, depthWrite: false, depthTest: false, side: THREE.DoubleSide, fog: false }))
+    mesh.position.set(pos.x, pos.y + 0.5, pos.z)
+    mesh.scale.setScalar(0.01)
+    mesh.renderOrder = 5
+    pulses.push({ mesh, r, age: 0 })
+    stage.scene.add(mesh)
+  }
+
   function syncFields(): void {
-    for (const o of fieldObjs.splice(0)) stage.scene.remove(o)
+    for (const o of fieldObjs.splice(0)) { stage.scene.remove(o); for (const geo of (o.userData.own as THREE.BufferGeometry[] | undefined) ?? []) geo.dispose() }
     for (const f of mode === 'match' ? liveFields : []) {
       const g = new THREE.Group()
       const y = ground(f.x, f.z)
+      if (f.kind === 'bog') {
+        // drawn where it lies, not hung on the group: every point of it sits on the ground under it
+        // cut finely enough to lie on every fold of a slope, and lifted enough that the slope does not show through it
+        const mud = draped(f.x, f.z, 0, f.r - 0.5, 56, 14, 0.4), edge = draped(f.x, f.z, f.r - 0.5, f.r, 56, 1, 0.42), rim = draped(f.x, f.z, f.r - 0.3, f.r, 72, 1, 0.45)
+        const line = new THREE.Mesh(rim, bogRimMat)
+        line.renderOrder = 4
+        g.add(new THREE.Mesh(mud, bogMat), new THREE.Mesh(edge, bogEdgeMat), line)
+        g.userData.own = [mud, edge, rim]
+        fieldObjs.push(g)
+        stage.scene.add(g)
+        continue
+      }
       if (f.kind === 'smoke') {
         // a heap of soft balls, laid out the same way every time for the same spot
         const rng = makeRng(Math.round(f.x * 31 + f.z * 17) >>> 0)
@@ -222,6 +313,9 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   }
   const inSmoke = (x: number, z: number) => liveFields.some(f => f.kind === 'smoke' && Math.hypot(f.x - x, f.z - z) < f.r)
   let turnKey = ''
+  /** the round and player of a turn that a Spotting Round was fired in: it is handed back, not begun again */
+  let spotBack: string | null = null
+  let boggedSaid = 0
   let fired = false
   let dirty = false
   let lastSent = 0
@@ -234,6 +328,10 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   guide.frustumCulled = false
   guide.visible = false
   stage.scene.add(guide)
+  // the ground under the top of the arc, shown for a shell that stops there and falls
+  const dropMark = new THREE.Mesh(new THREE.RingGeometry(1, 1.4, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 2.1, 0.8), transparent: true, opacity: 0.85, depthTest: false, fog: false }))
+  dropMark.visible = false
+  stage.scene.add(dropMark)
   const m4 = new THREE.Matrix4()
 
   // supply crates lying about the map
@@ -252,28 +350,60 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   // your own side's mines: a plate in the dirt with a slow red blink
   const mineGeo = new THREE.CylinderGeometry(0.85, 1.0, 0.22, 14), mineMat = new THREE.MeshStandardMaterial({ color: 0x2a2d2f, roughness: 0.5, metalness: 0.7 })
   const blinkMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 0.4, 0.3) })
+  // the other side's, found by a mine detector: an amber light and a ring round it, so it is not taken for one's own
+  const foeBlinkMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 2.6, 0.2) })
+  const foeRingGeo = new THREE.RingGeometry(1.5, 1.8, 28).rotateX(-Math.PI / 2), foeRingMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 1.7, 0.2), transparent: true, opacity: 0.85, depthTest: false, fog: false })
   const blinkGeo = new THREE.SphereGeometry(0.16, 8, 6)
   const mines = new Map<number, THREE.Group>()
+  // one's own side's: a thin line in the colour of whoever laid it, round the ground that sets it off. A plate in the
+  // grass is easily lost; the line is found at a glance, and is nothing like the small amber ring of a mine that was detected
+  const ownRings = new Map<number, THREE.MeshBasicMaterial>()
+  const ownRingMat = (color: number) => {
+    let mat = ownRings.get(color)
+    if (!mat) { mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(1.5), transparent: true, opacity: 0.75, depthWrite: false, depthTest: false, side: THREE.DoubleSide, fog: false }); ownRings.set(color, mat) }
+    return mat
+  }
+  const dropRing = (obj: THREE.Group) => { const ring = obj.userData.ring as THREE.Mesh | undefined; if (ring) { stage.scene.remove(ring); ring.geometry.dispose(); obj.userData.ring = undefined } }
   function syncMines(): void {
     const list = mode === 'match' ? store.mines : []
     const keep = new Set(list.map(k => k.id))
-    for (const [id, obj] of mines) if (!keep.has(id)) { stage.scene.remove(obj); mines.delete(id) }
+    for (const [id, obj] of mines) if (!keep.has(id)) { dropRing(obj); stage.scene.remove(obj); mines.delete(id) }
     for (const k of list) {
       let obj = mines.get(k.id)
       if (!obj) {
         obj = new THREE.Group()
-        const lampDot = new THREE.Mesh(blinkGeo, blinkMat)
+        const lampDot = new THREE.Mesh(blinkGeo, k.foe ? foeBlinkMat : blinkMat)
         lampDot.position.y = 0.2
         obj.add(new THREE.Mesh(mineGeo, mineMat), lampDot)
+        if (k.foe) { const ring = new THREE.Mesh(foeRingGeo, foeRingMat); ring.position.y = 0.3; ring.renderOrder = 5; obj.add(ring) }
         obj.userData.dot = lampDot
         mines.set(k.id, obj)
         stage.scene.add(obj)
       }
+      // one that a Minelayer has just sown shows no light until it is armed; one a detector found always shows
+      obj.userData.armed = k.armed !== false || !!k.foe
       obj.position.set(k.x, ground(k.x, k.z) + 0.1, k.z)
+      if (k.foe) continue
+      // laid over the ground as it is now: a crater beside the mine moves the line with it
+      const lie = [0, 1, 2, 3].map(i => ground(k.x + Math.cos(i * 1.57) * MINE_TRIGGER, k.z + Math.sin(i * 1.57) * MINE_TRIGGER).toFixed(1)).join() + seaShown.toFixed(1)
+      if (obj.userData.lie === lie) continue
+      dropRing(obj)
+      const ring = new THREE.Mesh(draped(k.x, k.z, MINE_TRIGGER - 0.22, MINE_TRIGGER, 48, 1, 0.3), ownRingMat(store.player(k.by)?.color ?? 0xffffff))
+      ring.renderOrder = 5
+      obj.userData.ring = ring
+      obj.userData.lie = lie
+      stage.scene.add(ring)
     }
   }
 
-  // choosing a spot on the ground for a teleport or a decoy
+  // where the last Spotting Round of the turn in play came down
+  const spotMark = new THREE.Mesh(new THREE.RingGeometry(1.1, 1.6, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(SHELL_COLOR.spotting).multiplyScalar(1.6), transparent: true, opacity: 0.9, depthTest: false, fog: false }))
+  spotMark.visible = false
+  spotMark.renderOrder = 5
+  stage.scene.add(spotMark)
+  let spotFor: string | null = null
+
+  // choosing a spot on the ground for a teleport, a decoy or a supply flare
   const pickRing = new THREE.Mesh(new THREE.RingGeometry(2.2, 2.8, 36).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.6, 2.4, 2.2), transparent: true, opacity: 0.85, depthTest: false, fog: false }))
   pickRing.visible = false
   stage.scene.add(pickRing)
@@ -311,8 +441,12 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     // a click, not the end of a drag
     if (!item || !pressAt || Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) > 6) return
     const p = groundUnder(e.clientX, e.clientY)
-    if (!p) return
-    link?.act({ a: 'use', item, x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 })
+    // a click that cannot be taken is never met with silence: it says why, and the choosing goes on
+    if (!p) return game.toast(say('game.place.edge'))
+    const x = Math.round(p.x * 10) / 10, z = Math.round(p.z * 10) / 10, v = store.view
+    const wrong = v && terrain && PLACED.includes(item) ? placeProblem(item as 'teleport' | 'decoy' | 'flare', store.you, x, z, { terrain, water: v.water, structs: v.structs, tanks: v.tanks, crates: v.crates }) : null
+    if (wrong) return game.toast(say(`game.place.${wrong}`, { n: item === 'decoy' ? DECOY_RANGE : FLARE_RANGE }))
+    if (!link?.act({ a: 'use', item, x, z })) return game.toast(say('game.notConnected'))
     game.picking = null
     pickRing.visible = false
     store.emit()
@@ -342,9 +476,19 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     picking: null,
     useGear(item) {
       if (!game.canAct()) return
-      if (item === 'calm' || item === 'mine') { link?.act({ a: 'use', item }); return }
+      if (item === 'spotting') {
+        if (store.view?.spotted) return game.toast(say('game.spot.used'))
+        // it flies on the gun as the server has it, so the server is told where the gun points first; and nothing more
+        // is done with the turn until the round is down and the server hands the turn back
+        if (!link?.act({ a: 'aim', aim: { ...game.aim } }) || !link.act({ a: 'use', item })) return game.toast(say('game.notConnected'))
+        dirty = false
+        fired = true
+        store.emit()
+        return
+      }
+      if (!PLACED.includes(item)) { if (!link?.act({ a: 'use', item })) game.toast(say('game.notConnected')); return }
       game.picking = game.picking === item ? null : item
-      if (game.picking) game.toast(say(item === 'teleport' ? 'game.pick.teleport' : 'game.pick.decoy'))
+      if (game.picking) game.toast(say(item === 'teleport' ? 'game.pick.teleport' : item === 'flare' ? 'game.pick.flare' : 'game.pick.decoy'))
       store.emit()
     },
     unlock: () => { fired = false; store.emit() },
@@ -392,8 +536,18 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     },
     drive(dir) {
       // out of fuel: a held key or button should stop quietly, not ask the server again and again
-      if (!game.canAct() || (store.myTank()?.fuel ?? 0) < 2) return
-      link?.act({ a: 'drive', dx: Math.cos(game.aim.heading) * 2 * dir, dz: Math.sin(game.aim.heading) * 2 * dir })
+      const mine = store.myTank()
+      if (!game.canAct() || !mine || mine.fuel < driveCost(DRIVE_STEP, mine.tracks)) return
+      if (game.bogged()) {
+        // said once, not with every beat of a held key
+        if (performance.now() - boggedSaid > 2500) { boggedSaid = performance.now(); game.toast(say('game.bogged')) }
+        return
+      }
+      link?.act({ a: 'drive', dx: Math.cos(game.aim.heading) * DRIVE_STEP * dir, dz: Math.sin(game.aim.heading) * DRIVE_STEP * dir })
+    },
+    bogged() {
+      const t = store.myTank()
+      return !!t && t.alive && inBog(t.pos.x, t.pos.z)
     },
     setRate(r) { rate = Number.isFinite(r) ? Math.max(0, Math.min(8, r)) : 1 },
     skip() {
@@ -411,6 +565,8 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     async handle(e, instant) {
       const v = store.view
       if (!v) return
+      // a Spotting Round stops the clock while it flies, and the turn it comes back to is the one it left
+      if (e.e === 'shot' && e.spot) { store.hold(); spotBack = `${v.round}:${e.shooter}` }
       if (instant && (e.e === 'shot' || e.e === 'burn')) return settle(e.events)
       if (e.e === 'aim') {
         const t = v.tanks.find(k => k.id === e.id)
@@ -421,7 +577,11 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         const t = v.tanks.find(k => k.id === e.id)
         if (!t) return
         const from = t.pos, far = Math.hypot(e.pos.x - from.x, e.pos.z - from.z)
-        if (far < 4) tracks.add(terrain, e.pos.x, e.pos.z, Math.atan2(e.pos.z - from.z, e.pos.x - from.x), units.get(e.id)?.model.body)
+        if (far < 4) {
+          // feet point the way the hull faces, also when it is backing up
+          const model = units.get(e.id)?.model, travel = Math.atan2(e.pos.z - from.z, e.pos.x - from.x)
+          tracks.add(terrain, e.pos.x, e.pos.z, model ? printHeading(driveOf(model.body), model.nose(), travel) : travel, model?.body)
+        }
         else {
           // a teleport: gone from here in a flash, and there in another
           fx.pop({ x: from.x, y: from.y + 2, z: from.z }, 0x9dfff0)
@@ -445,12 +605,14 @@ export function createGame(canvas: HTMLCanvasElement): Game {
           fx.muzzle(muzzle(t), aimDir(e.aim.heading, e.aim.elevation))
           units.get(e.shooter)?.model.recoil()
         }
-        audio.fire(e.aim.weapon, t ? heardFrom(t.pos.x, t.pos.y, t.pos.z) : 0)
+        audio.fire(e.spot ? 'slug' : e.aim.weapon, t ? heardFrom(t.pos.x, t.pos.y, t.pos.z) : 0)
         if (e.shooter === store.you) buzz('fire')
         const who = store.player(e.shooter)
-        if (e.shooter !== store.you && who) game.toast(say('game.fires', { name: nm(who.name), weapon: say(`weapon.${e.aim.weapon}.name`) }))
+        if (e.shooter !== store.you && who) game.toast(say('game.fires', { name: nm(who.name), weapon: e.spot ? say('item.spotting.name') : say(`weapon.${e.aim.weapon}.name`) }))
         const me = store.me()
-        if (e.shooter === store.you && me && e.aim.weapon !== 'slug') me.ammo[e.aim.weapon] = Math.max(0, me.ammo[e.aim.weapon] - 1)
+        // a Spotting Round takes nothing from the kit, and the turn is not the player's again until the server says so
+        if (e.spot && e.shooter === store.you) fired = true
+        if (!e.spot && e.shooter === store.you && me && e.aim.weapon !== 'slug') me.ammo[e.aim.weapon] = Math.max(0, me.ammo[e.aim.weapon] - 1)
         if (e.shooter === store.you) keepTrace(e.events)
         skipped = false
         const standing = v.tanks.filter(k => k.alive).map(k => ({ id: k.id, x: k.pos.x, z: k.pos.z, hidden: k.id !== store.you && (inSmoke(k.pos.x, k.pos.z) || lostInFog(k.pos.x, k.pos.z)) }))
@@ -507,7 +669,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       for (const e of events) end = Math.max(end, e.k === 'path' ? e.t + (e.pts.length / 3 - 1) * e.dt : e.t)
       endSweep()
       play = { events, idx: 0, time: 0, end: end + (plan?.tail ?? 1), flying: [], done, pickups: [...pickups], final, film: plan && filmFor(events, plan), slow: plan?.slow, real: 0 }
-      guide.visible = false
+      guide.visible = dropMark.visible = false
       store.emit()
     })
   }
@@ -653,6 +815,12 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       case 'blast':
         lastBlast = e.pos
         fx.blast(e.pos, e.r, e.kind)
+        if (e.kind === 'slowfuse' && liveCharges.length) {
+          // the Slow Fuse that lay here is what went off
+          const gone = liveCharges.reduce((a, b) => (Math.hypot(b.x - e.pos.x, b.z - e.pos.z) < Math.hypot(a.x - e.pos.x, a.z - e.pos.z) ? b : a))
+          liveCharges = liveCharges.filter(c => c !== gone)
+          syncCharges()
+        }
         for (const p of trees.shed(e.pos.x, e.pos.z, e.r * 2.4 + 8)) fx.leaves(p.x, p.y, p.z)
         if (e.pos.y < WATER_Y + 0.6 && ground(e.pos.x, e.pos.z) < WATER_Y + 0.4) audio.splash(heardFrom(e.pos.x, e.pos.y, e.pos.z))
         audio.blast(e.r, heardFrom(e.pos.x, e.pos.y, e.pos.z), e.kind)
@@ -692,9 +860,61 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       case 'field':
         liveFields = [...liveFields, { kind: e.kind, ...e.pos, r: e.r, turnsLeft: 1 }]
         syncFields()
-        fx.pop(e.pos, SHELL_COLOR[e.kind])
+        fx.pop(e.pos, SHELL_COLOR[e.kind === 'bog' ? 'mire' : e.kind])
+        if (e.kind === 'bog') { pulse(e.pos, e.r, SHELL_COLOR.mire); store.emit() }
         audio.hit()
         break
+      case 'drop': {
+        // a shell with no blast of its own: a flash where it lies and a ring out to what it reaches
+        lastBlast = e.pos
+        fx.pop({ x: e.pos.x, y: e.pos.y + 1, z: e.pos.z }, SHELL_COLOR[e.kind])
+        pulse(e.pos, e.r, SHELL_COLOR[e.kind])
+        audio.hit(heardFrom(e.pos.x, e.pos.y, e.pos.z))
+        rig.target(e.pos.x, e.pos.y, e.pos.z)
+        if (e.kind === 'slowfuse') {
+          liveCharges = [...liveCharges, { id: -1 - liveCharges.length, x: e.pos.x, z: e.pos.z, r: e.r, by: '' }]
+          syncCharges()
+          game.toast(say('game.charge'))
+        } else if (e.kind === 'minelayer') game.toast(say('game.sown'))
+        else if (e.kind === 'sapper') {
+          // what it reached is gone at once: fire out, and smoke, magnets, bogs and Slow Fuses with it
+          const reached = (k: { x: number; z: number }) => Math.hypot(k.x - e.pos.x, k.z - e.pos.z) < e.r
+          const terrainNow = store.terrain
+          if (terrainNow) liveFires = liveFires.map(c => doused(terrainNow, c, e.pos, e.r)).filter(c => c.length > 0)
+          fx.setFires(liveFires, store.terrain)
+          audio.setFire(liveFires.length > 0)
+          liveFields = liveFields.filter(f => !reached(f))
+          liveCharges = liveCharges.filter(c => !reached(c))
+          syncFields()
+          syncCharges()
+          store.emit()
+        }
+        break
+      }
+      case 'shove': {
+        const t = tankOf(e.tank), u = units.get(e.tank)
+        if (t) t.pos = { ...e.to }
+        if (u) {
+          const p = u.model.group.position
+          u.fall = null
+          u.slide = { fx: p.x, fy: p.y, fz: p.z, tx: e.to.x, ty: e.to.y, tz: e.to.z, age: 0, air: e.to.y > ground(e.to.x, e.to.z) + 0.05 }
+          trees.clearAround(e.to.x, e.to.z, 5)
+        }
+        break
+      }
+      case 'mend': {
+        const t = tankOf(e.tank), u = units.get(e.tank)
+        if (t) t.hp = e.hp
+        if (u) {
+          const p = u.model.group.position
+          fx.number({ x: p.x, y: p.y + 1, z: p.z }, `+${e.gain}`, '#7df0c4')
+          fx.pop({ x: p.x, y: p.y + 2, z: p.z }, SHELL_COLOR.patch)
+          u.model.setDamage(1 - e.hp / (t?.max ?? 100))
+        }
+        // the hull bar is redrawn from the tank, so it rises now and not when the shot is over
+        store.emit()
+        break
+      }
       case 'fire':
         liveFires = [...liveFires, e.cells]
         light(e.cells)
@@ -710,9 +930,9 @@ export function createGame(canvas: HTMLCanvasElement): Game {
           if (e.direct) fx.number({ x: p.x, y: p.y + 3, z: p.z }, say('hud.direct', { cash: DIRECT_CASH }), '#fff3d6')
           u.model.setShield(e.shield > 0)
           u.model.setDamage(1 - e.hp / (t?.max ?? 100))
-          u.model.hit(lastBlast, e.dmg, e.shield > 0)
+          u.model.hit(lastBlast, e.dmg, e.shield > 0 && !e.pierce)
           if (!play?.replay) holdLeft = Math.max(holdLeft, beatFor({ kill: false, direct: !!e.direct, dmg: e.dmg, last: !!play?.final }, calm.matches).hold)
-          audio.hit(heardFrom(p.x, p.y, p.z), e.shield > 0); if (!play?.replay && (e.tank === store.you || e.by === store.you)) buzz(e.tank === store.you ? 'hurt' : 'hit'); if (t?.target) audio.targetHit(heardFrom(p.x, p.y, p.z))
+          audio.hit(heardFrom(p.x, p.y, p.z), e.shield > 0 && !e.pierce); if (!play?.replay && (e.tank === store.you || e.by === store.you)) buzz(e.tank === store.you ? 'hurt' : 'hit'); if (t?.target) audio.targetHit(heardFrom(p.x, p.y, p.z))
         }
         store.emit()
         break
@@ -721,6 +941,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         const t = tankOf(e.tank), u = units.get(e.tank)
         if (t) t.pos = { ...e.to }
         if (u) {
+          u.slide = null
           const from = u.model.group.position.y
           u.model.group.position.x = e.to.x
           u.model.group.position.z = e.to.z
@@ -756,6 +977,18 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         store.emit()
         break
       }
+      case 'spot':
+        // a Spotting Round is down: a flash, a ring, and a mark that stays for the rest of the turn
+        lastBlast = e.pos
+        fx.pop({ x: e.pos.x, y: e.pos.y + 1, z: e.pos.z }, SHELL_COLOR.spotting)
+        pulse(e.pos, 6, SHELL_COLOR.spotting)
+        audio.hit(heardFrom(e.pos.x, e.pos.y, e.pos.z))
+        rig.target(e.pos.x, e.pos.y, e.pos.z)
+        spotMark.position.set(e.pos.x, ground(e.pos.x, e.pos.z) + 0.5, e.pos.z)
+        spotMark.visible = true
+        spotFor = store.view?.turn ?? null
+        if (spotFor === store.you) game.toast(say('game.spot'))
+        break
       case 'miss':
         game.toast(say('game.miss'))
         break
@@ -861,6 +1094,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       if (!play) {
         g.position.set(s.x, s.y, s.z)
         u.fall = null
+        u.slide = null
         u.model.setChute(false)
         g.visible = s.alive || s.wreck
         u.model.setWreck(s.wreck)
@@ -907,6 +1141,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         embers = []
         seaShown = WATER_Y
         game.picking = null
+        spotMark.visible = false
         stage.setMood(moodIndex); audio.mood(moodIndex)
         const note = weather === 'clear' ? td(`sky.${moodIndex}`) : say(`weather.${weather}`)
         game.toast(say('game.round', { round: v.round + 1, rounds: v.config.rounds, note }))
@@ -917,9 +1152,11 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         // a new round opens with a look round the island; touching the aim or the view ends it at once
         if (store.you && v.phase === 'playing' && !play && !calm.matches && !document.hidden && v.tanks.every(t => !t.shots)) { sweep = sweepTake({ x: 0, y: 12, z: 0 }, 1.9, 3.8); rig.film(sweep) }
       }
-      if (!play) { liveFires = v.fires; liveFields = v.fields ?? []; syncCrates(v.crates ?? []); for (const c of v.fires) light(c) }
+      if (!play) { liveFires = v.fires; liveFields = v.fields ?? []; liveCharges = v.charges ?? []; syncCrates(v.crates ?? []); for (const c of v.fires) light(c) }
       syncMines()
       syncFields()
+      syncCharges()
+      if (spotMark.visible && !play && (v.turn !== spotFor || (v.phase !== 'playing' && v.phase !== 'resolving'))) spotMark.visible = false
       if (!play) structures.sync(mode === 'match' ? v.structs ?? [] : [])
       hillMark.visible = hillBeam.visible = mode === 'match' && !!v.hill
       if (v.hill) {
@@ -973,9 +1210,12 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       if (key !== turnKey && v.phase === 'playing') {
         turnKey = key
         fired = false
+        // a turn handed back after a Spotting Round is the same turn going on: no call to arms, and the gun and the camera stay where the player has them
+        const back = !!v.spotted && spotBack === `${v.round}:${v.turn}`
+        spotBack = null
         const t = v.tanks.find(k => k.id === v.turn)
-        if (t) rig.target(t.pos.x, t.pos.y + 2, t.pos.z)
-        if (v.turn === store.you && t) {
+        if (t && !back) rig.target(t.pos.x, t.pos.y + 2, t.pos.z)
+        if (v.turn === store.you && t && !back) {
           const me = store.me()
           const weapon: WeaponId = me && me.ammo[game.aim.weapon] > 0 ? game.aim.weapon : 'slug'
           game.aim = { heading: t.heading, elevation: t.elevation, power: t.power, weapon }
@@ -1015,6 +1255,8 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         embers = []
         syncCrates([])
         syncMines()
+        syncFields()
+        syncCharges()
         ghost.keep(null)
         ;(land.rebuild(demo), stage.shoreline(land.group))
         trees.populate(demo)
@@ -1038,24 +1280,33 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     const me = store.myTank()
     guide.visible = !!me && game.canAct()
     ghost.show(guide.visible, stage.time())
+    dropMark.visible = false
     if (!guide.visible || !me) return
-    const a = game.aim, lance = a.weapon === 'lance'
+    const a = game.aim, f = flightOf(a.weapon)
     const start = muzzle({ ...me, heading: a.heading, elevation: a.elevation })
     const d = aimDir(a.heading, a.elevation)
-    const sp = (a.power / 100) * MAX_SPEED * (me.barrel ?? 1) * (lance ? 2.2 : 1), g = GRAVITY * GRAVITY_MULT[store.view?.config.rules?.gravity ?? 'normal'] * (lance ? 0.25 : 1)
+    const sp = (a.power / 100) * MAX_SPEED * (me.barrel ?? 1) * f.speed, g = GRAVITY * GRAVITY_MULT[store.view?.config.rules?.gravity ?? 'normal']
     const wind = store.view?.wind ?? { x: 0, y: 0, z: 0 }
     // only the first stretch of the arc is drawn: enough to read the angle, not enough to aim for you
     // a player who has never finished a match sees more of it on their first few shots
     const fired = store.me()?.stats?.shots ?? 0
-    const span = arcShare(store.me()?.upgrades?.sight, fired < 3 && matchRecord().played === 0 ? fired : undefined) * ((2 * Math.max(4, d.y * sp)) / g) + 0.2
+    const span = arcShare(store.me()?.upgrades?.sight, fired < 3 && matchRecord().played === 0 ? fired : undefined) * ((2 * Math.max(4, d.y * sp)) / (g * f.gravity)) + 0.2
     const v = { x: d.x * sp, y: d.y * sp, z: d.z * sp }, p = { ...start }
     const steps = Math.max(1, Math.round(span / SIM_DT / guide.count))
+    const magnets = liveFields.filter(k => k.kind === 'magnet')
+    if (f.drop) {
+      // flown on its own to the top of the arc, which is further than the dots go
+      const q = { ...start }, u = { ...v }
+      for (let i = 0; i < 20 / SIM_DT; i++) {
+        if (!fly(f, q, u, g, wind, magnets)) continue
+        dropMark.visible = Math.abs(q.x) < HALF && Math.abs(q.z) < HALF
+        dropMark.position.set(q.x, ground(q.x, q.z) + 0.5, q.z)
+        break
+      }
+    }
     for (let i = 0; i < guide.count; i++) {
       for (let s = 0; s < steps; s++) {
-        for (const f of liveFields) if (f.kind === 'magnet') pull(p, v, f)
-        v.y -= g * SIM_DT
-        if (!lance) { v.x += wind.x * SIM_DT; v.z += wind.z * SIM_DT }
-        p.x += v.x * SIM_DT; p.y += v.y * SIM_DT; p.z += v.z * SIM_DT
+        fly(f, p, v, g, wind, magnets)
       }
       m4.makeTranslation(p.x, p.y, p.z)
       guide.setMatrixAt(i, m4)
@@ -1076,7 +1327,20 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     if (shell) { tracer.position.copy(shell.position); tracer.color.set(SHELL_COLOR[play!.flying[0].ev.kind]) }
     embers = embers.filter(e => e.until > time)
     for (const e of embers) if (Math.random() < dt * 2.2) fx.smoulder(e.x + (Math.random() - 0.5) * 2, e.y - Math.random() * 2.5, e.z + (Math.random() - 0.5) * 2, true)
-    for (const m of mines.values()) (m.userData.dot as THREE.Mesh).visible = time % 1.4 < 0.25
+    for (const m of mines.values()) (m.userData.dot as THREE.Mesh).visible = m.userData.armed !== false && time % 1.4 < 0.25
+    chargeCalm.opacity = 0.5 + 0.3 * Math.sin(time * 3)
+    chargeSoon.opacity = 0.55 + 0.4 * Math.sin(time * 11)
+    chargeLampCalm.opacity = 1
+    chargeLampCalm.color.setRGB(time % 1.2 < 0.6 ? 5 : 0.6, 0.5, 0.3)
+    chargeLampSoon.color.setRGB(time % 0.3 < 0.15 ? 6 : 0.6, 0.5, 0.3)
+    for (let i = pulses.length - 1; i >= 0; i--) {
+      const k = pulses[i]
+      k.age += dt
+      const done = Math.min(1, k.age / 0.7)
+      k.mesh.scale.setScalar(Math.max(0.01, k.r * (1 - (1 - done) ** 2)))
+      ;(k.mesh.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - done)
+      if (done >= 1) { stage.scene.remove(k.mesh); (k.mesh.material as THREE.Material).dispose(); pulses.splice(i, 1) }
+    }
     if (prizeObj.visible) prizeBox.rotation.y = time * 1.2
     if (boltMark.visible) (boltMark.material as THREE.MeshBasicMaterial).opacity = 0.45 + 0.4 * Math.sin(time * 8)
     for (const o of fieldObjs) if (o.userData.ring) (o.userData.ring as THREE.Mesh).scale.setScalar(1 + 0.25 * Math.sin(time * 3))
@@ -1086,6 +1350,16 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       if (fume) fx.exhaust(fume.x, fume.y, fume.z, fume.hard)
       const puff = u.model.smoke(dt)
       if (puff) fx.smoulder(puff.x, puff.y, puff.z, puff.flame)
+      if (u.slide) {
+        // shoved by a Shunt: quick at first and slowing, on the ground all the way unless the ground falls from under it
+        const sl = u.slide
+        sl.age += dt
+        const k = Math.min(1, sl.age / SHOVE_SECS), e = 1 - (1 - k) ** 2
+        const x = sl.fx + (sl.tx - sl.fx) * e, z = sl.fz + (sl.tz - sl.fz) * e
+        u.model.group.position.set(x, sl.air ? Math.max(ground(x, z), sl.fy + (sl.ty - sl.fy) * e) : ground(x, z), z)
+        if (Math.random() < dt * 30) fx.exhaust(x, ground(x, z) + 0.3, z, true)
+        if (k >= 1) u.slide = null
+      }
       if (u.fall) {
         u.fall.age += dt
         const k = Math.min(1, u.fall.age / u.fall.span)

@@ -37,6 +37,16 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   mole: w('mole', 'Mole', 900, 2, 6, 40, 4, 'Digs in where it lands and comes up under the nearest tank.'),
   smoke: w('smoke', 'Smoke', 300, 2, 12, 0, 0, 'A cloud that hides whoever stands in it. Bots aim badly into it.'),
   magnet: w('magnet', 'Magnet', 500, 1, 30, 0, 0, 'Stuck in the ground, it drags passing shells off course. Everyone\'s.'),
+  breaker: w('breaker', 'Breaker', 1400, 1, 20, 65, 10, 'A proper bomb. Half a Sunfall at half the price.'),
+  piercer: w('piercer', 'Piercer', 600, 2, 4, 30, 2, 'Goes through a shield as if it were not there.'),
+  dropshot: w('dropshot', 'Dropshot', 600, 3, 7, 36, 4, 'Stops at the top of its arc and falls straight down.'),
+  furrow: w('furrow', 'Furrow', 450, 2, 5, 20, 9, 'Cuts a trench along the way the shell was flying.'),
+  shunt: w('shunt', 'Shunt', 650, 2, 10, 12, 0, 'Little damage. Shoves every tank near it away from the blast.'),
+  slowfuse: w('slowfuse', 'Slow Fuse', 700, 2, 14, 60, 8, 'Lies where it lands and goes off as your next turn begins. Everyone can see it.'),
+  sapper: w('sapper', 'Sapper Charge', 300, 2, 14, 0, 0, 'Sets off every mine it reaches and puts out every fire. Harmless otherwise.'),
+  minelayer: w('minelayer', 'Minelayer', 700, 1, 8, 0, 0, 'Sows three mines where it lands. They arm when your turn ends.'),
+  mire: w('mire', 'Mire', 400, 2, 12, 0, 0, 'Leaves a bog. Nothing drives out of it for two rounds.'),
+  patch: w('patch', 'Patch Round', 500, 2, 8, 0, 0, 'Mends 30 hull on every tank it reaches. Friend or not.'),
   sunfall: w('sunfall', 'Sunfall', 2500, 1, 32, 95, 18, 'Ends arguments. Stand well back.'),
 }
 
@@ -66,6 +76,11 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   calm: { id: 'calm', name: 'Still Air', price: 250, pack: 2, desc: 'No wind at all for the rest of your turn.' },
   decoy: { id: 'decoy', name: 'Decoy', price: 450, pack: 1, desc: 'A dummy of your tank, set up nearby to draw fire.' },
   mine: { id: 'mine', name: 'Mine', price: 350, pack: 2, desc: 'Buried where you stand. Goes off under the next enemy to come close.' },
+  flare: { id: 'flare', name: 'Supply Flare', price: 450, pack: 1, desc: 'Calls a crate down near you. Anyone can shoot it open.' },
+  discharger: { id: 'discharger', name: 'Smoke Discharger', price: 250, pack: 1, desc: 'Smoke on your own position. Does not end your turn.' },
+  cell: { id: 'cell', name: 'Shield Cell', price: 450, pack: 1, desc: 'Raises a fresh 40-point shield on your turn. Does not end it.' },
+  spotting: { id: 'spotting', name: 'Spotting Round', price: 200, pack: 2, desc: 'One harmless shell to see where it lands. Does not end your turn.' },
+  insurance: { id: 'insurance', name: 'Insurance', price: 300, pack: 1, desc: 'Pays $600 if you are knocked out this round. Lapses either way.' },
   repair: { id: 'repair', name: 'Repair Kit', price: 400, pack: 1, desc: 'Restores 40 hull at the start of your turn once you are badly hurt.' },
 }
 
@@ -74,9 +89,22 @@ export const ITEM_IDS = Object.keys(ITEMS) as ItemId[]
 export const SHIELD_POINTS = 60
 export const FUEL_UNITS = 30
 export const REPAIR_POINTS = 40
+/** the shield a Shield Cell raises, if the tank's own was less */
+export const CELL_POINTS = 40
+/** what Insurance pays its holder for being knocked out by someone else */
+export const INSURANCE_PAYOUT = 600
 export const FIRE_DAMAGE = 18
 /** the most ground one ember pot can set alight */
 export const FIRE_CELLS = 60
+/** how many craters a Furrow cuts, the first where it lands and the rest one blast radius apart beyond it */
+export const FURROW_CUTS = 5
+/** the furthest a Shunt slides a tank: one standing right at the blast. Further out it is less, down to nothing at the edge */
+export const SHUNT_SLIDE = 10
+/** how many mines a Minelayer sows, and how far from where it lands */
+export const SOWN_MINES = 3
+export const SOWN_RING = 6
+/** the hull a Patch Round puts back on each tank it reaches */
+export const PATCH_POINTS = 30
 
 export interface UpgradeDef { id: UpgradeId; name: string; desc: string; /** price of each level in turn */ prices: number[]; /** what one level adds */ step: number }
 /** Bought in the shop, kept until the match ends. */
@@ -87,6 +115,8 @@ export const UPGRADES: Record<UpgradeId, UpgradeDef> = {
   loader: { id: 'loader', name: 'Loader', desc: 'One free Heavy Slug every round, per level.', prices: [350, 600, 900], step: 1 },
   ward: { id: 'ward', name: 'Shield capacitor', desc: 'Every shield you raise absorbs 20 more damage, per level.', prices: [300, 500, 800], step: 20 },
   mender: { id: 'mender', name: 'Field repairs', desc: 'Mends 4 hull at the start of each of your turns, per level.', prices: [450, 800, 1200], step: 4 },
+  lining: { id: 'lining', name: 'Heat lining', desc: 'Fire does 5 less to you, per level.', prices: [300, 500, 800], step: 5 },
+  detector: { id: 'detector', name: 'Mine detector', desc: 'Shows enemy mines within 30 units of your tank, per level.', prices: [350, 600], step: 30 },
   sight: { id: 'sight', name: 'Rangefinder', desc: 'Shows more of the arc your shell will fly, per level.', prices: [300, 550, 850], step: 0.1 },
 }
 export const UPGRADE_IDS = Object.keys(UPGRADES) as UpgradeId[]

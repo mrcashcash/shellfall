@@ -3,10 +3,11 @@ import { FIRE_DAMAGE, WEAPONS } from '../../shared/weapons'
 
 /** the shells set out by what they are for, in the order the shop shows them */
 export const SHELF: [string, WeaponId[]][] = [
-  ['hit', ['heavy', 'lance', 'skipper', 'roller', 'seeker', 'mole', 'sunfall']],
+  ['hit', ['heavy', 'lance', 'dropshot', 'piercer', 'skipper', 'roller', 'seeker', 'mole', 'slowfuse', 'breaker', 'sunfall']],
   ['spread', ['trident', 'scatter', 'airburst']],
   ['fire', ['ember', 'napalm']],
-  ['ground', ['burrower', 'quake', 'mud', 'smoke', 'magnet']],
+  ['ground', ['burrower', 'furrow', 'quake', 'mud', 'smoke', 'magnet', 'mire', 'minelayer']],
+  ['tools', ['shunt', 'sapper', 'patch']],
 ]
 /** how many separate blasts one shot of these gives */
 const PIECES: Partial<Record<WeaponId, number>> = { trident: 3, scatter: 5, airburst: 7 }

@@ -1,27 +1,32 @@
-import { FOG_SIGHT, FUEL_PER_UNIT, MAX_SLOPE_DRIVE, DECOY_RANGE, ELEV_MAX, ELEV_MIN, GRAVITY, HALF, MAX_SPEED, POWER_MAX, POWER_MIN, TANK_RADIUS, WATER_LEVEL } from './constants'
-import { priced, type Action, type Match } from './match'
+import { FOG_SIGHT, FUEL_PER_UNIT, DECOY_RANGE, FLARE_CLEAR, FLARE_RANGE, ELEV_MAX, ELEV_MIN, GRAVITY, HALF, MAX_SPEED, POWER_MAX, POWER_MIN, TANK_RADIUS, WATER_LEVEL } from './constants'
+import { crateCap, priced, rulesOf, type Action, type Match } from './match'
 import type { Rng } from './rng'
-import { inStruct, predictLanding, type World } from './sim'
+import { bogged, canDrive, cellOf, driveCost, flightOf, inStruct, predictLanding, type World } from './sim'
 import { heightAt } from './terrain'
-import type { Aim, ItemId, SimEvent, Tank, UpgradeId, WeaponId } from './types'
-import { ITEMS, UPGRADES, UPGRADE_IDS, WEAPONS, WEAPON_IDS } from './weapons'
+import type { Aim, ItemId, Player, SimEvent, Tank, UpgradeId, WeaponId } from './types'
+import { BODIES, ITEMS, UPGRADES, UPGRADE_IDS, WEAPONS, WEAPON_IDS } from './weapons'
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v)
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 /** relative aiming error by skill: where a bot starts, and how tight it gets as it ranges in shot by shot */
 const START = [0, 0.16, 0.065, 0.035]
 const FLOOR = [0, 0.04, 0.01, 0.004]
+/** a bot fires no shell at anything nearer than this many of the shell's blast radii */
+const SAFE_BLASTS = 1.5
+/** when the best aim a bot can find still lands this far from its target, something is in the way */
+const BLOCKED = 8
 
 /** Finds the aim that lands nearest a point, by dry-running the ballistics and correcting. */
 function solve(w: World, me: Tank, at: { x: number; z: number }, weapon: WeaponId, elevations: number[]): { aim: Aim; miss: number } {
   const range = Math.hypot(at.x - me.pos.x, at.z - me.pos.z)
-  const lance = weapon === 'lance'
-  const topSpeed = MAX_SPEED * (me.barrel ?? 1) * (lance ? 2.2 : 1), g = (w.gravity ?? GRAVITY) * (lance ? 0.25 : 1)
+  const f = flightOf(weapon)
+  const topSpeed = MAX_SPEED * (me.barrel ?? 1) * f.speed, g = (w.gravity ?? GRAVITY) * f.gravity
   const wanted = Math.atan2(at.z - me.pos.z, at.x - me.pos.x)
   let best: Aim = { heading: me.heading, elevation: 45, power: 50, weapon: 'slug' }, bestMiss = Infinity
   for (const elevation of elevations) {
     let heading = wanted
-    let power = clamp((Math.sqrt((range * g) / Math.sin((2 * elevation * Math.PI) / 180)) / topSpeed) * 100, POWER_MIN, POWER_MAX)
+    // a shell that drops comes down under the top of its arc: half as far as a plain one thrown as hard
+    let power = clamp((Math.sqrt((range * (f.drop ? 2 : 1) * g) / Math.sin((2 * elevation * Math.PI) / 180)) / topSpeed) * 100, POWER_MIN, POWER_MAX)
     for (let i = 0; i < 12; i++) {
       const aim: Aim = { heading, elevation, power, weapon }
       const land = predictLanding(w, me, aim)
@@ -50,6 +55,109 @@ function cover(m: Match, w: World, me: Tank, smoke: boolean, magnet: boolean, rn
   return null
 }
 
+/** the shells that are for a purpose of their own: none is ever picked as an ordinary shell to hurt someone with */
+const KEPT: ReadonlySet<WeaponId> = new Set(['slug', 'mud', 'smoke', 'magnet', 'shunt', 'slowfuse', 'sapper', 'minelayer', 'mire', 'patch'])
+/** a tank this close to a fall of more than `LEDGE_DROP` is worth shoving over it */
+const LEDGE_NEAR = 10
+const LEDGE_DROP = 8
+
+/** What a bot means to do with one of the shells that are for a purpose: where to land it, and whether it is fired like a shot at a foe (blurred by skill) or placed with care. */
+interface Trick { weapon: WeaponId; at: { x: number; z: number }; placed: boolean; /** how far off a placed shell may land and still be worth the shot */ slack: number; /** the foe it is meant for */ foe?: Tank }
+
+/** The way from a tank to the nearest fall of more than `LEDGE_DROP` within `LEDGE_NEAR` of it, as a unit vector; null if there is none. */
+function ledge(w: World, t: Tank): { x: number; z: number } | null {
+  for (let far = 2; far <= LEDGE_NEAR; far += 2) for (let i = 0; i < 8; i++) {
+    const dx = Math.cos((i * Math.PI) / 4), dz = Math.sin((i * Math.PI) / 4), x = t.pos.x + dx * far, z = t.pos.z + dz * far
+    if (Math.abs(x) > HALF - 4 || Math.abs(z) > HALF - 4) continue
+    if (t.pos.y - heightAt(w.terrain, x, z) > LEDGE_DROP) return { x: dx, z: dz }
+  }
+  return null
+}
+
+/**
+ * A use for one of the shells that do something other than plain damage, if the bot holds one and the moment suits it:
+ * a Sapper Charge to get out of trouble, a Patch Round for a hurt ally or for itself, a Shunt or mines against whoever
+ * is scoring, a Mire on them or on anyone with fuel to drive on, a Slow Fuse under someone who has not stirred. Nothing
+ * is rolled for a shell the bot does not hold, and a banned shell is not held, however it came into the kit.
+ */
+function trick(m: Match, w: World, p: Player, me: Tank, foes: Tank[], rng: Rng): Trick | null {
+  const banned = rulesOf(m.config).banned
+  const has = (id: WeaponId) => p.ammo[id] > 0 && !banned.includes(id)
+  const side = (id: string) => (m.config.teams ? m.players.find(k => k.id === id)?.team : id)
+  const gap = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z)
+  const toward = (from: { x: number; z: number }, to: { x: number; z: number }) => { const d = gap(from, to); return d > 0.01 ? { x: (to.x - from.x) / d, z: (to.z - from.z) / d } : null }
+  const real = foes.filter(t => !t.decoy && !t.target)
+  const onHill = (t: Tank) => !!m.hill && gap(t.pos, m.hill) <= m.hill.r
+  const carrier = real.find(t => m.prize?.holder === t.id)
+
+  if (has('sapper')) {
+    // out of the fire it cannot drive out of; or the Slow Fuse it is still standing on; or a magnet it has no use for
+    const stuck = me.fuel < FUEL_PER_UNIT * 2 || bogged(w, me)
+    const cell = cellOf(w.terrain, me.pos.x, me.pos.z)
+    // a Sapper Charge sets off its own side's mines like any others: it is not dropped where it would reach one
+    const mined = (at: { x: number; z: number }) => (m.mines ?? []).some(k => side(k.by) === side(me.id) && gap(k, at) < WEAPONS.sapper.blast)
+    const feet = { x: me.pos.x + 3, z: me.pos.z }
+    if (stuck && m.fires.some(f => f.cells.includes(cell)) && !mined(feet)) return { weapon: 'sapper', at: feet, placed: true, slack: 8 }
+    const fuse = (m.charges ?? []).find(c => gap(c, me.pos) < c.r)
+    if (fuse) return { weapon: 'sapper', at: fuse, placed: true, slack: 8 }
+    // only a magnet that is doing more for an enemy than for itself: one nearer to them is theirs to hide by, one nearer home is its own cover
+    const magnet = me.hp >= 75 ? (m.fields ?? []).find(f => f.kind === 'magnet' && gap(f, me.pos) < 30 && real.some(t => gap(f, t.pos) < gap(f, me.pos)) && !mined(f)) : undefined
+    if (magnet) return { weapon: 'sapper', at: magnet, placed: true, slack: 8 }
+  }
+  if (has('patch') && !real.some(t => t.hp < 30)) {
+    const reach = WEAPONS.patch.blast
+    // an ally who needs it, with no enemy near enough to share in it
+    const hurt = m.config.teams ? w.tanks.find(t => t.alive && !t.decoy && t.id !== me.id && side(t.id) === side(me.id) && t.hp < 50 && !real.some(f => gap(f.pos, t.pos) < reach * 1.5)) : undefined
+    if (hurt) return { weapon: 'patch', at: hurt.pos, placed: true, slack: reach * 0.6 }
+    // or itself, down to half its hull, dropped just ahead of its own gun: again only with no enemy near enough to share
+    if (me.hp < (me.max ?? 100) / 2 && !foes.some(f => gap(f.pos, me.pos) < reach * 2) && rng.next() < 0.6) {
+      return { weapon: 'patch', at: { x: me.pos.x + Math.cos(me.heading) * 2, z: me.pos.z + Math.sin(me.heading) * 2 }, placed: true, slack: reach * 0.4 }
+    }
+  }
+  if (has('shunt')) {
+    const far = (t: Tank) => gap(t.pos, me.pos) >= WEAPONS.shunt.blast * SAFE_BLASTS
+    // off the hill, away from home with the prize, or over an edge: the blast goes on the side they are to leave from
+    const scorer = real.find(t => far(t) && (onHill(t) || t === carrier))
+    if (scorer && rng.next() < 0.7) {
+      const keep = scorer === carrier ? m.bases?.[scorer.id] : m.hill
+      const d = (keep && toward(scorer.pos, keep)) ?? toward(scorer.pos, me.pos) ?? { x: 1, z: 0 }
+      return { weapon: 'shunt', at: { x: scorer.pos.x + d.x * 2, z: scorer.pos.z + d.z * 2 }, placed: false, slack: 0, foe: scorer }
+    }
+    for (const t of real) {
+      const d = far(t) ? ledge(w, t) : null
+      if (d && rng.next() < 0.7) return { weapon: 'shunt', at: { x: t.pos.x - d.x * 2, z: t.pos.z - d.z * 2 }, placed: false, slack: 0, foe: t }
+    }
+  }
+  if (has('mire')) {
+    // whoever is carrying the prize home, or is about to drive onto the hill
+    const beside = m.hill ? real.find(t => !onHill(t) && gap(t.pos, m.hill!) <= m.hill!.r + 25 && t.fuel >= FUEL_PER_UNIT * 2) : undefined
+    const clear = (t: Tank) => !bogged(w, t) && gap(t.pos, me.pos) > WEAPONS.mire.blast + 3
+    const held = [carrier, beside].find(t => t && clear(t))
+    if (held && rng.next() < 0.6) return { weapon: 'mire', at: held.pos, placed: false, slack: 0, foe: held }
+    // or, in any kind of match, someone who has been driving about and has the fuel to go on doing it
+    const rover = real.filter(t => t.moved && t.fuel >= FUEL_PER_UNIT * 4 && clear(t))
+    if (rover.length && rng.next() < 0.5) {
+      const t = rover.reduce((a, b) => (gap(b.pos, me.pos) < gap(a.pos, me.pos) ? b : a))
+      return { weapon: 'mire', at: t.pos, placed: false, slack: 0, foe: t }
+    }
+  }
+  if (has('minelayer')) {
+    // on the ground everyone has to come to; never in a plain match, where there is no such ground
+    const spot = m.hill ?? (m.prize && m.prize.holder === null ? m.prize : null)
+    const mined = spot && (m.mines ?? []).some(k => side(k.by) === side(me.id) && gap(k, spot) < 10)
+    if (spot && !mined && rng.next() < 0.5) return { weapon: 'minelayer', at: spot, placed: true, slack: 6 }
+  }
+  if (has('slowfuse')) {
+    // under someone who has stayed where they started, and is not so nearly finished that a plain shell would do
+    const still = real.filter(t => !t.moved && t.hp + t.shield > 30 && gap(t.pos, me.pos) >= WEAPONS.slowfuse.blast * SAFE_BLASTS)
+    if (still.length && rng.next() < 0.4) {
+      const t = still.reduce((a, b) => (gap(b.pos, me.pos) < gap(a.pos, me.pos) ? b : a))
+      return { weapon: 'slowfuse', at: t.pos, placed: false, slack: 0, foe: t }
+    }
+  }
+  return null
+}
+
 /** Picks a target and solves for an aim by dry-running the ballistics, then blurs it by skill. */
 export function botAim(m: Match, botId: string, rng: Rng): Aim {
   const w = m.world!
@@ -75,14 +183,17 @@ export function botAim(m: Match, botId: string, rng: Rng): Aim {
     target = { pos: { x: c.x, y: heightAt(w.terrain, c.x, c.z), z: c.z }, hp: 0, shield: 0 }
   }
   const range = dist(target)
+  // a banned shell is never tried, however it came into the kit: the rules would only refuse the shot
+  const banned = rulesOf(m.config).banned
+  const holds = (id: WeaponId) => p.ammo[id] > 0 && !banned.includes(id)
 
   // cover first, unless someone is close to finished
-  if (skill >= 2 && (p.ammo.smoke > 0 || p.ammo.magnet > 0) && !foes.some(t => !t.decoy && t.hp + t.shield <= 30)) {
-    const hide = cover(m, w, me, p.ammo.smoke > 0, p.ammo.magnet > 0, rng)
+  if (skill >= 2 && (holds('smoke') || holds('magnet')) && !foes.some(t => !t.decoy && t.hp + t.shield <= 30)) {
+    const hide = cover(m, w, me, holds('smoke'), holds('magnet'), rng)
     if (hide) return hide
   }
   // or a wall of mud thrown up on the way to whoever is nearest, when hurt and they are not close to finished
-  if (skill >= 2 && p.ammo.mud > 0 && me.hp < 50 && !foes.some(t => !t.decoy && t.hp + t.shield <= 30) && rng.next() < 0.35) {
+  if (skill >= 2 && holds('mud') && me.hp < 50 && !foes.some(t => !t.decoy && t.hp + t.shield <= 30) && rng.next() < 0.35) {
     const near = foes.reduce((a, b) => (dist(b) < dist(a) ? b : a)), gap = dist(near)
     if (gap > 30) {
       const far = 15, at = { x: me.pos.x + ((near.pos.x - me.pos.x) / gap) * far, z: me.pos.z + ((near.pos.z - me.pos.z) / gap) * far }
@@ -91,20 +202,45 @@ export function botAim(m: Match, botId: string, rng: Rng): Aim {
     }
   }
 
-  // smoke and magnets do no harm, so they are never fired at anyone
-  const owned = WEAPON_IDS.filter(id => id !== 'slug' && id !== 'mud' && id !== 'smoke' && id !== 'magnet' && p.ammo[id] > 0 && !(range < 45 && WEAPONS[id].blast > 25))
+  const elevations = skill === 1 ? [45] : skill === 2 ? [70, 55, 40, 30] : [70, 60, 50, 40, 30]
   let weapon: WeaponId = 'slug'
+  let found: { aim: Aim; miss: number } | null = null
+  // one of the shells that are for a purpose, when the moment suits it
+  const plan = skill >= 2 ? trick(m, w, p, me, foes, rng) : null
+  if (plan) {
+    const got = solve(w, me, plan.at, plan.weapon, plan.placed ? [75, 60, 45, 30] : elevations)
+    // a shell that is placed is fired as it was worked out; one meant for a foe is a shot like any other
+    if (plan.placed && got.miss < plan.slack) return got.aim
+    if (!plan.placed && got.miss < BLOCKED) {
+      weapon = plan.weapon
+      found = got
+      target = { pos: { x: plan.at.x, y: heightAt(w.terrain, plan.at.x, plan.at.z), z: plan.at.z }, hp: plan.foe?.hp ?? 0, shield: plan.foe?.shield ?? 0 }
+    }
+  }
+
+  // the shells that do no harm, or are for something else, are never fired at anyone for the damage; and nothing is fired so near that its own blast would reach home
+  const owned = WEAPON_IDS.filter(id => !KEPT.has(id) && holds(id) && range >= WEAPONS[id].blast * SAFE_BLASTS)
   const toughness = target.hp + target.shield
-  if (owned.length > 0 && toughness > 30 && rng.next() < (skill === 1 ? 0.3 : 0.6)) {
+  const settled = found !== null
+  // a shield worth going through is gone through
+  if (!settled && skill >= 2 && target.shield >= 20 && owned.includes('piercer')) weapon = 'piercer'
+  else if (!settled && owned.length > 0 && toughness > 30 && rng.next() < (skill === 1 ? 0.3 : 0.6)) {
     // the big shells are kept for targets that can take them
     const pricey = owned.reduce((a, b) => (WEAPONS[b].price > WEAPONS[a].price ? b : a))
     const modest = owned.filter(id => WEAPONS[id].price < 1000)
     weapon = skill >= 2 && toughness > 60 && rng.next() < 0.5 ? pricey : modest.length ? modest[rng.int(0, modest.length - 1)] : 'slug'
   }
 
-  const best = solve(w, me, target.pos, weapon, skill === 1 ? [45] : skill === 2 ? [70, 55, 40, 30] : [70, 60, 50, 40, 30]).aim
+  found ??= solve(w, me, target.pos, weapon, elevations)
+  if (!settled && found.miss > BLOCKED) {
+    // nothing gets there, so there is ground in the way: a Furrow cuts into it. Failing that, a shell that drops
+    // is not thrown away on a place it cannot reach
+    const instead: WeaponId | null = skill >= 2 && weapon !== 'furrow' && owned.includes('furrow') ? 'furrow' : flightOf(weapon).drop ? 'slug' : null
+    if (instead) { weapon = instead; found = solve(w, me, target.pos, weapon, elevations) }
+  }
+  const best = found.aim
   // far things are hard to judge in fog
-  const murky = m.weather === 'fog' && range > FOG_SIGHT
+  const murky = m.weather === 'fog' && dist(target) > FOG_SIGHT
   // a target in smoke is a guess
   const hidden = (m.fields ?? []).some(f => f.kind === 'smoke' && Math.hypot(f.x - target.pos.x, f.z - target.pos.z) < f.r)
   const e = Math.max(FLOOR[skill], START[skill] * 0.65 ** (me.shots ?? 0)) * (hidden ? 3 : 1) * (murky ? 1.8 : 1) + (hidden ? 0.03 : 0) + (murky ? 0.01 : 0)
@@ -118,17 +254,20 @@ export function botAim(m: Match, botId: string, rng: Rng): Aim {
 
 /**
  * A piece of gear worth using before this shot, if the bot holds one: still a strong wind, jump clear when
- * nearly dead or about to drown, set up a decoy once hurt, and mine the ground when an enemy is close.
+ * nearly dead or about to drown, raise a shield or smoke once hurt, set up a decoy, call a crate down when none is
+ * near, and mine the ground when an enemy is close. Never a Spotting Round: a bot ranges in by its own shots.
  */
 export function botGear(m: Match, botId: string, rng: Rng): Extract<Action, { a: 'use' }> | null {
   const w = m.world, p = m.players.find(k => k.id === botId), me = w?.tanks.find(t => t.id === botId)
   if (!w || !p || !me || !me.alive) return null
-  const has = (id: 'teleport' | 'calm' | 'decoy' | 'mine') => (p.items[id] ?? 0) > 0
+  const has = (id: 'teleport' | 'calm' | 'decoy' | 'mine' | 'flare' | 'discharger' | 'cell') => (p.items[id] ?? 0) > 0
   const side = (id: string) => (m.config.teams ? m.players.find(k => k.id === id)?.team : id)
   const foes = w.tanks.filter(t => t.alive && !t.decoy && side(t.id) !== side(botId))
   const water = w.water ?? WATER_LEVEL
   const open = (x: number, z: number) =>
     Math.abs(x) < HALF - 8 && Math.abs(z) < HALF - 8 && heightAt(w.terrain, x, z) > water + 2 &&
+    // the rules put nothing down in a building, or right against one
+    !(w.structs ?? []).some(b => inStruct(b, { x, y: b.y, z }, 2)) &&
     !w.tanks.some(t => t.alive && t.id !== botId && Math.hypot(t.pos.x - x, t.pos.z - z) < TANK_RADIUS * 3)
   const nearest = (x: number, z: number) => foes.reduce((d, t) => Math.min(d, Math.hypot(t.pos.x - x, t.pos.z - z)), Infinity)
 
@@ -143,12 +282,22 @@ export function botGear(m: Match, botId: string, rng: Rng): Extract<Action, { a:
     }
     if (best && nearest(best.x, best.z) > 60) return { a: 'use', item: 'teleport', x: Math.round(best.x), z: Math.round(best.z) }
   }
+  if (has('cell') && me.shield <= 0 && me.hp < 60) return { a: 'use', item: 'cell' }
+  if (has('discharger') && me.hp < 50 && !(m.fields ?? []).some(f => f.kind === 'smoke' && Math.hypot(f.x - me.pos.x, f.z - me.pos.z) < f.r)) return { a: 'use', item: 'discharger' }
   if (has('calm') && Math.hypot(w.wind.x, w.wind.z) > 5) return { a: 'use', item: 'calm' }
   if (has('decoy') && me.hp < 60 && !w.tanks.some(t => t.alive && t.decoy === botId)) {
     for (let i = 0; i < 12; i++) {
       const a = rng.range(0, Math.PI * 2), r = rng.range(10, DECOY_RANGE - 10)
       const x = me.pos.x + Math.cos(a) * r, z = me.pos.z + Math.sin(a) * r
       if (open(x, z)) return { a: 'use', item: 'decoy', x: Math.round(x), z: Math.round(z) }
+    }
+  }
+  if (has('flare') && (m.crates?.length ?? 0) < crateCap(m.config) && !(m.crates ?? []).some(c => Math.hypot(c.x - me.pos.x, c.z - me.pos.z) < 60)) {
+    // somewhere it can be shot at without the blast reaching home
+    for (let i = 0; i < 12; i++) {
+      const a = rng.range(0, Math.PI * 2), r = rng.range(18, FLARE_RANGE - 6)
+      const x = Math.round(me.pos.x + Math.cos(a) * r), z = Math.round(me.pos.z + Math.sin(a) * r)
+      if (open(x, z) && !(m.crates ?? []).some(c => Math.hypot(c.x - x, c.z - z) < FLARE_CLEAR)) return { a: 'use', item: 'flare', x, z }
     }
   }
   if (has('mine') && nearest(me.pos.x, me.pos.z) < 40 && !(m.mines ?? []).some(k => Math.hypot(k.x - me.pos.x, k.z - me.pos.z) < 3)) return { a: 'use', item: 'mine' }
@@ -158,7 +307,24 @@ export function botGear(m: Match, botId: string, rng: Rng): Extract<Action, { a:
 /** One step of driving for a bot with fuel whose feet are nearly wet: toward the highest ground it can reach. */
 export function botDrive(m: Match, botId: string): Extract<Action, { a: 'drive' }> | null {
   const w = m.world, me = w?.tanks.find(t => t.id === botId)
-  if (!w || !me || !me.alive || me.fuel < FUEL_PER_UNIT * 2) return null
+  // nothing drives out of a bog, so it is not tried
+  if (!w || !me || !me.alive || me.fuel < driveCost(2, me.tracks) || bogged(w, me)) return null
+  const ringed = (x: number, z: number) => (m.charges ?? []).find(c => Math.hypot(c.x - x, c.z - z) < c.r + 1)
+  // only the better bots know to get off a Slow Fuse, so only they keep off one
+  const wary = (m.players.find(k => k.id === botId)?.bot ?? 0) >= 2
+  const fuse = wary ? ringed(me.pos.x, me.pos.z) : undefined
+  if (fuse) {
+    // standing on a Slow Fuse: out of its ring by whichever step it can take that opens the most ground
+    let pick: { dx: number; dz: number; d: number } | null = null
+    for (let i = 0; i < 8; i++) {
+      const dx = Math.cos((i * Math.PI) / 4) * 2, dz = Math.sin((i * Math.PI) / 4) * 2
+      const x = me.pos.x + dx, z = me.pos.z + dz, y = heightAt(w.terrain, x, z), d = Math.hypot(x - fuse.x, z - fuse.z)
+      // only a step the rules will take: the wet, wide tracks, buildings and other tanks all count
+      if (y < (w.water ?? WATER_LEVEL) + 0.5 || !canDrive(w, me, dx, dz)) continue
+      if (d > Math.hypot(me.pos.x - fuse.x, me.pos.z - fuse.z) + 0.5 && (!pick || d > pick.d)) pick = { dx, dz, d }
+    }
+    return pick && { a: 'drive', dx: pick.dx, dz: pick.dz }
+  }
   const wet = me.pos.y <= (w.water ?? WATER_LEVEL) + 2.5
   // somewhere worth driving to: the hill, the prize, or home with the prize
   const base = m.bases?.[botId]
@@ -174,10 +340,10 @@ export function botDrive(m: Match, botId: string): Extract<Action, { a: 'drive' 
     for (let i = 0; i < 8; i++) {
       const dx = Math.cos((i * Math.PI) / 4) * 2, dz = Math.sin((i * Math.PI) / 4) * 2
       const x = me.pos.x + dx, z = me.pos.z + dz, y = heightAt(w.terrain, x, z), d = Math.hypot(x - hill.x, z - hill.z)
-      if (Math.abs(x) > HALF - 4 || Math.abs(z) > HALF - 4 || y < (w.water ?? WATER_LEVEL) + 0.5) continue
-      if (Math.abs(y - me.pos.y) / 2 > MAX_SLOPE_DRIVE * (w.wet ? 0.6 : 1)) continue
-      if ((w.structs ?? []).some(b => inStruct(b, { x, y: b.y, z }, 1))) continue
-      if (w.tanks.some(t => t !== me && t.alive && Math.hypot(t.pos.x - x, t.pos.z - z) < TANK_RADIUS * 2)) continue
+      // only a step the rules will take: the wet, wide tracks, buildings and other tanks all count
+      if (y < (w.water ?? WATER_LEVEL) + 0.5 || !canDrive(w, me, dx, dz)) continue
+      // not onto a Slow Fuse, which it would only have to drive off again
+      if (ringed(x, z)) continue
       if (d < now - 0.5 && (!pick || d < pick.d)) pick = { dx, dz, d }
     }
     return pick && { a: 'drive', dx: pick.dx, dz: pick.dz }
@@ -186,10 +352,10 @@ export function botDrive(m: Match, botId: string): Extract<Action, { a: 'drive' 
   for (let i = 0; i < 8; i++) {
     const dx = Math.cos((i * Math.PI) / 4) * 2, dz = Math.sin((i * Math.PI) / 4) * 2
     const x = me.pos.x + dx, z = me.pos.z + dz
-    if (Math.abs(x) > HALF - 4 || Math.abs(z) > HALF - 4) continue
+    if (!canDrive(w, me, dx, dz)) continue
+    // not up into a Slow Fuse's ring, which the next step would only drive it out of again
+    if (wary && ringed(x, z)) continue
     const y = heightAt(w.terrain, x, z)
-    if (Math.abs(y - me.pos.y) / 2 > MAX_SLOPE_DRIVE) continue
-    if (w.tanks.some(t => t !== me && t.alive && Math.hypot(t.pos.x - x, t.pos.z - z) < TANK_RADIUS * 2)) continue
     if (y > me.pos.y + 0.05 && (!best || y > best.y)) best = { dx, dz, y }
   }
   return best && { a: 'drive', dx: best.dx, dz: best.dz }
@@ -202,7 +368,10 @@ export function botShop(m: Match, botId: string): (WeaponId | ItemId | UpgradeId
   let money = p.money
   const list: (WeaponId | ItemId | UpgradeId)[] = []
   const levels = { ...p.upgrades }
+  const banned: readonly string[] = rulesOf(m.config).banned
   const buy = (id: WeaponId | ItemId | UpgradeId) => {
+    // the shop would not sell it, and the money is for something it will
+    if (banned.includes(id)) return false
     const up = id in UPGRADES ? UPGRADES[id as UpgradeId] : null
     if (up && (levels[up.id] ?? 0) >= up.prices.length) return false
     const price = priced(m.config, up ? up.prices[levels[up.id] ?? 0] : id in WEAPONS ? WEAPONS[id as WeaponId].price : ITEMS[id as ItemId].price)
@@ -220,12 +389,21 @@ export function botShop(m: Match, botId: string): (WeaponId | ItemId | UpgradeId
   // one upgrade a round when there is money to spare: each bot favours a different one
   if (p.bot >= 2 && money > 1800) {
     // tracks are for the modes with driving in them, and a capacitor for those who carry a shield
-    const useful = UPGRADE_IDS.filter(id => (id !== 'loader' || !(m.config.rules?.banned ?? []).includes('heavy')) && (id !== 'tracks' || m.config.mode === 'hill' || m.config.mode === 'flag') && (levels[id] ?? 0) < UPGRADES[id].prices.length)
+    // a mine detector is no use to a bot, which is told nothing of mines it did not lay
+    const useful = UPGRADE_IDS.filter(id => id !== 'detector' && (id !== 'loader' || !(m.config.rules?.banned ?? []).includes('heavy')) && (id !== 'tracks' || m.config.mode === 'hill' || m.config.mode === 'flag') && (levels[id] ?? 0) < UPGRADES[id].prices.length)
     if (useful.length) buy(useful[(m.round + botId.charCodeAt(botId.length - 1)) % useful.length])
   }
   // a little fuel now and then, for getting clear of the rising sea
   if (p.bot >= 2 && money > 1200 && (p.items.fuel ?? 0) === 0 && quirk % 2 === 0) buy('fuel')
   if (p.bot >= 2 && money > 1500) buy((['mine', 'decoy', 'calm', 'teleport'] as const)[quirk])
+  // and one of the newer pieces, turn about: a flare only where crates fall, a discharger only where smoke is allowed
+  if (p.bot >= 2 && money > 1500) {
+    const extra = (['cell', 'discharger', 'flare'] as const)[(m.round + botId.charCodeAt(botId.length - 1)) % 3]
+    const barred = (extra === 'flare' && crateCap(m.config) === 0) || (extra === 'discharger' && rulesOf(m.config).banned.includes('smoke'))
+    if (!barred && (p.items[extra] ?? 0) === 0) buy(extra)
+  }
+  // whoever is last on the table is the likeliest to be knocked out, and insures against it
+  if (p.bot >= 2 && money > 900 && (p.items.insurance ?? 0) === 0 && m.players.length > 1 && m.players.every(k => k === p || k.score >= p.score) && m.players.some(k => k.score > p.score)) buy('insurance')
   if (p.bot === 3 && money > 2600 && (p.items.teleport ?? 0) === 0) buy('teleport')
   // something to hide behind, every other round or so
   if (p.bot >= 2 && money > 1500 && quirk % 2 === 1) {
@@ -234,7 +412,21 @@ export function botShop(m: Match, botId: string): (WeaponId | ItemId | UpgradeId
   }
   // and mud for a wall, in the rounds between
   if (p.bot >= 2 && money > 1200 && quirk % 2 === 0 && p.ammo.mud === 0) buy('mud')
-  const wish: WeaponId[] = ['sunfall', 'heavy', 'quake', 'scatter', 'skipper', 'airburst', 'roller', 'seeker', 'burrower', 'mole', 'lance', 'trident', 'napalm', 'ember', 'heavy']
+  // and one of the shells that are for a purpose, each bot leaning to a different one; mines only where there is ground
+  // everyone must come to, and bogs there or where an enemy's tank comes with fuel to drive on. A Patch Round is for
+  // an ally or for itself, so it is for any match
+  if (p.bot >= 2 && money > 1300) {
+    const scoring = m.config.mode === 'hill' || m.config.mode === 'flag'
+    const side = (k: Player) => (m.config.teams ? k.team : k.id)
+    const drivers = m.players.some(k => side(k) !== side(p) && (BODIES[k.body] ?? BODIES[0]).fuel > 0)
+    const tricks: WeaponId[] = ['slowfuse', 'shunt', 'sapper', 'patch', ...(scoring ? (['minelayer'] as const) : []), ...(scoring || drivers ? (['mire'] as const) : [])]
+    const pick = tricks[(m.round + botId.charCodeAt(botId.length - 1)) % tricks.length]
+    if (p.ammo[pick] === 0) buy(pick)
+  }
+  // the wish list below is gone through from a different place each round and buys every cheap thing on the way, so
+  // the money is all but never there when it comes to a Breaker: a bot with plenty buys one first, every third round
+  if (p.bot >= 2 && money > 2200 && p.ammo.breaker === 0 && (m.round + botId.charCodeAt(botId.length - 1)) % 3 === 0) buy('breaker')
+  const wish: WeaponId[] = ['sunfall', 'heavy', 'quake', 'scatter', 'skipper', 'airburst', 'roller', 'seeker', 'burrower', 'mole', 'lance', 'trident', 'napalm', 'ember', 'heavy', 'breaker', 'piercer', 'dropshot', 'furrow']
   const offset = (m.round + botId.length + botId.charCodeAt(botId.length - 1)) % wish.length
   for (let i = 0; i < wish.length; i++) {
     const id = wish[(i + offset) % wish.length]

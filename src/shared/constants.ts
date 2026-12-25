@@ -17,6 +17,8 @@ export const TANK_RADIUS = 2.5
 export const FALL_FREE = 3
 export const FALL_DMG_PER_UNIT = 3
 export const FUEL_PER_UNIT = 1
+/** how far one press of a drive key or button takes a tank */
+export const DRIVE_STEP = 2
 export const MAX_SLOPE_DRIVE = 1.2
 
 export const START_MONEY = 1500
@@ -73,12 +75,17 @@ export const MINE_DAMAGE = 45
 export const DECOY_HP = 40
 /** a decoy has to be set up this close to its owner */
 export const DECOY_RANGE = 40
+/** a Supply Flare has to be thrown this close to the tank that throws it, and no nearer than `FLARE_CLEAR` to a crate already lying there */
+export const FLARE_RANGE = 40
+export const FLARE_CLEAR = 4
 
 /** the turn length for a player who has let the clock run out twice running */
 /** how hard a magnet pulls a shell right beside it, and how many times round the table fields last */
 export const MAGNET_PULL = 70
 export const MAGNET_ROUNDS = 3
 export const SMOKE_ROUNDS = 2
+/** how many times round the table a Mire's bog holds whoever stands in it */
+export const BOG_ROUNDS = 2
 export const MOLE_REACH = 20
 export const MOLE_SPEED = 16
 /** lightning in a storm: how often (in turns), how hard, how wide */
