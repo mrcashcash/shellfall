@@ -101,10 +101,10 @@ export interface VoteBar {
   leader: MapId | null
 }
 
-/** The votes as the results show them. Null when there is nothing to vote on: a level, or nobody else to agree with. */
+/** The votes as the results show them. Null when there is nothing to vote on: a level, a club match, or nobody else to agree with. */
 export function voteBar(v: Pick<MatchView, 'players' | 'config' | 'votes'>, you: string): VoteBar | null {
   const votes = v.votes
-  if (!votes || votes.of < 2 || v.config.campaign != null) return null
+  if (!votes || votes.of < 2 || v.config.campaign != null || v.config.clubMatch) return null
   const any = MAPS.some(id => (votes.maps[id] ?? 0) > 0)
   return {
     canVote: v.players.some(p => p.id === you && !p.bot && p.connected !== false),
@@ -112,6 +112,25 @@ export function voteBar(v: Pick<MatchView, 'players' | 'config' | 'votes'>, you:
     count: { n: votes.again, of: votes.of },
     maps: votes.open ? MAPS.map(id => ({ id, votes: votes.maps[id] ?? 0, mine: votes.mine?.map === id })) : null,
     leader: votes.open && any ? leadingMap(votes.maps, v.config.map) : null,
+  }
+}
+
+/** What the results of an open game show in place of the votes: one button for the next game at the same table. */
+export interface TableBar {
+  /** only the people who played, and are still here, may stay */
+  canVote: boolean
+  /** whether `you` have said they are staying */
+  staying: boolean
+  count: { n: number; of: number }
+}
+
+/** Null anywhere but an open game. Nobody hosts one and its map is not chosen, so staying is all there is to say, even alone. */
+export function sameTable(v: Pick<MatchView, 'players' | 'config' | 'votes'>, you: string): TableBar | null {
+  if (!v.config.queue || !v.votes) return null
+  return {
+    canVote: v.players.some(p => p.id === you && !p.bot && p.connected !== false),
+    staying: !!v.votes.mine?.again,
+    count: { n: v.votes.again, of: v.votes.of },
   }
 }
 

@@ -144,7 +144,7 @@ export class AccountBook {
   }
 
   /** When someone's mute ends, or 0 if they may chat. */
-  private mutedUntil(id: string, now: number): number {
+  mutedUntil(id: string, now: number): number {
     const m = this.muted.get(id)
     if (!m) return 0
     if (m.until <= now) { this.muted.delete(id); this.store.delete(`m:${id}`); return 0 }

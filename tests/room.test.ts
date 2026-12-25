@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { SYSTEM, apply, createMatch, currentPlayerId } from '../src/shared/match'
-import { CHECK_MS, FULL_WAIT, MIN_WAIT } from '../src/shared/queue'
+import { CHECK_MS, FILL_WAIT, FULL_WAIT, MIN_WAIT, SEAT_GRACE } from '../src/shared/queue'
 import type { ClientMsg, ServerMsg } from '../src/shared/protocol'
-import { EMPTY_ROOM_MS, RoomCore, publicName, type Listing, type Saved } from '../src/server/core'
+import { EMPTY_ROOM_MS, RELIST_MS, RoomCore, buildMatchReplay, publicName, type Listing, type Saved } from '../src/server/core'
+import { runMatchReplay } from '../src/shared/replay'
 
 let sent: { to: string; msg: ServerMsg }[]
 let alarm: number | null
@@ -446,9 +447,9 @@ describe('an open game', () => {
     runTo(now + MIN_WAIT)
     expect(listed.at(-1)).toBeNull()
   })
-  it('is off the list once every seat is taken', () => {
+  it('is no longer listed as a table with a seat once every seat is taken: only to be watched', () => {
     table('duel', 'Ann', 'Bob')
-    expect(listed.at(-1)).toBeNull()
+    expect(listed.at(-1)).toMatchObject({ players: 2, seats: 2, watch: true })
   })
   it('is still cleaned up when everyone has gone', () => {
     table('duel', 'Ann', 'Bob')
@@ -465,5 +466,171 @@ describe('an open game', () => {
     expect(saved!.rec?.setup.phase).toBe('lobby')
     expect(saved!.rec?.setup.check?.here).toEqual(['a', 'b'])
     expect(saved!.rec?.steps).toHaveLength(1)
+  })
+  it('wakes to give up the seat of someone whose connection went', () => {
+    table('skirmish', 'Ann', 'Bob')
+    core.close('b', now)
+    expect(core.match.players.map(p => p.connected)).toEqual([true, false])
+    expect(alarm).toBe(now + SEAT_GRACE)
+    runTo(now + SEAT_GRACE)
+    expect(core.match.players.map(p => p.id)).toEqual(['a'])
+    expect(last('state', '*')!.view.players).toHaveLength(1)
+    expect(listed.at(-1)).toMatchObject({ players: 1 })
+  })
+  it('wakes for a held seat before a countdown that ends later, and still for the countdown after it', () => {
+    table('skirmish', 'Ann', 'Bob', 'Cy')
+    const starts = now + MIN_WAIT
+    core.close('c', now)
+    expect(alarm).toBe(now + SEAT_GRACE)
+    runTo(now + SEAT_GRACE)
+    expect(core.match.players).toHaveLength(2)
+    expect(alarm).toBe(starts)
+  })
+  it('forgets the held seat when its player is back in time', () => {
+    table('skirmish', 'Ann', 'Bob')
+    const dropped = now
+    core.close('b', now)
+    now += 5000
+    core.hello('b', 'Bob', now)
+    expect(core.match.players.map(p => p.connected)).toEqual([true, true])
+    const starts = now + MIN_WAIT
+    expect(alarm).toBe(starts)
+    runTo(dropped + SEAT_GRACE)
+    expect(core.match.players).toHaveLength(2)
+    expect(alarm).toBe(starts)
+  })
+  it('gives up the seats of a table everyone dropped from, and is still cleaned up after', () => {
+    table('duel', 'Ann', 'Bob')
+    const t = now
+    core.close('a', now); core.close('b', now)
+    expect(alarm).toBe(t + SEAT_GRACE)
+    runTo(t + SEAT_GRACE)
+    expect(core.match.players).toHaveLength(0)
+    expect(alarm).toBe(t + EMPTY_ROOM_MS)
+    runTo(t + EMPTY_ROOM_MS)
+    expect(saved).toBeNull()
+  })
+  it('wakes for a held seat during the roll-call, and begins when the rest had answered', () => {
+    table('skirmish', 'Ann', 'Bob', 'Cy')
+    runTo(now + MIN_WAIT - 10_000)
+    core.close('c', now)
+    const gone = now + SEAT_GRACE
+    runTo(now + 10_000)
+    say('a', { t: 'act', action: { a: 'here' } })
+    say('b', { t: 'act', action: { a: 'here' } })
+    expect(core.match.phase).toBe('lobby')
+    expect(alarm).toBe(gone)
+    runTo(gone)
+    expect(core.match.phase).toBe('playing')
+    expect(core.match.players.map(p => p.id)).toEqual(['a', 'b'])
+    expect(alarm).not.toBeNull()
+  })
+  it('says when bots may be asked for, and begins against them with a record and a clock', () => {
+    table('battle', 'Ann')
+    const t = now
+    expect(last('welcome', 'a')!.view.fillAt).toBe(t + FILL_WAIT)
+    now = t + FILL_WAIT - 1
+    say('a', { t: 'act', action: { a: 'fill' } })
+    expect(core.match.phase).toBe('lobby')
+    now = t + FILL_WAIT
+    say('a', { t: 'act', action: { a: 'fill' } })
+    expect(core.match.phase).toBe('playing')
+    expect(core.match.players.map(p => p.bot)).toEqual([0, 2, 2])
+    expect(alarm).not.toBeNull()
+    expect(saved!.rec?.setup.phase).toBe('lobby')
+    expect(saved!.rec?.steps.map(s => s[1])).toEqual([{ a: 'fill' }])
+    // nobody can sit at it now, but it can be watched
+    expect(listed.at(-1)).toMatchObject({ watch: true })
+  })
+})
+
+describe('an open game that can be watched', () => {
+  let listed: (Listing | null)[]
+  function table(id: string, ...names: string[]) {
+    const match = createMatch('ABCDE', 42)
+    apply(match, SYSTEM, { a: 'queue', id }, now)
+    listed = []
+    core = new RoomCore({ ...transport, list: l => { listed.push(l) } }, { match, emptySince: now })
+    for (const n of names) core.hello(n[0].toLowerCase(), n, now)
+  }
+  it('is listed to watch once it is full, and all through the match, and not when the match is over', () => {
+    table('duel', 'Ann')
+    expect(listed.at(-1)).toMatchObject({ queue: 'duel', players: 1, seats: 2 })
+    expect(listed.at(-1)!.watch).toBeUndefined()
+    core.hello('b', 'Bob', now)
+    expect(listed.at(-1)).toMatchObject({ code: 'ABCDE', queue: 'duel', players: 2, seats: 2, watch: true })
+    runTo(now + FULL_WAIT)
+    expect(listed.at(-1)).toMatchObject({ watch: true })
+    say('a', { t: 'act', action: { a: 'here' } })
+    say('b', { t: 'act', action: { a: 'here' } })
+    expect(core.match.phase).toBe('playing')
+    expect(listed.at(-1)).toMatchObject({ queue: 'duel', players: 2, seats: 2, watch: true })
+    core.match.phase = 'over'
+    core.alarm(now)
+    expect(listed.at(-1)).toBeNull()
+  })
+  it('is not listed to watch while it asks who is there with seats to spare', () => {
+    table('skirmish', 'Ann', 'Bob')
+    runTo(now + MIN_WAIT)
+    expect(core.match.check).toBeDefined()
+    expect(listed.at(-1)).toBeNull()
+  })
+  it('lets a visitor into a full lobby to watch, and carries them into the match', () => {
+    table('duel', 'Ann', 'Bob')
+    sent = []
+    core.hello('w', 'Wes', now)
+    expect(core.match.players.map(p => p.id)).toEqual(['a', 'b'])
+    expect(last('welcome', 'w')!.view.phase).toBe('lobby')
+    expect(sent.some(s => s.msg.t === 'error')).toBe(false)
+    // a watcher has no say in the roll-call, and is not waited for
+    runTo(now + FULL_WAIT)
+    say('w', { t: 'act', action: { a: 'here' } })
+    expect(core.match.check!.here).toEqual([])
+    say('a', { t: 'act', action: { a: 'here' } })
+    say('b', { t: 'act', action: { a: 'here' } })
+    expect(core.match.phase).toBe('playing')
+    expect(last('state', '*')!.view.phase).toBe('playing')
+    expect(core.match.players.map(p => p.id)).toEqual(['a', 'b'])
+  })
+  it('tells the list again now and then through a long match, so the entry does not go stale there', () => {
+    table('duel', 'Ann', 'Bob')
+    runTo(now + FULL_WAIT)
+    say('a', { t: 'act', action: { a: 'here' } })
+    say('b', { t: 'act', action: { a: 'here' } })
+    // it was last told when it filled; nothing the list shows has changed since
+    const told = listed.length, filled = now - FULL_WAIT
+    now = filled + RELIST_MS - 1
+    say('a', { t: 'act', action: { a: 'here' } })
+    expect(listed).toHaveLength(told)
+    now += 1
+    say('a', { t: 'act', action: { a: 'here' } })
+    expect(listed).toHaveLength(told + 1)
+    expect(listed.at(-1)).toMatchObject({ watch: true })
+    say('a', { t: 'act', action: { a: 'here' } })
+    expect(listed).toHaveLength(told + 1)
+  })
+  it('lets in to watch, without a seat, a visitor the table is not for', () => {
+    table('rookie', 'Ann')
+    sent = []
+    core.hello('w', 'Wes', now, undefined, undefined, true)
+    expect(core.match.players.map(p => p.id)).toEqual(['a'])
+    expect(last('welcome', 'w')!.view.players).toHaveLength(1)
+    // someone already seated keeps the seat, whatever is said of them later
+    core.hello('a', 'Ann', now, undefined, undefined, true)
+    expect(core.match.players.map(p => [p.id, p.connected])).toEqual([['a', true]])
+  })
+  it('takes from the books the points of those seated who have a rank', () => {
+    table('pairs', 'Ann', 'Bob', 'Cy', 'Di')
+    core.rank({ a: { placed: true, points: 900 }, b: { placed: false, points: 0 }, zz: { placed: true, points: 5 } }, now)
+    expect(core.match.rank).toEqual({ a: 900 })
+    runTo(now + FULL_WAIT)
+    for (const id of ['a', 'b', 'c', 'd']) say(id, { t: 'act', action: { a: 'here' } })
+    expect(core.match.phase).toBe('playing')
+    expect(saved!.rec?.setup.rank).toEqual({ a: 900 })
+    // kept to be watched, the ranks go by stand-in ids, and the sides come out as they were played
+    const replay = buildMatchReplay(saved!.rec!, core.match)
+    expect(replay.setup.rank).toEqual({ p1: 900 })
+    const run = runMatchReplay(replay, replay.steps.length)
+    expect(run.ok && run.match.players.map(p => p.team)).toEqual(core.match.players.map(p => p.team))
   })
 })

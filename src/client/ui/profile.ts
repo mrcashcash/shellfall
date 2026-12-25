@@ -6,14 +6,14 @@ import { MAX_LEVEL, levelShare } from '../../shared/level'
 import { deltaText, historyRows, whenText, type StoredMatch } from '../../shared/history'
 import { account } from '../account'
 import { h } from '../dom'
-import { has, nm, t, td } from '../i18n'
+import { has, nm, serverText, t, td } from '../i18n'
 import { LOOKS, type LookKind, lookName, lookRule, readCounters, unlocked } from '../looks'
 import { auth } from '../net'
 import { medalsWon } from '../progress'
 import { art } from './art'
 import type { ProfileRank } from '../../shared/rated'
 import { missionsBlock, rankBlock, shootingBlock, type ShootingView } from './standing'
-import type { MyClub } from '../clubs'
+import { cleanInvites, clubs, type ClubInvite, type MyClub } from '../clubs'
 import { clubScreen, type ClubView } from './club'
 import { clubTag } from './rankBadge'
 import './profile.css'
@@ -34,6 +34,8 @@ export interface Me {
   missions?: MissionView
   /** the club they are in, when they are in one */
   club?: MyClub
+  /** clubs that have invited them and still wait for an answer */
+  clubInvites?: ClubInvite[]
 }
 
 interface Friends { account: boolean; friends: { id: string; name: string; /** the room they are waiting in, when it can be joined */ room?: string }[]; asked: { id: string; name: string }[]; asking: { id: string; name: string }[]; canAdd: string[] }
@@ -110,8 +112,8 @@ export function profileScreen(act: { back(): void; invite(): void }): HTMLElemen
     drawMet()
     void ask()
     // the club screen takes this page's place, and coming back draws the page afresh: the club may have changed meanwhile
-    const openClub = (view: ClubView): void => {
-      const club = clubScreen(view, me.club?.id ?? null, { back: () => club.replaceWith(profileScreen(act)) })
+    const openClub = (view: ClubView, mine: string | null = me.club?.id ?? null): void => {
+      const club = clubScreen(view, mine, { back: () => club.replaceWith(profileScreen(act)) })
       root.replaceWith(club)
     }
     body.replaceChildren(
@@ -122,6 +124,7 @@ export function profileScreen(act: { back(): void; invite(): void }): HTMLElemen
       me.standing ? rankBlock(me.standing, me.rank, me.peak ?? 0) : h('p', { class: 'note' }, t('rank.placement.why', { n: 5 })),
       h('h2', null, td('club.title')),
       clubBlock(me.club, openClub),
+      ...[clubInvites(cleanInvites(me.clubInvites), !!me.club, openClub)].filter(el => !!el),
       ...(me.missions ? [h('h2', null, td('mission.title')), missionsBlock(me.missions), h('p', { class: 'note' }, td('mission.note'))] : []),
       h('h2', null, t('shoot.title')),
       me.shooting ? shootingBlock(me.shooting) : h('p', { class: 'note' }, t('shoot.none')),
@@ -153,6 +156,33 @@ function clubBlock(club: MyClub | undefined, open: (view: ClubView) => void): HT
   return h('div', { class: 'club-line' },
     clubTag(String(club.tag), club.colour), h('bdi', null, nm(String(club.name))), h('small', null, td(`club.role.${club.role}`)),
     h('button', { type: 'button', class: 'primary', onclick: () => open({ at: 'club', id: club.id }) }, td('club.open')))
+}
+
+/**
+ * The clubs that have invited this player, each to join or to turn down. Joining opens the club as their own; someone
+ * already in a club can only decline, and is told why. Nothing is drawn when nobody has invited them.
+ */
+function clubInvites(invites: ClubInvite[], inClub: boolean, open: (view: ClubView, mine: string | null) => void): HTMLElement | null {
+  if (!invites.length) return null
+  const said = h('p', { class: 'note problem', role: 'alert' })
+  const fail = (error: string): void => { said.textContent = error === 'unreachable' || error === 'refused' ? td(`club.err.${error}`) : serverText(error) }
+  const row = (c: ClubInvite): HTMLElement => {
+    /** one press at a time on a row: the buttons come back only if it did not work */
+    const press = async (what: Promise<{ error: string } | object>, then: () => void): Promise<void> => {
+      for (const b of li.querySelectorAll('button')) b.disabled = true
+      said.textContent = ''
+      const got = await what
+      if ('error' in got) { for (const b of li.querySelectorAll('button')) b.disabled = false; fail(got.error); return }
+      then()
+    }
+    const li: HTMLElement = h('li', null, clubTag(c.tag, c.colour), h('bdi', null, nm(c.name)),
+      !inClub && h('button', { type: 'button', class: 'primary', 'aria-label': td('club.invited.join.label', { name: nm(c.name) }), onclick: () => void press(clubs.join(c.id), () => open({ at: 'club', id: c.id }, c.id)) }, td('club.join')),
+      h('button', { type: 'button', class: 'quiet', 'aria-label': td('club.invited.decline.label', { name: nm(c.name) }), onclick: () => void press(clubs.refuse(c.id), () => li.remove()) }, td('club.decline')))
+    return li
+  }
+  return h('div', { class: 'club-invited' },
+    h('p', { class: 'note' }, td(inClub ? 'club.invited.inClub' : 'club.invited')),
+    h('ul', null, invites.map(row)), said)
 }
 
 /** The last matches this player finished: how each went, on what, against whom, and how long ago. */

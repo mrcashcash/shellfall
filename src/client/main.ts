@@ -1,7 +1,10 @@
 import { buzz } from './haptics'
 import { justWon } from './ui/results'
 import { privacyScreen } from './ui/privacy'
-import { profileScreen } from './ui/profile'
+import { medalGrid, profileScreen } from './ui/profile'
+import { keysHelp } from './ui/controls'
+import { waitBar, waitOf, type Panel, type Wait } from './ui/waitBar'
+import './ui/waitBar.css'
 import { MEDALS, earned } from '../shared/achievements'
 import type { Action } from '../shared/match'
 import { levelActions, stars } from '../shared/campaign'
@@ -131,6 +134,38 @@ function openPrivacy(): void {
   editorEl = privacyScreen({ back: closePanel, tables: openTables })
   screen.replaceChildren(editorEl)
 }
+/**
+ * Waiting anywhere: a panel opened over an open game's lobby. The room is not left, so the seat is kept,
+ * and a small bar stays on screen with the way back to the table.
+ */
+let over = false, barEl: HTMLElement | null = null
+function shutOver(): void {
+  over = false
+  barEl = null
+  screen.classList.remove('waiting')
+}
+function openOver(what: Panel): void {
+  const back = (): void => { shutOver(); render() }
+  const side = (title: string, cls: string, ...body: HTMLElement[]) => h('aside', { class: `side ${cls}`, 'aria-label': title },
+    h('header', { class: 'side-head' }, h('h1', null, title), h('button', { type: 'button', class: 'quiet', onclick: back }, t('editor.back'))), ...body)
+  over = true
+  barEl = null
+  screen.classList.add('waiting')
+  screen.replaceChildren(
+    // inviting someone is sending them the room's link, which the table offers: making a new room here would give the seat up
+    what === 'profile' ? profileScreen({ back, invite: back })
+    : what === 'tables' ? tablesScreen({ back })
+    : what === 'medals' ? side(t('home.medals.title'), 'medals', medalGrid(medalsWon()))
+    : side(t('home.how.title'), 'how-to', ...[1, 2, 3].map(n => h('p', null, td(`wait.how.${n}`))), h('h2', null, t('help.title')), keysHelp(), h('p', { class: 'note' }, t('help.note'))))
+  render()
+}
+/** Puts the bar on screen, in place of the one drawn for the state before. */
+function drawBar(w: Wait): void {
+  const next = waitBar(w, { here: () => link?.act({ a: 'here' }), back: () => { shutOver(); render() }, ring: () => audio.ready() })
+  if (barEl?.isConnected) barEl.replaceWith(next)
+  else screen.append(next)
+  barEl = next
+}
 function closePanel(): void {
   editorEl = null
   if (location.pathname !== '/') history.pushState(null, '', '/')
@@ -238,6 +273,9 @@ function enter(code: string, name: string): void {
 
 function leave(): void {
   game.skip() // a shot still playing would hold up the next room's messages
+  // at an open game's table the seat is given up at once: a socket that only closes is taken for a dropped connection, and its seat kept a while
+  const at = store.view
+  if (at?.phase === 'lobby' && at.config.queue && store.me()) link?.act({ a: 'leave', id: store.you })
   link?.close()
   link = null
   game.setLink(null)
@@ -294,10 +332,14 @@ function render(): void {
   if (replayCode) return
   const v = store.view
   const inMatch = !!v && (v.phase === 'playing' || v.phase === 'resolving')
+  // a panel open over an open game's lobby closes by itself when the match begins, the seat is lost or the room is left
+  const wait = over ? waitOf(v, store.you) : null
+  if (over && !wait) shutOver()
   hud.el.hidden = !inMatch
   // from the first round to the last, shop included, the screen stays on
   keepAwake(!!v && v.phase !== 'lobby' && v.phase !== 'over')
-  chat.el.hidden = !v
+  // the chat button would sit on top of a panel opened over the room
+  chat.el.hidden = !v || over
   chat.setTeams(!!v?.config.teams && store.me()?.team !== undefined)
   document.body.dataset.phase = v?.phase ?? 'home'
   if (!inMatch) document.title = 'Shellfall'
@@ -356,10 +398,12 @@ function render(): void {
   if (v.phase === 'lobby' && mine && lookSent) localStorage.setItem('shellfall.look', JSON.stringify({ color: mine.color, body: mine.body, paint: mine.paint ?? 0, top: mine.top ?? 0, gear: mine.gear ?? 0 }))
   if (inMatch) { screen.replaceChildren(); hud.update(); return }
   if (!link) return
+  // elsewhere with a seat kept: the panel stays as it is, and only the bar follows the table
+  if (wait) { drawBar(wait); return }
   // keep the keyboard where it was when a panel is redrawn
   const focus = document.activeElement instanceof HTMLElement ? [...screen.querySelectorAll('button,select,input')].indexOf(document.activeElement) : -1
   const scroll = screen.firstElementChild?.scrollTop ?? 0
-  screen.replaceChildren(v.phase === 'lobby' ? lobbyScreen(link, leave) : v.phase === 'shop' ? shopScreen(link) : overScreen(link, leave, level => void campaign('', level)))
+  screen.replaceChildren(v.phase === 'lobby' ? lobbyScreen(link, leave, openOver, () => enter(v.code, localStorage.getItem('shellfall.name') || t('name.default'))) :v.phase === 'shop' ? shopScreen(link) : overScreen(link, leave, level => void campaign('', level)))
   if (screen.firstElementChild) screen.firstElementChild.scrollTop = scroll
   if (focus >= 0) (screen.querySelectorAll('button,select,input')[focus] as HTMLElement | undefined)?.focus()
 }

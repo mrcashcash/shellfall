@@ -111,7 +111,7 @@ const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinit
  */
 function plain(a: Action): Action | null | 'no' {
   switch (a.a) {
-    case 'start': case 'ready': case 'timeout': case 'resolved': case 'here': return { a: a.a }
+    case 'start': case 'ready': case 'timeout': case 'resolved': case 'here': case 'fill': return { a: a.a }
     case 'aim': case 'fire': {
       const { heading, elevation, power, weapon } = a.aim
       return num(heading) && num(elevation) && num(power) && typeof weapon === 'string' ? { a: a.a, aim: { heading, elevation, power, weapon } } : 'no'

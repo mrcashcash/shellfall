@@ -73,6 +73,11 @@
 .over .votes .maps b { position: absolute; top: -4px; inset-inline-end: -2px; min-width: 18px; padding: 0 4px; border-radius: 999px; font-size: 11px; line-height: 18px; text-align: center; background: var(--amber); color: var(--ink); }
 .over .votes button.on { box-shadow: inset 0 0 0 2px var(--amber); background: rgba(255, 200, 87, 0.14); }
 .over .votes .want button.on, .over .votes .maps .on span { color: var(--amber); font-weight: 700; }
+/* an open game: one button for the next game at the same table, how many are staying, and the way out */
+.over .votes.table > button { flex: 1 1 190px; min-height: 40px; padding: 6px 12px; }
+.over .votes.table > button.on { color: var(--amber); font-weight: 700; }
+.over .votes.table > .note { flex: 1 1 110px; min-width: 0; margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.over .votes.table > button.quiet { flex: 0 0 auto; min-height: 34px; font-size: 13px; }
 /* someone watching sees the tallies as they are, not as greyed-out buttons */
 .over .votes .maps button:disabled { opacity: 0.85; cursor: default; }
 @media (max-width: 700px) { .over > .votes { padding: 6px 12px; } }

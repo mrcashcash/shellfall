@@ -32,6 +32,8 @@ export class Accounts extends DurableObject<Env> {
   logout(session: unknown): Promise<void> { return this.book.logout(session) }
   async me(session: unknown): Promise<AccountView | null> { const a = await this.book.who(session, Date.now()); return a ? view(a) : null }
   admit(session: unknown, guestId: string): Promise<Admit> { return this.book.admit(session, guestId, Date.now()) }
+  /** when this player's mute ends, or 0 if they may chat */
+  mutedUntil(id: string): number { return this.book.mutedUntil(id, Date.now()) }
   identify(session: unknown, guestId: string): Promise<string> { return this.book.identify(session, guestId, Date.now()) }
   saveProgress(session: unknown, data: unknown): Promise<Done> { return this.book.saveProgress(session, data, Date.now()) }
   changePassword(session: unknown, old: unknown, next: unknown): Promise<Done> { return this.book.changePassword(session, old, next, Date.now()) }

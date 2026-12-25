@@ -90,6 +90,19 @@
 .lobby .seats .rank-slot:empty { display: none; }
 .lobby .seats .rank-slot .rank-badge { width: 17px; height: 20px; }
 .lobby .seats .meta { margin: 0; font-size: 12px; opacity: 0.65; text-align: start; }
+/* an open game: a seat whose player has dropped is held a moment, shown dimmed */
+.lobby .seats li.away { opacity: 0.5; }
+.lobby .seats li.away .face { filter: grayscale(1); }
+/* an open game in teams: the two sides one under the other, each under its name and how many it has */
+.lobby .sides { display: flex; flex-direction: column; gap: 10px; }
+.lobby .sides h3 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 5px; font-size: 13px; }
+.lobby .sides h3 .side { margin: 0; }
+.lobby .sides h3 small { font-weight: 400; opacity: 0.7; }
+.lobby .sides-note { margin: -8px 0 0; font-size: 12.5px; }
+/* an open game nobody else has come to: the question, and the button that begins it against bots */
+.lobby > footer .open-wait { display: flex; flex-direction: column; gap: 8px; }
+.lobby > footer .fill { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 10px; }
+.lobby > footer .fill button { min-height: 36px; padding: 4px 12px; font-size: 14px; }
 /* how even the match looks, for the host: quiet words behind a coloured light */
 .lobby .fair-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; margin-top: -8px; padding-inline: 4px; }
 .lobby .fair { display: flex; align-items: center; gap: 7px; min-width: 0; margin: 0; font-size: 12.5px; color: var(--soft, rgba(243, 234, 216, 0.72)); }

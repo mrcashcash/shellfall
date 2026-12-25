@@ -1,9 +1,11 @@
+import { whenText } from '../../shared/history'
 import { PALETTE } from '../../shared/match'
-import { CLUB_MAX, NAME_MAX, TAG_MAX, cleanTag, clubs, errorOf, formProblem, mayRemove, type ClubFull, type ClubJoin, type ClubMember, type ClubMine, type ClubRow } from '../clubs'
+import { BOARD_EVERY_MS, CLUB_MAX, INVITES_MAX, NAME_MAX, POST_MAX, TAG_MAX, WAR_SIZES, bestOf, cleanChallenges, cleanPosts, cleanRecent, cleanTag, cleanWars, clubs, errorOf, formProblem, goalOf, invitable, mayRemove, mayUnpost, myFriends, postFits, recordOf, warAt, type ClubChallenge, type ClubChallenges, type ClubFull, type ClubJoin, type ClubMember, type ClubMine, type ClubPost, type ClubRole, type ClubRow, type Person } from '../clubs'
 import { css, h } from '../dom'
-import { nm, serverText, td } from '../i18n'
+import { has, lang, nm, serverText, td } from '../i18n'
 import { myId } from '../net'
 import { confirmBox } from './dialog'
+import { fetchMe } from './profile'
 import { clubTag } from './rankBadge'
 import './club.css'
 
@@ -44,6 +46,8 @@ function swatches(now: number, pick: (colour: number) => void): HTMLElement {
  */
 export function clubScreen(start: ClubView, mine: string | null, act: { back(): void }): HTMLElement {
   let my = mine, me = '', turn = 0
+  /** my friends and the people I played with, asked for once: the invite list is drawn from them on every redraw */
+  let known: { friends: Person[]; met: unknown } | null = null
   const title = h('h1', null, td('club.title'))
   const body = h('div', { class: 'profile-body', role: 'status' })
   const tabs = h('div', { class: 'tools' })
@@ -128,17 +132,18 @@ export function clubScreen(start: ClubView, mine: string | null, act: { back(): 
   }
 
   /** One press on a club's page: do it, say what went wrong if anything did, and draw the page again as it now stands. */
-  async function press(id: string, what: Promise<unknown>): Promise<void> {
+  async function press(id: string, what: Promise<unknown>, good = ''): Promise<void> {
     const bad = errorOf(await what)
     await show(id)
-    say(bad ? why(bad) : '', !!bad)
+    say(bad ? why(bad) : good, !!bad)
   }
 
   async function show(id: string): Promise<void> {
     const asked = ++turn
     body.replaceChildren(h('p', { class: 'note' }, td('club.loading')))
     // who is looking is needed too, so that their own line gets no buttons
-    const [got, seen] = await Promise.all([clubs.get(id), my === id ? clubs.mine(id) : null, me ? null : myId().then(mine => { me = mine })])
+    // of my own club its challenges too; of another, my role in mine, which says whether I may challenge it
+    const [got, seen, waiting, own] = await Promise.all([clubs.get(id), my === id ? clubs.mine(id) : null, my === id ? clubs.challenges(id) : null, my && my !== id ? clubs.mine(my) : null, me ? null : myId().then(mine => { me = mine })])
     if (asked !== turn) return
     if ('error' in got) {
       // the club the profile named may have gone since: no longer mine, and the way on is the list
@@ -149,14 +154,205 @@ export function clubScreen(start: ClubView, mine: string | null, act: { back(): 
       return
     }
     const view: ClubMine | null = seen && !('error' in seen) ? seen : null
-    body.replaceChildren(...page(got.club, view).filter((el): el is HTMLElement => !!el))
+    const rival = !!own && !('error' in own) && own.role !== 'member'
+    body.replaceChildren(...page(got.club, view, waiting && !('error' in waiting) ? cleanChallenges(waiting) : null, rival).filter((el): el is HTMLElement => !!el))
   }
 
-  function page(c: ClubFull, view: ClubMine | null): (HTMLElement | false | null)[] {
-    const role = view?.role ?? null, people = Array.isArray(c.members) ? c.members : []
+  /** A day and time as this player's own clock and language write it. */
+  const dayTime = (at: number): string => new Date(at).toLocaleString(lang(), { dateStyle: 'medium', timeStyle: 'short' })
+
+  /** Into a room by its code, the way an invitation link goes in; only a code shaped like one is followed. */
+  function enter(got: { code: string } | { error: string }): void {
+    if ('error' in got) say(why(got.error), true)
+    else if (typeof got.code === 'string' && /^[A-Z]{5}$/.test(got.code)) location.assign(`/r/${got.code}`)
+    else say(td('club.err.refused'), true)
+  }
+
+  /**
+   * Club matches. For a member, first what waits: challenges received, with an answer for the owner and officers, those
+   * sent, and the matches agreed, each with the way into its room. Then, for anyone, the matches the club has played.
+   */
+  function wars(c: ClubFull, role: ClubRole | null, mine: ClubChallenges | null): HTMLElement {
+    const played = cleanWars(c.matches), now = Date.now(), lead = !!role && role !== 'member'
+    const ago = (at: number) => { const w = whenText(at, now); return td(`when.${w.unit}`, { n: w.n }) }
+    const line = (ch: ClubChallenge, ...acts: (HTMLElement | false)[]) => h('li', null, clubTag(ch.against.tag, ch.against.colour), h('bdi', null, nm(ch.against.name)),
+      h('small', null, td('club.war.aside', { n: ch.size })), h('small', null, ch.at === null ? td('club.war.anytime') : dayTime(ch.at)), h('span', { class: 'acts' }, acts))
+    const part = (title: string, list: ClubChallenge[], acts: (ch: ClubChallenge) => (HTMLElement | false)[]) => list.length > 0 && [h('h3', null, title), h('ul', { class: 'met' }, list.map(ch => line(ch, ...acts(ch))))]
+    const room = (ch: ClubChallenge): HTMLButtonElement => {
+      const b: HTMLButtonElement = h('button', { type: 'button', class: 'primary', onclick: async () => { b.disabled = true; const got = await clubs.war(c.id, ch.id); b.disabled = false; enter(got) } }, td('club.war.room'))
+      return b
+    }
+    const none = !!mine && !mine.incoming.length && !mine.outgoing.length && !mine.agreed.length
+    return h('div', { class: 'club-wars' },
+      h('h2', null, td('club.war.title')),
+      role && !mine && h('p', { class: 'note problem' }, td('club.war.failed')),
+      mine && part(td('club.war.agreed'), mine.agreed, ch => [room(ch),
+        lead && h('button', { type: 'button', class: 'link', 'aria-label': td('club.war.calloff.label', { name: nm(ch.against.name) }), onclick: () => void press(c.id, clubs.withdraw(c.id, ch.id)) }, td('club.war.calloff'))]),
+      mine && part(td('club.war.incoming'), mine.incoming, ch => [
+        lead && h('button', { type: 'button', class: 'primary', 'aria-label': td('club.war.accept.label', { name: nm(ch.against.name) }), onclick: () => void press(c.id, clubs.answerChallenge(c.id, ch.id, true), td('club.war.accepted', { name: nm(ch.against.name) })) }, td('club.accept')),
+        lead && h('button', { type: 'button', class: 'quiet', 'aria-label': td('club.war.decline.label', { name: nm(ch.against.name) }), onclick: () => void press(c.id, clubs.answerChallenge(c.id, ch.id, false)) }, td('club.decline'))]),
+      mine && part(td('club.war.outgoing'), mine.outgoing, ch => [
+        lead && h('button', { type: 'button', class: 'link', 'aria-label': td('club.war.withdraw.label', { name: nm(ch.against.name) }), onclick: () => void press(c.id, clubs.withdraw(c.id, ch.id)) }, td('club.invite.withdraw'))]),
+      none && h('p', { class: 'note' }, td(lead ? 'club.war.none.lead' : 'club.war.none')),
+      lead && h('div', { class: 'acts' }, h('button', { type: 'button', class: 'quiet', onclick: () => go({ at: 'find' }) }, td('club.war.find'))),
+      (played.length > 0 || !role) && h('h3', null, td('club.war.played')),
+      played.length ? h('ul', { class: 'met' }, played.map(m => h('li', { class: m.won === true ? 'won' : m.won === false ? 'lost' : '' },
+        m.against.tag && clubTag(m.against.tag, m.against.colour), h('bdi', null, m.against.name ? nm(m.against.name) : td('club.war.gone')),
+        h('strong', null, td(m.won === null ? 'club.war.draw' : m.won ? 'club.war.won' : 'club.war.lost')), h('small', null, ago(m.at)))))
+        : !role && h('p', { class: 'note' }, td('club.war.played.none')))
+  }
+
+  /** For the owner and officers of my club, on another club's page: ask it for a match, so many a side, at a time if one is meant. */
+  function challenging(c: ClubFull): HTMLElement {
+    const drawn = turn, from = my
+    let size = WAR_SIZES[0]
+    const when: HTMLInputElement = h('input', { id: 'war-when', type: 'datetime-local' })
+    const problem = h('p', { class: 'note problem', role: 'alert' })
+    const send: HTMLButtonElement = h('button', { type: 'submit', class: 'primary' }, td('club.war.send'))
+    const form: HTMLFormElement = h('form', { class: 'club-form', onsubmit: async (e: Event) => {
+      e.preventDefault()
+      const at = warAt(when.value, Date.now())
+      if (at === undefined) { problem.textContent = td('club.war.badTime'); return }
+      if (!from) return
+      send.disabled = true
+      problem.textContent = ''
+      const got = await clubs.challenge(from, c.id, size, at)
+      if (drawn !== turn) return
+      send.disabled = false
+      if ('error' in got) { problem.textContent = why(got.error); return }
+      form.replaceWith(h('p', { class: 'note' }, td('club.war.sent', { name: nm(c.name) })))
+    } },
+      h('div', { class: 'field' }, h('span', { class: 'label' }, td('club.war.size')), choice(td('club.war.size'), WAR_SIZES.map(String), String(size), v => td('club.war.aside', { n: v }), v => { size = Number(v) })),
+      h('div', { class: 'field' }, h('label', { for: 'war-when' }, td('club.war.when')), when, h('small', null, td('club.war.when.note'))),
+      problem, send)
+    const open: HTMLButtonElement = h('button', { type: 'button', class: 'quiet', 'aria-label': td('club.war.challenge.label', { name: nm(c.name) }), onclick: () => open.replaceWith(form) }, td('club.war.challenge'))
+    return h('div', { class: 'club-wars' }, open)
+  }
+
+  /** The week's goal: how far the members have got together, what reaching it pays, and that it is done once it is. */
+  function goal(c: ClubFull): HTMLElement | null {
+    const g = goalOf(c.goal)
+    if (!g) return null
+    const count = td('club.goal.count', { n: g.done, target: g.target })
+    return h('div', { class: g.met ? 'club-goal done' : 'club-goal' },
+      h('div', { class: 'goal-line' }, h('strong', null, td('club.goal')), h('span', null, count), g.met && h('b', null, td('club.goal.done'))),
+      h('div', { class: 'bar', role: 'progressbar', 'aria-label': count, 'aria-valuemin': '0', 'aria-valuemax': String(g.target), 'aria-valuenow': String(g.done) }, h('i', { style: `width:${Math.round(g.share * 100)}%` })),
+      h('p', { class: 'note' }, td(g.met ? 'club.goal.paid' : 'club.goal.pays', { xp: g.reward })))
+  }
+
+  /**
+   * The club's message board, for its members: the posts, and a box to write one. It asks again every so often while this
+   * page is the one shown, and stops for good once the page is drawn anew or the screen is gone.
+   */
+  function board(id: string, role: ClubRole): HTMLElement {
+    const drawn = turn
+    let loaded = false
+    const list = h('div', { class: 'posts' }, h('p', { class: 'note' }, td('club.loading')))
+    const count = h('small', { class: 'count' }, `0 / ${POST_MAX}`)
+    const send: HTMLButtonElement = h('button', { type: 'submit', class: 'primary', disabled: true }, td('club.board.send'))
+    const box: HTMLInputElement = h('input', { type: 'text', maxLength: POST_MAX, autocomplete: 'off', enterKeyHint: 'send', dir: 'auto', placeholder: td('club.board.write'), 'aria-label': td('club.board.write'), oninput: () => typed() })
+    const typed = (): void => { count.textContent = `${box.value.length} / ${POST_MAX}`; send.disabled = !postFits(box.value) }
+    const post = (p: ClubPost) => {
+      const ago = whenText(p.at, Date.now())
+      return h('li', { class: p.mine ? 'you' : '' },
+        h('div', { class: 'post-head' }, h('bdi', null, nm(p.by)), p.role && h('small', null, td(`club.role.${p.role}`)), h('small', null, td(`when.${ago.unit}`, { n: ago.n })),
+          mayUnpost(role, p.mine) && h('button', { type: 'button', class: 'link', 'aria-label': td('club.board.delete.label', { name: nm(p.by) }), onclick: async () => {
+            if (!(await confirmBox(td('club.board.delete.confirm'), td('club.board.delete'), { danger: true }))) return
+            const bad = errorOf(await clubs.unpost(id, p.id))
+            if (drawn !== turn) return
+            say(bad ? why(bad) : '', !!bad)
+            void load()
+          } }, td('club.board.delete'))),
+        h('p', { dir: 'auto' }, p.text))
+    }
+    async function load(): Promise<void> {
+      const got = await clubs.board(id)
+      if (drawn !== turn) return
+      // a refresh that did not get through leaves the posts already shown where they are
+      if ('error' in got) { if (!loaded) list.replaceChildren(h('p', { class: 'note problem' }, td('club.board.failed'))); return }
+      loaded = true
+      const posts = cleanPosts(got.posts)
+      list.replaceChildren(posts.length ? h('ul', null, posts.map(post)) : h('p', { class: 'note' }, td('club.board.none')))
+    }
+    const timer = window.setInterval(() => {
+      if (drawn !== turn || !wrap.isConnected) { window.clearInterval(timer); return }
+      // nobody is reading a tab that is not shown
+      if (!document.hidden) void load()
+    }, BOARD_EVERY_MS)
+    const wrap = h('div', { class: 'club-board' },
+      h('h2', null, td('club.board')),
+      h('form', { onsubmit: async (e: Event) => {
+        e.preventDefault()
+        if (!postFits(box.value)) return
+        send.disabled = true
+        const bad = errorOf(await clubs.post(id, box.value.trim()))
+        if (drawn !== turn) return
+        say(bad ? why(bad) : '', !!bad)
+        if (!bad) box.value = ''
+        typed()
+        if (!bad) void load()
+      } }, box, send, count),
+      list)
+    void load()
+    return wrap
+  }
+
+  /**
+   * For the owner and officers: who is invited and still to answer, each with a way to take it back, then my friends and
+   * the people I played with, each with a way to invite them. Someone already in a club is refused by the server.
+   */
+  function inviting(c: ClubFull, view: ClubMine): HTMLElement {
+    const drawn = turn, waiting = Array.isArray(view.invites) ? view.invites : [], full = waiting.length >= INVITES_MAX
+    const list = h('div', null, h('p', { class: 'note' }, td('club.loading')))
+    const draw = (): void => {
+      if (!known) return
+      const who = invitable(known.friends, known.met, [...(Array.isArray(c.members) ? c.members : []), ...waiting].map(p => p.id))
+      list.replaceChildren(who.length
+        ? h('ul', { class: 'met' }, who.map(p => h('li', null, h('bdi', null, nm(p.name)), h('span', { class: 'acts' },
+            h('button', { type: 'button', class: 'quiet', disabled: full, 'aria-label': td('club.invite.label', { name: nm(p.name) }), onclick: () => void press(c.id, clubs.invite(c.id, p.id), td('club.invite.sent', { name: nm(p.name) })) }, td('club.invite'))))))
+        : h('p', { class: 'note' }, td('club.invite.none')))
+    }
+    if (known) draw()
+    else void Promise.all([myFriends(), fetchMe()]).then(([friends, mine]) => {
+      // a profile that did not answer is asked again at the next redraw
+      if (mine) known = { friends, met: mine.met }
+      if (drawn !== turn) return
+      if (known) draw()
+      else list.replaceChildren(h('p', { class: 'note problem' }, td('club.invite.failed')))
+    })
+    return h('div', { class: 'club-invite' },
+      h('h2', null, td('club.invite.title')),
+      h('p', { class: 'note' }, td(full ? 'club.invites.full' : 'club.invite.note', { max: INVITES_MAX })),
+      waiting.length > 0 && h('h3', null, td('club.invites', { n: waiting.length, max: INVITES_MAX })),
+      waiting.length > 0 && h('ul', { class: 'met' }, waiting.map(p => h('li', null, h('bdi', null, nm(p.name)), h('span', { class: 'acts' },
+        h('button', { type: 'button', class: 'link', 'aria-label': td('club.invite.withdraw.label', { name: nm(p.name) }), onclick: () => void press(c.id, clubs.uninvite(c.id, p.id)) }, td('club.invite.withdraw')))))),
+      list)
+  }
+
+  /** What anyone may see of how the club is doing: its latest counted matches, members marked, and the week's best shot. */
+  function lately(c: ClubFull): HTMLElement {
+    const matches = cleanRecent(c.recent), best = bestOf(c.best), now = Date.now()
+    const mode = (m: string) => (has(`mode.${m}.name`) ? td(`mode.${m}.name`) : m)
+    const ago = (at: number) => { const w = whenText(at, now); return td(`when.${w.unit}`, { n: w.n }) }
+    return h('div', { class: 'club-lately' },
+      h('h2', null, td('club.best')),
+      best ? h('p', { class: 'best' }, h('bdi', null, nm(best.name)), h('strong', null, td('club.best.dmg', { n: best.dmg })), best.at > 0 && h('small', null, ago(best.at)))
+        : h('p', { class: 'note' }, td('club.best.none')),
+      h('h2', null, td('club.recent')),
+      matches.length ? h('ul', { class: 'recent' }, matches.map(m => h('li', null,
+        h('div', { class: 'recent-head' }, h('strong', null, mode(m.mode)), h('small', null, ago(m.at))),
+        h('ol', null, m.players.map(p => h('li', { class: p.member ? 'in' : '', title: p.member ? td('club.recent.member') : '' }, h('span', null, `${p.place}.`), h('bdi', null, nm(p.name))))))))
+        : h('p', { class: 'note' }, td('club.recent.none')),
+      matches.length > 0 && h('p', { class: 'note' }, td('club.recent.note')))
+  }
+
+  function page(c: ClubFull, view: ClubMine | null, sent: ClubChallenges | null, rival: boolean): (HTMLElement | false | null)[] {
+    const record = recordOf(c)
+    const role = view?.role ?? null, people = Array.isArray(c.members) ? c.members : [], here = new Set(Array.isArray(view?.online) ? view.online : [])
     const row: ClubRow = { ...c, members: people.length }
     const stat = (label: string, value: string) => h('li', null, h('strong', null, value), h('span', null, label))
     const member = (m: ClubMember) => h('li', { class: m.id === me ? 'you' : '' },
+      here.has(m.id) && h('i', { class: 'online', role: 'img', title: td('club.online'), 'aria-label': td('club.online') }),
       h('bdi', null, nm(m.name)), h('small', null, td(`club.role.${m.role}`)), h('small', null, m.placed ? td('club.points', { n: m.points }) : td('club.unplaced')),
       role && m.id !== me && h('span', { class: 'acts' },
         role === 'owner' && m.role === 'member' && h('button', { type: 'button', class: 'quiet', onclick: () => void press(c.id, clubs.role(c.id, m.id, 'officer')) }, td('club.promote')),
@@ -166,10 +362,7 @@ export function clubScreen(start: ClubView, mine: string | null, act: { back(): 
       openRoom.disabled = true
       const got = await clubs.room(c.id)
       openRoom.disabled = false
-      if ('error' in got) { say(why(got.error), true); return }
-      // into the room the way an invitation link goes in; only a code shaped like one is followed
-      if (typeof got.code === 'string' && /^[A-Z]{5}$/.test(got.code)) location.assign(`/r/${got.code}`)
-      else say(td('club.err.refused'), true)
+      enter(got)
     } }, td('club.room'))
     const leave = h('button', { type: 'button', class: 'danger', onclick: async () => {
       const text = people.length <= 1 ? 'club.leave.last' : role === 'owner' ? 'club.leave.owner' : 'club.leave.confirm'
@@ -182,19 +375,25 @@ export function clubScreen(start: ClubView, mine: string | null, act: { back(): 
     } }, td('club.leave'))
     const join = !role && joinButton(row)
     return [
-      h('div', { class: 'club-head' }, clubTag(c.tag, c.colour), h('strong', null, nm(c.name))),
+      h('div', { class: 'club-head' }, clubTag(c.tag, c.colour), h('strong', null, nm(c.name)), h('small', null, td('club.war.record', { won: record.wins, lost: record.losses }))),
       h('ul', { class: 'stats' }, stat(td('club.stat.points'), String(c.points)), stat(td('club.stat.members'), `${people.length} / ${CLUB_MAX}`), stat(td('club.rule'), td(`club.rule.${c.join === 'request' ? 'request' : 'open'}`))),
       h('p', { class: 'note' }, td('club.points.note')),
+      goal(c),
       role ? h('div', { class: 'acts' }, openRoom, leave) : join ? h('div', { class: 'acts' }, join) : my && my !== c.id ? h('p', { class: 'note' }, td('club.other')) : null,
       role && h('p', { class: 'note' }, td('club.room.note')),
+      rival && challenging(c),
+      role && board(c.id, role),
+      wars(c, role, sent),
       !!view && role !== 'member' && h('h2', null, td('club.requests')),
       !!view && role !== 'member' && (view.requests?.length
         ? h('ul', { class: 'met' }, view.requests.map(r => h('li', null, h('bdi', null, nm(r.name)), h('span', { class: 'acts' },
             h('button', { type: 'button', class: 'primary', onclick: () => void press(c.id, clubs.answer(c.id, r.id, true)) }, td('club.accept')),
             h('button', { type: 'button', class: 'quiet', onclick: () => void press(c.id, clubs.answer(c.id, r.id, false)) }, td('club.decline'))))))
         : h('p', { class: 'note' }, td(c.join === 'request' ? 'club.requests.none' : 'club.requests.open'))),
+      !!view && role !== 'member' && inviting(c, view),
       h('h2', null, td('club.members.title')),
       people.length ? h('ul', { class: 'met' }, people.map(member)) : h('p', { class: 'note' }, td('club.members.none')),
+      lately(c),
       role === 'owner' && h('h2', null, td('club.settings')),
       role === 'owner' && h('div', { class: 'field' }, h('span', { class: 'label' }, td('club.rule')), choice(td('club.rule'), JOINS, c.join === 'request' ? 'request' : 'open', v => td(`club.rule.${v}`), v => void press(c.id, clubs.settings(c.id, { join: v })))),
       role === 'owner' && h('div', { class: 'field' }, h('span', { class: 'label' }, td('club.colour')), swatches(c.colour, colour => void press(c.id, clubs.settings(c.id, { colour })))),

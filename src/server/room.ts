@@ -1,10 +1,11 @@
 import { roomLevel } from '../shared/quick'
-import { queueOf } from '../shared/queue'
+import { mayJoin, queueOf } from '../shared/queue'
 import { mayConnect, netKey } from '../shared/limit'
 import { DurableObject } from 'cloudflare:workers'
 import { CASH_CHOICES, SYSTEM, apply, createMatch } from '../shared/match'
 import type { ServerMsg } from '../shared/protocol'
 import { packReplay, randomReplayCode } from '../shared/replay'
+import { warSide, type ClubWar } from '../shared/clubs'
 import type { Admit } from './accountBook'
 import { RoomCore, type Saved } from './core'
 import type { Env } from './index'
@@ -157,7 +158,7 @@ export class Room extends DurableObject<Env> {
       const seed = crypto.getRandomValues(new Uint32Array(1))[0]
       const saved: Saved = { match: createMatch(url.searchParams.get('code') ?? '', seed), emptySince: now }
       // a tournament makes its rooms with the two players and the duel already written in
-      const preset = req.method === 'POST' ? ((await req.json().catch(() => null)) as { allow?: string[]; tournament?: { code: string; round: number; slot: number } } | null) : null
+      const preset = req.method === 'POST' ? ((await req.json().catch(() => null)) as { allow?: string[]; tournament?: { code: string; round: number; slot: number }; clubMatch?: ClubWar } | null) : null
       if (preset?.allow && preset.tournament) apply(saved.match, SYSTEM, { a: 'seed', allow: preset.allow, tournament: preset.tournament }, now)
       // an ordinary room starts on the money the operator has set (the host can still change it) and with the shop at the operator's prices
       else {
@@ -168,6 +169,8 @@ export class Room extends DurableObject<Env> {
       // an open game: a table of one kind, that nobody hosts
       const queue = queueOf(url.searchParams.get('queue'))
       if (queue) apply(saved.match, SYSTEM, { a: 'queue', id: queue.id }, now)
+      // the match of one club against another: the Worker says which, as the books told it
+      if (preset?.clubMatch) apply(saved.match, SYSTEM, { a: 'war', war: preset.clubMatch }, now)
       // a quick-match room is on the public list from the start
       if (url.searchParams.get('open') === '1') saved.match.config.open = true
       await this.ctx.storage.put(KEY, saved)
@@ -269,6 +272,16 @@ export class Room extends DurableObject<Env> {
     if (this.tag(ws).gone) return
     const id = this.idOf(ws)
     if (id) {
+      const sat = core.match.players.some(q => q.id === id)
+      // A club match is about to start: the books say once more which club each player is in, since someone may have left
+      // theirs after sitting down. Whoever is no longer of their side is put out; if the books do not answer, nothing starts
+      const war = core.match.config.clubMatch, sides = war ? core.starting(id, raw, true) : null
+      if (war && sides) {
+        const ranks = await this.env.RECORDS.get(this.env.RECORDS.idFromName('main')).fetch(`https://records/ranks?ids=${sides.join(',')}`)
+          .then(async r => ((await r.json()) as { ranks: Record<string, { club?: string } | undefined> }).ranks).catch(() => null)
+        if (!ranks) { try { ws.send(JSON.stringify({ t: 'error', why: 'the clubs could not be asked, try again' } satisfies ServerMsg)) } catch { /* socket is closing */ } return }
+        for (const p of sides) if (warSide(war, ranks[p]?.club) !== core.match.players.find(q => q.id === p)?.team) await this.putOut(p, 'removed')
+      }
       // Before a match that banks are brought to, the accounts say what each player has free and set it aside: what was
       // heard when they joined may since have gone into another room. It is also the moment anyone banned meanwhile is put out.
       const people = core.starting(id, raw)
@@ -284,6 +297,8 @@ export class Room extends DurableObject<Env> {
         const idle = people.filter(p => !staked(p))
         if (got && idle.length) this.writes.push(this.accounts().release(code, idle).catch(() => undefined))
       } else core.receive(id, raw, now)
+      // whoever gave up their seat has left: their sockets go too, so that they do not stay on as watchers past the limit
+      if (sat && !core.match.players.some(q => q.id === id)) for (const w of this.live()) if (this.idOf(w) === id) this.shut(w, 1000, 'left')
     } else {
       const hello = RoomCore.parseHello(raw)
       if (!hello) return this.shut(ws, 1008, 'say hello first')
@@ -298,6 +313,18 @@ export class Room extends DurableObject<Env> {
       const tag = this.tag(ws)
       if (tag.gone || tag.id || ws.readyState !== WebSocket.OPEN) return
       const barred = pass.ok && ((await this.ctx.storage.get<string[]>(BARRED)) ?? []).includes(pass.id)
+      // a club match seats people by their club: the books say which one this is in. If they do not answer, the visitor watches
+      const club = pass.ok && core.match.config.clubMatch
+        ? await this.env.RECORDS.get(this.env.RECORDS.idFromName('main')).fetch(`https://records/ranks?ids=${pass.id}`)
+            .then(async r => ((await r.json()) as { ranks: Record<string, { club?: string } | undefined> }).ranks[pass.id]?.club).catch(() => undefined)
+        : undefined
+      // a beginners' table: here, where who is asking is proved, whoever has a rank past it gets no seat and only watches.
+      // Someone already seated keeps the seat, and if the books do not answer the visitor sits
+      const kind = queueOf(core.match.config.queue)
+      const past = pass.ok && kind?.max !== undefined && core.match.phase === 'lobby' && !core.match.players.some(p => p.id === pass.id)
+        ? await this.env.RECORDS.get(this.env.RECORDS.idFromName('main')).fetch(`https://records/ranks?ids=${pass.id}`)
+            .then(async r => !mayJoin(kind, ((await r.json()) as { ranks: Record<string, { placed: boolean; points: number } | undefined> }).ranks[pass.id])).catch(() => false)
+        : false
       if (this.tag(ws).gone || this.tag(ws).id || ws.readyState !== WebSocket.OPEN) return
       if (!pass.ok || barred) {
         const no: ServerMsg = pass.ok ? { t: 'refused', why: 'removed' } : { t: 'refused', why: pass.why, ...(pass.until ? { until: pass.until } : {}), ...(pass.note ? { note: pass.note } : {}) }
@@ -306,7 +333,8 @@ export class Room extends DurableObject<Env> {
       }
       const who = pass.id
       ws.serializeAttachment({ net: tag.net, id: who, ...(pass.muted ? { muted: pass.muted } : {}) } satisfies Tag)
-      core.hello(who, hello.name, now, pass.bank)
+      core.hello(who, hello.name, now, pass.bank, club, past)
+      if (past) try { ws.send(JSON.stringify({ t: 'error', why: 'that table is for beginners' } satisfies ServerMsg)) } catch { /* socket is closing */ }
       // judged by what the join came to, not by a guess beforehand: whoever did not get a seat is watching,
       // and watchers are capped so they can never take the places the players need
       const seated = (p: string) => core.match.players.some(q => q.id === p)
@@ -315,6 +343,13 @@ export class Room extends DurableObject<Env> {
         // counted in sockets: 8 players with 3 tabs each, plus these, is exactly what the room holds
         const watching = this.live().filter(w => { const k = this.idOf(w); return !!k && !seated(k) }).length
         if (watching > MAX_WATCHERS) { this.shut(ws, 1013, 'room is busy'); await this.flush(); return }
+      }
+      // an open game in sides makes them even by rank as it begins: the books say where this one stands, and if they
+      // do not answer the player counts as a beginner
+      else if (core.wantsRanks()) {
+        const ranks = await this.env.RECORDS.get(this.env.RECORDS.idFromName('main')).fetch(`https://records/ranks?ids=${who}`)
+          .then(async r => ((await r.json()) as { ranks: Record<string, { placed: boolean; points: number }> }).ranks).catch(() => null)
+        if (ranks) core.rank(ranks, Date.now())
       }
       // one person, a few tabs at most: the oldest are closed, so no single player can use up the room's sockets
       for (const old of mine.slice(0, Math.max(0, mine.length - MAX_TABS + 1))) this.shut(old, 1008, 'opened elsewhere')
