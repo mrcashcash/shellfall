@@ -234,20 +234,24 @@ export function createEffects(stage: Stage, ground: (x: number, z: number) => nu
       }
     },
     number(pos, text, color) {
+      const font = "700 44px 'Big Shoulders Stencil', 'Big Shoulders Stencil Display', Impact, sans-serif"
       const c = document.createElement('canvas')
-      c.width = 192; c.height = 64
       const g = c.getContext('2d')!
-      g.font = "700 44px 'Big Shoulders Stencil', 'Big Shoulders Stencil Display', Impact, sans-serif"
+      g.font = font
+      // wide enough for the words: a damage number fits 192, "Direct hit +$150" does not
+      const w = Math.max(192, Math.ceil(g.measureText(text).width) + 24)
+      c.width = w; c.height = 64
+      g.font = font
       g.textAlign = 'center'
       g.lineWidth = 6
       g.strokeStyle = 'rgba(12,10,30,.9)'
-      g.strokeText(text, 96, 46)
+      g.strokeText(text, w / 2, 46)
       g.fillStyle = color
-      g.fillText(text, 96, 46)
+      g.fillText(text, w / 2, 46)
       const tex = new THREE.CanvasTexture(c)
       tex.colorSpace = THREE.SRGBColorSpace
       const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true, sizeAttenuation: false, fog: false, toneMapped: false }))
-      sprite.scale.set(0.15, 0.05, 1)
+      sprite.scale.set(0.15 * w / 192, 0.05, 1)
       sprite.position.set(pos.x, pos.y + 8, pos.z)
       sprite.renderOrder = 11
       scene.add(sprite)
