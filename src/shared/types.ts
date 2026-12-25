@@ -108,6 +108,8 @@ export interface Player {
   roundBank?: number
   /** set for a logged-in player: the money their account holds, as the room last knew it */
   bank?: number
+  /** set for a logged-in player, whatever their account holds: only they may buy in the supply stop before the first round */
+  member?: true
   /** the money they began this match with, when the match draws on their bank: what they hold above or below it is won or lost */
   stake?: number
 }

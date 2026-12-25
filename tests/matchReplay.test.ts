@@ -80,11 +80,20 @@ function keep(id: string): MatchReplay {
 }
 
 /** Two people play it out: they aim, drive, shop, use gear, and one of them drops for a moment. */
-function humanMatch(opts: { rounds?: number; junk?: boolean } = {}): void {
-  core.hello(ANN, 'Ann', now)
+function humanMatch(opts: { rounds?: number; junk?: boolean; /** Ann has an account, so the match opens in the supply stop */ member?: boolean } = {}): void {
+  core.hello(ANN, 'Ann', now, opts.member ? 0 : undefined)
   core.hello(BOB, 'Bob', now)
   say(ANN, { a: 'config', config: { rounds: opts.rounds ?? 2, turnSecs: 30, cash: 4000 } })
   say(ANN, { a: 'start' })
+  if (opts.member) {
+    // before the first round each picks another tank, and Ann thinks better of a purchase
+    expect([core.match.phase, core.match.round, core.match.world]).toEqual(['shop', 0, null])
+    say(ANN, { a: 'setup', body: 1, paint: 0 })
+    say(BOB, { a: 'setup', body: 2 })
+    say(ANN, { a: 'buy', item: 'armour' })
+    say(ANN, { a: 'buy', item: 'heavy' })
+    say(ANN, { a: 'undo' })
+  }
   let turns = 0, dropped = false
   for (let guard = 0; guard < 3000 && core.match.phase !== 'over'; guard++) {
     const m = core.match
@@ -144,7 +153,7 @@ describe('the rules are deterministic', () => {
   it('plays a fixed script to a known end; if this fails the rules have changed: raise RULES_VERSION and note the new number here', () => {
     // up to 7 the mark took no account of what the players held; from 8 it does, so the older numbers are kept only as a
     // record of when the rules moved and cannot be made again by this script
-    const KNOWN: Record<number, number> = { 1: 2803106081, 2: 2803106081, 3: 2803106081, 4: 3479710741, 5: 4194088278, 6: 4194088278, 7: 3479710741, 8: 1315878256, 9: 1315878256, 10: 1315878256, 11: 1315878256, 12: 1315878256 }
+    const KNOWN: Record<number, number> = { 1: 2803106081, 2: 2803106081, 3: 2803106081, 4: 3479710741, 5: 4194088278, 6: 4194088278, 7: 3479710741, 8: 1315878256, 9: 1315878256, 10: 1315878256, 11: 1315878256, 12: 1315878256, 13: 1315878256 }
     const m = createMatch('GOLDN', 20261224)
     let at = 1_000_000
     apply(m, '@room', { a: 'join', id: 'x', name: 'X' }, at)
@@ -186,6 +195,20 @@ describe('a whole match kept as a replay', () => {
     expect(kinds.includes('aim')).toBe(true)
     expect(kinds.some((k, i) => k === 'aim' && (kinds[i + 1] === 'aim' || kinds[i + 1] === 'fire') && r.steps[i][0] === r.steps[i + 1][0])).toBe(false)
     expect(calls.list.filter(c => (c.action as Action).a === 'aim').length).toBeGreaterThan(kinds.filter(k => k === 'aim').length * 2)
+  })
+  it('does the same for a match that opened in the supply stop before its first round', () => {
+    humanMatch({ member: true })
+    const r = keep(BOB)
+    expect(replayed(r)).toBe(publicForm(core.match, [ANN, BOB]).replace('"bank":0,', '').replace('"stake":4000,', ''))
+    // what Ann's account holds is not in the record; that she has one is, or her buying could not be run again
+    expect(r.setup.players.map(p => [p.bank, p.member])).toEqual([[undefined, true], [undefined, undefined]])
+    const kinds = r.steps.map(s => s[1].a)
+    // the tanks chosen and the buying done before the first round are part of the record, and the round begins after them
+    expect(kinds.slice(0, 6)).toEqual(['start', 'setup', 'setup', 'buy', 'buy', 'undo'])
+    const run = runMatchReplay(r)
+    expect(run.ok && run.rounds[0]).toBeGreaterThan(5)
+    expect(core.match.players.map(p => p.body)).toEqual([1, 2])
+    expect(core.match.players[0].upgrades?.armour).toBe(1)
   })
   it('names nobody: no room code, no real ids, and nothing a browser slipped into an action', () => {
     core.hello(ANN, 'Ann', now)

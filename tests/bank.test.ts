@@ -109,6 +109,8 @@ describe('a room and the banks', () => {
   })
   it('brings no bank to a start the accounts were not asked about, however the message is dressed', () => {
     const padded = JSON.stringify({ t: 'act', pad: 'x'.repeat(300), action: { a: 'start' } })
+    // straight into round one: the supply stop before it is another test's business
+    core.receive('a', JSON.stringify({ t: 'act', action: { a: 'config', config: { arm: false } } }), 1500)
     expect(core.starting('a', padded)).toEqual(['a', 'b'])
     core.receive('a', padded, 2000)
     expect(core.match.phase).toBe('playing')
