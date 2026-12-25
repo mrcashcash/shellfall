@@ -760,7 +760,7 @@ export function rover(): Vehicle {
   return v
 }
 
-// ---------- 7. Manta: a delta-winged skimmer with one great fan ----------
+// ---------- 7. Manta: a delta-winged skimmer, its fans in a row across the stern ----------
 
 export function manta(): Vehicle {
   const v = fresh(), h = v.hull, t = v.turret, g = v.gun
@@ -768,24 +768,31 @@ export function manta(): Vehicle {
   v.vents = [[0.6, 1.3, 1.0], [0.6, 1.3, -1.0], [-0.8, 1.3, 0]]
   // a delta has one straight edge, the stern: armour stands there, on the rail
   v.hang = { band: [0.8, 1.08], runs: [{ axis: 'z', from: -1.5, to: 1.5, edge: -2.44, out: -1 }] }
-  // the fan's duct stands taller than the guns: turned astern they are carried over it and not through it
+  const file = authored('manta')
+  if (file) {
+    // deck, skirt, ducts, turret and guns come from the file; the lamps shine and the antenna bends, so those are placed here
+    v.shade = file.shade
+    for (const s of [-1, 1]) h.lights.push([2.54, 1.12, s * 0.2])
+    // four small fans in a row, each in its own duct: all of it is lower than the level guns, which swing over the stern freely. They spin, so they are made here
+    for (const z of [-1.05, -0.35, 0.35, 1.05]) {
+      const fan = new Builder()
+      fan.add(rod(0.05, 0.05, 0.08, 'x', 10), 'steel')
+      for (let i = 0; i < 5; i++) fan.add(rbox(0.02, 0.19, 0.075, 0.006), 'steel', 0, Math.cos(i * 1.2566) * 0.14, Math.sin(i * 1.2566) * 0.14, i * 1.2566, 0.45, 0)
+      v.fans.push({ b: fan, at: [-1.72, 1.28, z] })
+    }
+    addAuthored(file, 'hull', h)
+    addAuthored(file, 'turret', t)
+    addAuthored(file, 'gun', g)
+    // the whip stands on the turret's bin: on the hull the guns would sweep through it
+    antenna(t, -0.93, 1.925, 0.2, 1.5, 0.12)
+    return v
+  }
+  // built here it has one great fan, whose duct stands taller than the guns: turned astern they are carried over it and not through it
   v.clear = { arc: 45, lift: 40 }
-  // the fan spins, so it is made here whether or not the rest comes from a file
   const fan = new Builder()
   fan.add(rod(0.12, 0.12, 0.14, 'x', 10), 'steel')
   for (let i = 0; i < 6; i++) fan.add(rbox(0.03, 0.62, 0.18, 0.01), 'steel', 0, Math.cos(i * 1.0472) * 0.36, Math.sin(i * 1.0472) * 0.36, i * 1.0472, 0.45, 0)
   v.fans.push({ b: fan, at: [-1.6, 1.98, 0] })
-  const file = authored('manta')
-  if (file) {
-    // deck, skirt, duct, turret and guns come from the file; the lamps shine and the antenna bends, so those are placed here
-    v.shade = file.shade
-    for (const s of [-1, 1]) h.lights.push([2.54, 1.12, s * 0.2])
-    addAuthored(file, 'hull', h)
-    addAuthored(file, 'turret', t)
-    addAuthored(file, 'gun', g)
-    antenna(h, -1.05, 1.41, -0.22, 1.5, 0.12)
-    return v
-  }
   // a blunt arrowhead, widest at the stern
   const delta = (k: number): [number, number][] => [[2.7, 0.25], [2.7, -0.25], [1.3, -1.05], [-1.7, -1.95], [-2.3, -1.7], [-2.3, 1.7], [-1.7, 1.95], [1.3, 1.05]].map(([x, z]) => [x * k, z * k] as [number, number])
   // skirt in rubber segments along each edge, then rail and deck
