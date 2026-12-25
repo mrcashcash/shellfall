@@ -215,8 +215,8 @@ export class RoomCore {
     // Every rematch, the day's challenge included: its own start sets the day's dice again, and a room that drops the challenge must not keep them.
     // however it began: by the host, or by the last vote to play again
     if (wasOver && m.phase === 'lobby') {
-      const [a, b, c] = crypto.getRandomValues(new Uint32Array(3))
-      m.seed = a; m.rngState = a; m.crateRng = b; m.mineRng = c
+      const [a, b] = crypto.getRandomValues(new Uint32Array(2))
+      m.seed = a; m.rngState = a; m.crateRng = b; m.mineKey = [...crypto.getRandomValues(new Uint32Array(8))]
     }
     return fx
   }

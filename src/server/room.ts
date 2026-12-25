@@ -155,10 +155,10 @@ export class Room extends DurableObject<Env> {
     if (url.pathname === '/create') {
       if (await this.ctx.storage.get(KEY)) return new Response('taken', { status: 409 })
       const now = Date.now()
-      const [seed, mines] = crypto.getRandomValues(new Uint32Array(2))
+      const seed = crypto.getRandomValues(new Uint32Array(1))[0]
       const saved: Saved = { match: createMatch(url.searchParams.get('code') ?? '', seed), emptySince: now }
       // a secret of its own: the map and the shots, which everyone sees, come from the seed and must not give it away
-      saved.match.mineRng = mines
+      saved.match.mineKey = [...crypto.getRandomValues(new Uint32Array(8))]
       // a tournament makes its rooms with the two players and the duel already written in
       const preset = req.method === 'POST' ? ((await req.json().catch(() => null)) as { allow?: string[]; tournament?: { code: string; round: number; slot: number }; clubMatch?: ClubWar } | null) : null
       if (preset?.allow && preset.tournament) apply(saved.match, SYSTEM, { a: 'seed', allow: preset.allow, tournament: preset.tournament }, now)
