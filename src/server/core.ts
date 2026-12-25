@@ -118,6 +118,8 @@ export function buildMatchReplay(rec: Recording, m: Match): MatchReplay {
   const setup = structuredClone(rec.setup)
   for (const p of setup.players) {
     p.id = as(p.id); p.name = publicName(p.name)
+    // left over from a match before this one, and it names a real player
+    delete p.outBy; delete p.roundPaid
     // what an account holds is nobody else's business: it stays only where the match cannot be run again without it
     if (p.bank !== undefined && (!bankOn(setup.config) || p.bank <= p.money)) delete p.bank
   }
