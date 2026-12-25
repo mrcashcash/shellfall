@@ -3,7 +3,7 @@ import { addAuthored, authored } from './authored'
 import type { Hang } from './parts'
 import { antenna, barrel, boltRow, box, Builder, grille, hatch, headlight, machineGun, plan, rbox, rod, slab, smokeBank, torus, trackSet, wheel } from './build'
 
-export interface Vehicle { hull: Builder; turret: Builder; gun: Builder; fans: { b: Builder; at: [number, number, number] }[]; hover: boolean; /** shade worked out beforehand, for a vehicle loaded from a file */ shade?: THREE.Texture; /** where hull armour hangs, when the sides are not those of a box */ hang?: Hang; /** how far ahead of the turret's middle the gun turns up and down, for a gun whose mantlet sits at the turret's face */ trunnion?: number; /** a walker's legs, each turning about its hip */ legs: { b: Builder; hip: [number, number, number]; foot: [number, number, number] }[]; /** where smoke comes out when the hull is holed, and the usual exhausts */ vents: [number, number, number][] }
+export interface Vehicle { hull: Builder; turret: Builder; gun: Builder; fans: { b: Builder; at: [number, number, number] }[]; hover: boolean; /** shade worked out beforehand, for a vehicle loaded from a file */ shade?: THREE.Texture; /** where hull armour hangs, when the sides are not those of a box */ hang?: Hang; /** what stands in the gun's way on the stern: within `arc` degrees of dead astern the gun is drawn no lower than `lift` degrees */ clear?: { arc: number; lift: number }; /** how far ahead of the turret's middle the gun turns up and down, for a gun whose mantlet sits at the turret's face */ trunnion?: number; /** a walker's legs, each turning about its hip */ legs: { b: Builder; hip: [number, number, number]; foot: [number, number, number] }[]; /** where smoke comes out when the hull is holed, and the usual exhausts */ vents: [number, number, number][] }
 const fresh = (): Vehicle => ({ hull: new Builder(), turret: new Builder(), gun: new Builder(), fans: [], hover: false, legs: [], vents: [] })
 
 /** Rows of small armour bricks on a face. */
@@ -768,6 +768,8 @@ export function manta(): Vehicle {
   v.vents = [[0.6, 1.3, 1.0], [0.6, 1.3, -1.0], [-0.8, 1.3, 0]]
   // a delta has one straight edge, the stern: armour stands there, on the rail
   v.hang = { band: [0.8, 1.08], runs: [{ axis: 'z', from: -1.5, to: 1.5, edge: -2.44, out: -1 }] }
+  // the fan's duct stands taller than the guns: turned astern they are carried over it and not through it
+  v.clear = { arc: 45, lift: 40 }
   // the fan spins, so it is made here whether or not the rest comes from a file
   const fan = new Builder()
   fan.add(rod(0.12, 0.12, 0.14, 'x', 10), 'steel')
