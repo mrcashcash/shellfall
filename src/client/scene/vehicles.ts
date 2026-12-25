@@ -298,12 +298,13 @@ export function hover(): Vehicle {
     }
     return pts
   }
-  // the blades of a thrust fan, which spin
+  // the blades of a thrust fan, which spin. The two fans hang off the stern, more than half below the deck, with the tops of their ducts
+  // at 1.41: the level gun's underside passes at 1.6, so it swings over them, and over the low cabin, the whole way round, even dipped 3 degrees
   const thrustFan = (s: number): void => {
     const fan = new Builder()
-    fan.add(rod(0.1, 0.1, 0.12, 'x', 10), 'steel')
-    for (let i = 0; i < 5; i++) fan.add(rbox(0.03, 0.52, 0.16, 0.01), 'steel', 0, Math.cos(i * 1.2566) * 0.3, Math.sin(i * 1.2566) * 0.3, i * 1.2566 + 0.0, 0.45, 0)
-    v.fans.push({ b: fan, at: [-1.62, 2.0, s * 0.85] })
+    fan.add(rod(0.085, 0.085, 0.11, 'x', 10), 'steel')
+    for (let i = 0; i < 5; i++) fan.add(rbox(0.028, 0.31, 0.13, 0.009), 'steel', 0, Math.cos(i * 1.2566) * 0.232, Math.sin(i * 1.2566) * 0.232, i * 1.2566 + 0.0, 0.45, 0)
+    v.fans.push({ b: fan, at: [-2.84, 0.94, s * 1.0] })
   }
   const file = authored('hover')
   if (file) {
@@ -316,9 +317,10 @@ export function hover(): Vehicle {
     addAuthored(file, 'hull', h)
     addAuthored(file, 'turret', t)
     addAuthored(file, 'gun', g)
-    antenna(h, 1.2, 1.56, -0.56, 1.6, 0.1)
     h.add(plan(outline(2.31, 1.71), 0.05, 0.01), 'beacon', 0, 0.96, 0)
+    // both whips stand on the turret's bin: on the cabin's roof the gun would sweep through one
     antenna(t, -0.78, 1.72, -0.3, 1.4, 0.1)
+    antenna(t, -0.9, 1.72, 0.3, 1.1, 0.1)
     for (const x of [1.5, 1.9, 2.3, 2.7]) g.add(torus(0.2, 0.018, 'x'), 'beacon', x + 0.07, 0, 0)
     return v
   }
@@ -336,10 +338,10 @@ export function hover(): Vehicle {
   bag.forEach(([x, z], i) => { if (i % 2 === 0) h.add(rod(0.028, 0.028, 0.04, 'y', 6), 'bright', x * 1.02, 0.87, z * 1.03) })
   h.add(plan(outline(1.9, 1.35), 0.04, 0.01), 'steel', 0.1, 1.14, 0)
   // cabin at the bow with a wrap-around screen
-  h.add(slab([[0.9, 1.14], [2.2, 1.14], [2.05, 1.4], [1.6, 1.68], [0.9, 1.68]], 1.5, 0.06), 'paint')
-  h.add(rbox(0.04, 0.3, 1.2, 0.01), 'glass', 1.86, 1.52, 0, 0, 0, -0.55)
+  h.add(slab([[0.9, 1.14], [2.2, 1.14], [2.05, 1.32], [1.7, 1.5], [0.9, 1.5]], 1.5, 0.06), 'paint')
+  h.add(rbox(0.04, 0.2, 1.2, 0.01), 'glass', 1.89, 1.41, 0, 0, 0, -0.55)
   for (const s of [-1, 1]) {
-    h.add(rbox(0.5, 0.22, 0.03, 0.01), 'glass', 1.35, 1.5, s * 0.755)
+    h.add(rbox(0.5, 0.16, 0.03, 0.01), 'glass', 1.35, 1.38, s * 0.755)
     headlight(h, 2.3, 1.2, s * 0.55, 0.11)
     // railings
     h.limb([-1.9, 1.5, s * 1.5], [0.8, 1.5, s * 1.5], 0.028, 0.028, 'steel', false)
@@ -347,19 +349,17 @@ export function hover(): Vehicle {
     // lift-fan intake on the deck
     h.add(rod(0.42, 0.42, 0.12, 'y', 20), 'steel', -0.1, 1.2, s * 1.0)
     grille(h, -0.1, 1.27, s * 1.0, 0.7, 0.7)
-    // thrust duct at the stern, on a pylon, with a rudder behind it
-    h.add(rbox(0.5, 0.5, 0.12, 0.03), 'paint', -1.75, 1.36, s * 0.85)
-    h.add(torus(0.6, 0.07, 'x'), 'paint', -1.8, 2.0, s * 0.85)
-    h.add(new THREE.CylinderGeometry(0.63, 0.6, 0.5, 24, 1, true).rotateZ(-Math.PI / 2), 'duct', -1.8, 2.0, s * 0.85)
-    h.add(rod(0.12, 0.08, 0.4, 'x', 12), 'steel', -1.75, 2.0, s * 0.85)
-    for (let i = 0; i < 3; i++) h.limb([-1.75, 2.0, s * 0.85], [-1.75, 2.0 + Math.cos(i * 2.094) * 0.6, s * 0.85 + Math.sin(i * 2.094) * 0.6], 0.03, 0.05, 'steel')
-    h.add(rbox(0.5, 1.1, 0.04, 0.01), 'paint', -2.35, 2.0, s * 0.85)
-    h.add(rod(0.03, 0.03, 1.2, 'y', 6), 'steel', -2.12, 2.0, s * 0.85)
-    h.add(new THREE.SphereGeometry(0.06, 8, 6), s < 0 ? 'red' : 'green', 1.2, 1.74, s * 0.7)
+    // thrust duct hung off the stern on two arms, with a rudder behind it
+    for (const k of [-1, 1]) h.add(rbox(1.2, 0.08, 0.07, 0.02), 'paint', -2.35, 1.095, s * 0.9 + k * 0.43)
+    h.add(torus(0.36, 0.035, 'x'), 'paint', -2.88, 1.12, s * 0.9)
+    h.add(new THREE.CylinderGeometry(0.375, 0.36, 0.44, 24, 1, true).rotateZ(-Math.PI / 2), 'duct', -2.88, 1.12, s * 0.9)
+    h.add(rod(0.08, 0.05, 0.3, 'x', 12), 'steel', -2.98, 1.12, s * 0.9)
+    for (let i = 0; i < 3; i++) h.limb([-2.94, 1.12, s * 0.9], [-2.94, 1.12 + Math.cos(i * 2.094) * 0.36, s * 0.9 + Math.sin(i * 2.094) * 0.36], 0.02, 0.035, 'steel')
+    h.add(rbox(0.3, 0.74, 0.03, 0.01), 'paint', -3.35, 1.12, s * 0.9)
+    h.add(rod(0.02, 0.02, 0.78, 'y', 6), 'steel', -3.2, 1.12, s * 0.9)
+    h.add(new THREE.SphereGeometry(0.05, 8, 6), s < 0 ? 'red' : 'green', 1.2, 1.5, s * 0.7)
     thrustFan(s)
   }
-  hatch(h, 1.3, 1.7, 0, 0.24)
-  antenna(h, 1.0, 1.7, -0.55, 1.6, 0.1)
   crate(h, -1.0, 1.16, 0, 0.6, 0.24, 0.5)
   h.add(torus(0.22, 0.03, 'y'), 'canvas', 0.7, 1.18, 1.05)
   h.add(plan(outline(2.31, 1.71), 0.05, 0.01), 'beacon', 0, 0.96, 0)
@@ -375,6 +375,7 @@ export function hover(): Vehicle {
   t.add(rbox(0.26, 0.2, 0.26, 0.03), 'paint', 0.1, 2.02, 0.5)
   t.add(new THREE.SphereGeometry(0.1, 12, 8), 'glass', 0.22, 2.04, 0.5)
   antenna(t, -0.7, 1.75, -0.5, 1.4, 0.1)
+  antenna(t, -0.75, 1.72, 0.45, 1.1, 0.1)
   // gun: a rail cannon — twin rails, coil rings and capacitor blocks
   g.add(rbox(0.7, 0.44, 0.7, 0.08), 'paint', 0.95, 0, 0)
   for (const s of [-1, 1]) {

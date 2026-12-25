@@ -4,7 +4,7 @@
      the three views when all are drawn; d how hurt it is (0 to 1), w=1 a wreck
      and w=2 one just blown apart (t is the seconds since), go the
      number of steps it has just driven, low the low quality setting, c the colour, p the paint; top and gear put on
-     the add-ons a player can unlock. With all=1 every vehicle is drawn once, from its file. -->
+     the add-ons a player can unlock; cam=x,y,z looks from that side only. With all=1 every vehicle is drawn once, from its file. -->
 <body style="margin:0;background:#3c4250;color:#fff;font:600 15px sans-serif">
 <div id="out" style="display:grid;grid-template-columns:repeat(2,1fr);gap:2px"></div>
 <script type="module">
@@ -47,7 +47,7 @@ function shot(label, view, body = one) {
   const t = document.createElement('span'); t.textContent = label; t.style.cssText = 'position:absolute;left:10px;top:8px;background:#000a;padding:3px 8px;border-radius:4px'
   d.append(img, t); return d
 }
-const views = [[1, 0.42, 0.8], [-0.9, 0.5, 0.9], [0.25, 1, -0.5]]
+const views = q.has('cam') ? [q.get('cam').split(',').map(Number)] : [[1, 0.42, 0.8], [-0.9, 0.5, 0.9], [0.25, 1, -0.5]]
 if (q.has('all')) {
   if (!q.has('plain')) await loadAuthored()
   for (let b = 0; b < 8; b++) document.getElementById('out').append(shot('Vehicle ' + b, views[q.has('v') ? Number(q.get('v')) : b % 2], b))

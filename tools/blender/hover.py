@@ -6,8 +6,15 @@ The Hover: an armoured hovercraft with a rail gun. Run with
 The blades of the two thrust fans are not here: they spin in the game, so the game builds them, along with the
 glowing band round the hull and the glowing rings on the gun. Sizes follow `hover()` in
 src/client/scene/vehicles.ts so the two fit each other: the hull is the same 28-cornered outline the band is drawn
-on, the thrust fans sit at (-1.62, 2.0, +-0.85), the turret turns about the middle, the gun pivot is at y = 1.8 and
+on, the thrust fans turn at (-2.84, 0.94, +-1.0), the turret turns about the middle, the gun pivot is at y = 1.8 and
 the muzzle 3.2 ahead of it. Nothing on the hull stands inside the circle the turret sweeps.
+
+The gun reaches 3.2 from the pivot, past every edge of the deck, and level its underside passes at y = 1.6. The
+hull tilts on a slope while the gun keeps its aim, so the gun can dip a few degrees below the deck's level: 3 degrees
+down, its underside is at 1.52 above the cabin and the rails, 1.5 at the engine cover and 1.43 at the muzzle. So
+nothing on the hull stands higher than that: the cabin's roof and the rails are low, and the two thrust fans do not
+stand on the deck but hang off the stern in a cradle, more than half below the deck's level, with their ducts' tops
+at 1.41. The gun then swings the whole way round without touching anything, level or 3 degrees down.
 """
 import math, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -166,7 +173,7 @@ studs(H, [(math.cos(i / 20 * 2 * PI) * 0.72, 1.215, math.sin(i / 20 * 2 * PI) * 
 LOW_B = [(1.1, -0.8), (1.95, -0.8), (2.2, -0.58), (2.2, 0.58), (1.95, 0.8), (1.1, 0.8)]
 LOW_T = [(1.1, -0.78), (1.94, -0.78), (2.18, -0.57), (2.18, 0.57), (1.94, 0.78), (1.1, 0.78)]
 ROOF = [(1.13, -0.64), (1.68, -0.64), (1.84, -0.48), (1.84, 0.48), (1.68, 0.64), (1.13, 0.64)]
-Y_DECK, Y_SILL, Y_ROOF = 1.14, 1.34, 1.56
+Y_DECK, Y_SILL, Y_ROOF = 1.14, 1.32, 1.46
 part(loft(LOW_B, Y_DECK, LOW_T, Y_SILL), H, 'paint', bevel=0.025, segs=2)
 part(loft(LOW_T, Y_SILL, ROOF, Y_ROOF), H, 'paint', bevel=0.02, segs=2)
 part(sweep(LOW_T, [(-0.02, Y_SILL - 0.012), (0.018, Y_SILL - 0.012), (0.018, Y_SILL + 0.012), (-0.02, Y_SILL + 0.012)]), H, 'steel', bevel=0)
@@ -202,15 +209,15 @@ pane(3, 0.16, 0.6)
 part(cyl(0.2, 0.2, 0.014, 'y', 24), H, 'steel', place(1.36, Y_ROOF + 0.014, 0), bevel=0.004, segs=1)
 part(cyl(0.165, 0.175, 0.016, 'y', 24), H, 'paint', place(1.36, Y_ROOF + 0.027, 0), bevel=0.006, segs=1)
 bit(box(0.06, 0.03, 0.16), H, 'steel', place(1.165, Y_ROOF + 0.02, 0))
-part(tube([(1.42, Y_ROOF + 0.03, -0.07), (1.42, Y_ROOF + 0.05, -0.05), (1.42, Y_ROOF + 0.05, 0.05), (1.42, Y_ROOF + 0.03, 0.07)], 0.007, 4), H, 'steel', bevel=0)
+part(tube([(1.42, Y_ROOF + 0.025, -0.07), (1.42, Y_ROOF + 0.04, -0.05), (1.42, Y_ROOF + 0.04, 0.05), (1.42, Y_ROOF + 0.025, 0.07)], 0.007, 4), H, 'steel', bevel=0)
 part(cyl(0.07, 0.085, 0.025, 'y', 12), H, 'paint', place(1.68, Y_ROOF + 0.02, -0.3), bevel=0.005, segs=1)
 
 
 def cabin_side(s):
-    part(tube([(1.22, Y_ROOF + 0.01, s * 0.6), (1.25, Y_ROOF + 0.04, s * 0.6), (1.5, Y_ROOF + 0.04, s * 0.6), (1.53, Y_ROOF + 0.01, s * 0.6)], 0.009, 4), H, 'steel', bevel=0)
+    part(tube([(1.22, Y_ROOF + 0.01, s * 0.6), (1.25, Y_ROOF + 0.035, s * 0.6), (1.5, Y_ROOF + 0.035, s * 0.6), (1.53, Y_ROOF + 0.01, s * 0.6)], 0.009, 4), H, 'steel', bevel=0)
     # running lights: red to port, green to starboard
-    bit(cyl(0.035, 0.04, 0.03, 'y', 10), H, 'steel', place(1.64, Y_ROOF + 0.02, s * 0.56), bevel=0.004)
-    part(ball(0.032, 10, 6), H, 'red' if s < 0 else 'green', place(1.64, Y_ROOF + 0.045, s * 0.56), bevel=0, smooth=80)
+    bit(cyl(0.035, 0.04, 0.02, 'y', 10), H, 'steel', place(1.64, Y_ROOF + 0.015, s * 0.56), bevel=0.004)
+    part(ball(0.028, 10, 6), H, 'red' if s < 0 else 'green', place(1.64, Y_ROOF + 0.022, s * 0.56), bevel=0, smooth=80)
     # headlight in a housing behind a guard
     lx, ly, lz = 2.24, 1.245, s * 0.4
     part(cyl(0.085, 0.07, 0.13, 'x', 18), H, 'steel', place(lx, ly, lz), bevel=0.01)
@@ -225,7 +232,7 @@ def cabin_side(s):
     bit(box(0.07, 0.05, 0.05), H, 'steel', place(2.0, 1.175, s * 0.95))
     part(cyl(0.02, 0.02, 0.24, 'x', 8), H, 'steel', place(2.0, 1.21, s * 0.95), bevel=0.004, segs=1)
     part(torus(0.045, 0.014, 'z', 12, 6), H, 'steel', place(1.62, 1.19, s * 1.08), bevel=0)
-    part(torus(0.045, 0.014, 'x', 12, 6), H, 'steel', place(-2.0, 1.19, s * 0.5), bevel=0)
+    part(torus(0.045, 0.014, 'x', 12, 6), H, 'steel', place(-2.0, 1.19, s * 0.68), bevel=0)
     # deck hatch over the lift engine
     bit(box(0.42, 0.024, 0.36), H, 'paint', place(0.72, 1.165, s * 1.1), bevel=0.008)
     studs(H, [(0.72 + bx, 1.18, s * 1.1 + bz) for bx in (-0.18, 0, 0.18) for bz in (-0.15, 0.15)], 0.012, 0.012)
@@ -248,87 +255,108 @@ bit(box(0.2, 0.12, 0.05), H, 'paint', place(1.4, 1.25, -0.82), bevel=0.008)
 part(tube([(1.5, 1.25, -0.83), (1.6, 1.25, -0.85), (1.6, 1.17, -0.85)], 0.009, 4), H, 'rubber', bevel=0)
 
 
+FX, FY, FZ = -2.97, 0.94, 1.0  # the middle of a thrust duct
+FAN = 1.19  # how big the duct is: its outside is 0.395 of this across the middle, so its top is at 1.41
+PYLON = 1.41  # the top of the pylon over each duct
+
+
 def deck_side(s):
     # lift-fan intake: a raised ring, the fan standing still inside, a guard of bars over it
     ix, iz = -0.1, s * 1.1
-    part(moved(lathe_y([(1.15, 0.35), (1.235, 0.35), (1.265, 0.325), (1.265, 0.295), (1.2, 0.285), (1.15, 0.285)], 32, close_start=False, close_end=False), place(ix, 0, iz)), H, 'paint', bevel=0)
+    part(moved(lathe_y([(1.15, 0.35), (1.205, 0.35), (1.235, 0.325), (1.235, 0.295), (1.19, 0.285), (1.15, 0.285)], 32, close_start=False, close_end=False), place(ix, 0, iz)), H, 'paint', bevel=0)
     part(cyl(0.29, 0.29, 0.01, 'y', 24), H, 'rubber', place(ix, 1.165, iz), bevel=0)
-    part(cyl(0.06, 0.07, 0.07, 'y', 12), H, 'steel', place(ix, 1.2, iz), bevel=0.006, segs=1)
+    part(cyl(0.06, 0.07, 0.05, 'y', 12), H, 'steel', place(ix, 1.19, iz), bevel=0.006, segs=1)
     for i in range(7):
         a = i / 7 * 2 * PI
-        part(box(0.2, 0.01, 0.09), H, 'steel', place(ix + math.cos(a) * 0.17, 1.2, iz + math.sin(a) * 0.17, 0, -a, 0) @ Matrix.Rotation(0.45, 4, 'X'), bevel=0)
+        part(box(0.2, 0.01, 0.07), H, 'steel', place(ix + math.cos(a) * 0.17, 1.19, iz + math.sin(a) * 0.17, 0, -a, 0) @ Matrix.Rotation(0.45, 4, 'X'), bevel=0)
     for r in (0.11, 0.21):
-        part(torus(r, 0.007, 'y', 20, 4), H, 'steel', place(ix, 1.262, iz), bevel=0)
+        part(torus(r, 0.007, 'y', 20, 4), H, 'steel', place(ix, 1.232, iz), bevel=0)
     for i in range(8):
         a = (i + 0.5) / 8 * 2 * PI
-        part(tube([(ix + math.cos(a) * 0.03, 1.262, iz + math.sin(a) * 0.03), (ix + math.cos(a) * 0.31, 1.262, iz + math.sin(a) * 0.31)], 0.007, 4), H, 'steel', bevel=0)
-    studs(H, [(ix + math.cos((i + 0.5) / 10 * 2 * PI) * 0.335, 1.262, iz + math.sin((i + 0.5) / 10 * 2 * PI) * 0.335) for i in range(10)], 0.011, 0.012)
-    # railing along the deck edge
-    posts = [(1.5, 1.28), (1.04, 1.4), (0.52, 1.45), (0.0, 1.497), (-0.47, 1.49), (-0.93, 1.478), (-1.34, 1.413), (-1.6, 1.31)]
-    part(tube([(posts[0][0] + 0.1, 1.15, s * (posts[0][1] - 0.03))] + [(x, 1.5, s * z) for x, z in posts] + [(posts[-1][0] - 0.08, 1.15, s * (posts[-1][1] - 0.03))], 0.02, 8), H, 'steel', bevel=0)
-    part(tube([(x, 1.33, s * z) for x, z in posts], 0.013, 4), H, 'steel', bevel=0)
-    for x, z in posts[1:-1]:
-        part(cyl(0.015, 0.017, 0.35, 'y', 6), H, 'steel', place(x, 1.325, s * z), bevel=0)
+        part(tube([(ix + math.cos(a) * 0.03, 1.232, iz + math.sin(a) * 0.03), (ix + math.cos(a) * 0.31, 1.232, iz + math.sin(a) * 0.31)], 0.007, 4), H, 'steel', bevel=0)
+    studs(H, [(ix + math.cos((i + 0.5) / 10 * 2 * PI) * 0.335, 1.232, iz + math.sin((i + 0.5) / 10 * 2 * PI) * 0.335) for i in range(10)], 0.011, 0.012)
+    # railing along the deck edge, lower towards its ends, which are further out under the gun
+    posts = [(1.5, 1.28, 1.44), (1.04, 1.4, 1.47), (0.52, 1.45, 1.47), (0.0, 1.497, 1.47), (-0.47, 1.49, 1.47), (-0.93, 1.478, 1.47), (-1.34, 1.413, 1.45), (-1.6, 1.31, 1.44)]
+    part(tube([(posts[0][0] + 0.1, 1.15, s * (posts[0][1] - 0.03))] + [(x, y, s * z) for x, z, y in posts] + [(posts[-1][0] - 0.08, 1.15, s * (posts[-1][1] - 0.03))], 0.02, 8), H, 'steel', bevel=0)
+    part(tube([(x, 1.32, s * z) for x, z, y in posts], 0.013, 4), H, 'steel', bevel=0)
+    for x, z, y in posts[1:-1]:
+        part(cyl(0.015, 0.017, y - 1.15, 'y', 6), H, 'steel', place(x, (y + 1.15) / 2, s * z), bevel=0)
         part(cyl(0.035, 0.04, 0.02, 'y', 8), H, 'steel', place(x, 1.165, s * z), bevel=0)
 
-    # thrust duct at the stern: a ring on a pylon, with the motor and its stators behind where the blades run
-    cx, cy, cz = -1.8, 2.0, s * 0.85
-    part(prism([(-2.05, 1.14), (-1.5, 1.14), (-1.58, 1.4), (-2.0, 1.4)], 0.26), H, 'paint', place(0, 0, cz), bevel=0.02)
-    studs(H, [(x, 1.2, cz + k * 0.132) for x in (-1.95, -1.78, -1.6) for k in (-1, 1)], 0.014, 0.02, 'z')
-    ring = [(0.27, 0.64), (0.22, 0.672), (0.05, 0.68), (-0.27, 0.648), (-0.285, 0.625), (-0.1, 0.6), (0.2, 0.6), (0.27, 0.64)]
-    part(lathe(ring, 40, close_start=False, close_end=False), H, 'paint', place(cx, cy, cz), bevel=0, smooth=50)
-    part(torus(0.683, 0.008, 'x', 40, 4), H, 'steel', place(cx + 0.16, cy, cz), bevel=0)
-    part(lathe([(0.115, 0.1), (0.1, 0.115), (-0.2, 0.125), (-0.36, 0.09), (-0.47, 0.03)], 20), H, 'steel', place(cx, cy, cz), bevel=0)
+    # thrust fan: it hangs off the stern, more than half of it below the deck, so that the gun passes over it. The
+    # duct lies in a cradle of two arms from the hull and under a swept pylon from the deck; the motor and its
+    # stators are behind where the blades run
+    cx, cy, cz, f = FX, FY, s * FZ, FAN
+    ring = [(0.22, 0.375), (0.18, 0.39), (0.04, 0.395), (-0.22, 0.374), (-0.235, 0.36), (-0.08, 0.35), (0.17, 0.35), (0.22, 0.375)]
+    part(lathe([(x * f, r * f) for x, r in ring], 40, close_start=False, close_end=False), H, 'paint', place(cx, cy, cz), bevel=0, smooth=50)
+    part(torus(0.396 * f, 0.006, 'x', 40, 4), H, 'steel', place(cx + 0.12 * f, cy, cz), bevel=0)
+    part(lathe([(x * f, r * f) for x, r in ((0.06, 0.07), (0.05, 0.08), (-0.13, 0.085), (-0.24, 0.06), (-0.31, 0.02))], 20), H, 'steel', place(cx, cy, cz), bevel=0)
     for i in range(5):
         a = (i + 0.25) / 5 * 2 * PI
-        part(box(0.17, 0.52, 0.022), H, 'paint', place(cx - 0.08, cy, cz, a, 0, 0) @ place(0, 0.36, 0), bevel=0.005, segs=1)
+        part(box(0.11 * f, 0.3 * f, 0.018), H, 'paint', place(cx - 0.06 * f, cy, cz, a, 0, 0) @ place(0, 0.21 * f, 0), bevel=0.004, segs=1)
     # a guard of rings and spokes ahead of the blades
-    for r in (0.21, 0.42, 0.615):
-        part(torus(r, 0.01, 'x', 32, 4), H, 'steel', place(cx + 0.3, cy, cz), bevel=0)
+    gx = cx + 0.235 * f
+    for r in (0.12, 0.24, 0.335):
+        part(torus(r * f, 0.008, 'x', 32, 4), H, 'steel', place(gx, cy, cz), bevel=0)
     for i in range(8):
         a = i / 8 * 2 * PI
-        c, sn = math.cos(a), math.sin(a)
-        part(tube([(cx + 0.3, cy + c * 0.05, cz + sn * 0.05), (cx + 0.3, cy + c * 0.615, cz + sn * 0.615), (cx + 0.26, cy + c * 0.645, cz + sn * 0.645)], 0.008, 4), H, 'steel', bevel=0)
-    part(cyl(0.06, 0.06, 0.03, 'x', 12), H, 'steel', place(cx + 0.3, cy, cz), bevel=0.005, segs=1)
-    # struts from the deck, and the drive coming up from the engine
-    part(tube([(-1.8, 1.14, s * 1.2), (-1.8, 1.66, s * 1.41)], 0.025, 8), H, 'steel', bevel=0)
-    part(tube([(-1.45, 1.14, s * 1.22), (-1.72, 1.63, s * 1.4)], 0.02, 8), H, 'steel', bevel=0)
-    part(tube([(-1.96, 1.5, s * 0.2), (-1.96, 2.0, s * 0.76)], 0.05, 8), H, 'steel', bevel=0)
+        c, sn = math.cos(a) * f, math.sin(a) * f
+        part(tube([(gx, cy + c * 0.04, cz + sn * 0.04), (gx, cy + c * 0.335, cz + sn * 0.335), (gx - 0.04, cy + c * 0.365, cz + sn * 0.365)], 0.007, 4), H, 'steel', bevel=0)
+    part(cyl(0.05, 0.05, 0.025, 'x', 12), H, 'steel', place(gx, cy, cz), bevel=0.005, segs=1)
+    # the cradle: an arm either side of the duct, reaching aft out of the hull above the glowing band
+    for k in (-1, 1):
+        az = cz + k * 0.5
+        part(box(1.5, 0.08, 0.07), H, 'paint', place(-2.45, 1.095, az), bevel=0.012)
+        studs(H, [(x, 1.137, az) for x in (-2.5, -2.65, -2.8, -2.95, -3.1)], 0.012, 0.012)
+        for x in (cx + 0.14, cx - 0.17):
+            bit(box(0.1, 0.13, 0.07), H, 'steel', place(x, 1.085, cz + k * 0.455), bevel=0.008)
+    part(prism([(-2.15, 1.15), (-1.7, 1.15), (-1.9, 1.29), (cx + 0.25, PYLON), (cx - 0.08, PYLON), (cx - 0.08, PYLON - 0.035), (cx + 0.22, PYLON - 0.045)], 0.06), H, 'paint', place(0, 0, cz), bevel=0.012)
+    studs(H, [(x, 1.2, cz + k * 0.032) for x in (-1.85, -1.98, -2.11) for k in (-1, 1)], 0.014, 0.02, 'z')
+    rise = (PYLON - 1.29) / (cx + 0.25 + 1.9)
+    rivets(H, [(-2.1 - j * 0.15, 1.28 + (-0.2 - j * 0.15) * rise, cz + e * 0.031) for j in range(4) for e in (-1, 1)], 0.01)
     # twin rudders in the wash, hung between two bars and tied together
-    for y in (1.37, 2.63):
-        bit(box(0.22, 0.04, 0.62), H, 'steel', place(-2.13, y, cz), bevel=0.008)
+    rx, ry = cx - 0.38, 0.385 * f
+    for y in (cy - ry, cy + ry):
+        bit(box(0.2, 0.03, 0.5), H, 'steel', place(rx - 0.01, y, cz), bevel=0.006)
     for k in (-1, 1):
-        rz = cz + k * 0.24
-        part(prism([(-2.6, 1.46), (-2.6, 2.54), (-2.5, 2.6), (-2.12, 2.6), (-2.12, 1.4), (-2.5, 1.4)], 0.036), H, 'paint', place(0, 0, rz), bevel=0.012)
-        part(cyl(0.018, 0.018, 1.3, 'y', 8), H, 'steel', place(-2.16, 2.0, rz), bevel=0)
-        for y in (1.6, 2.0, 2.4):
-            bit(box(0.1, 0.05, 0.05), H, 'steel', place(-2.17, y, rz), bevel=0.005)
-        rivets(H, [(-2.3 - j * 0.1, y, rz + e * 0.019) for j in range(3) for y in (1.5, 2.5) for e in (-1, 1)], 0.01)
-    part(tube([(-2.52, 2.3, cz - 0.24), (-2.52, 2.3, cz + 0.24)], 0.012, 6), H, 'bright', bevel=0)
+        rz = cz + k * 0.19
+        part(prism([(rx - 0.28, cy - ry + 0.055), (rx - 0.28, cy + ry - 0.055), (rx - 0.22, cy + ry - 0.015), (rx, cy + ry - 0.015), (rx, cy - ry + 0.015), (rx - 0.22, cy - ry + 0.015)], 0.03), H, 'paint', place(0, 0, rz), bevel=0.01)
+        part(cyl(0.014, 0.014, ry * 2 + 0.03, 'y', 8), H, 'steel', place(rx - 0.03, cy, rz), bevel=0)
+        for y in (cy - 0.3, cy, cy + 0.3):
+            bit(box(0.07, 0.04, 0.045), H, 'steel', place(rx - 0.035, y, rz), bevel=0.005)
+        rivets(H, [(rx - 0.12 - j * 0.06, y, rz + e * 0.016) for j in range(3) for y in (cy - ry + 0.075, cy + ry - 0.075) for e in (-1, 1)], 0.008)
+    part(tube([(rx - 0.24, cy + 0.24, cz - 0.19), (rx - 0.24, cy + 0.24, cz + 0.19)], 0.01, 6), H, 'bright', bevel=0)
     for k in (-1, 1):
-        bit(box(0.05, 0.05, 0.03), H, 'steel', place(-2.52, 2.3, cz + k * 0.24), bevel=0.004)
-    # tail light on the engine cover, exhaust stack
+        bit(box(0.04, 0.04, 0.03), H, 'steel', place(rx - 0.24, cy + 0.24, cz + k * 0.19), bevel=0.004)
+    # tail light on the engine cover; the exhaust leaves the cover's side and runs aft along the deck
     bit(box(0.03, 0.08, 0.1), H, 'steel', place(-2.1, 1.3, s * 0.16))
     part(cyl(0.03, 0.03, 0.02, 'x', 10), H, 'red', place(-2.118, 1.3, s * 0.16), bevel=0)
-    part(tube([(-1.21, 1.42, s * 0.15), (-1.21, 1.66, s * 0.15), (-1.31, 1.77, s * 0.15)], 0.045, 12), H, 'steel', bevel=0)
-    part(cyl(0.034, 0.034, 0.012, 'x', 12), H, 'rubber', place(-1.312, 1.772, s * 0.15, 0, 0, 2.31), bevel=0)
-    part(torus(0.05, 0.01, 'y', 12, 4), H, 'steel', place(-1.21, 1.5, s * 0.15), bevel=0)
+    part(tube([(-1.45, 1.3, s * 0.25), (-1.45, 1.3, s * 0.35), (-1.55, 1.3, s * 0.4), (-1.98, 1.3, s * 0.4), (-2.1, 1.34, s * 0.4)], 0.04, 12), H, 'steel', bevel=0)
+    part(cyl(0.03, 0.03, 0.012, 'x', 12), H, 'rubber', place(-2.102, 1.341, s * 0.4, 0, 0, -0.32), bevel=0)
+    part(torus(0.045, 0.01, 'x', 12, 4), H, 'steel', place(-1.7, 1.3, s * 0.4), bevel=0)
+    for x in (-1.62, -1.9):
+        bit(box(0.05, 0.12, 0.05), H, 'steel', place(x, 1.22, s * 0.4), bevel=0.005)
 
 
 mirror_z(deck_side)
 
-# engine cover between the ducts, breathing through a sunken grille
-cover = prism([(-2.1, 1.14), (-1.12, 1.14), (-1.12, 1.4), (-1.3, 1.56), (-1.95, 1.56), (-2.1, 1.42)], 0.54)
-part(cut(cover, moved(box(0.52, 0.14, 0.38), place(-1.64, 1.56, 0))), H, 'paint', bevel=0.025, segs=2)
-bit(cut(box(0.62, 0.02, 0.48), box(0.52, 0.1, 0.38)), H, 'paint', place(-1.64, 1.567, 0), bevel=0.006)
+# engine cover on the stern deck, breathing through a sunken grille; it is low enough for the gun to pass over
+cover = prism([(-2.1, 1.14), (-1.12, 1.14), (-1.12, 1.35), (-1.26, 1.45), (-1.95, 1.45), (-2.08, 1.37)], 0.54)
+part(cut(cover, moved(box(0.52, 0.14, 0.38), place(-1.64, 1.45, 0))), H, 'paint', bevel=0.025, segs=2)
+bit(cut(box(0.62, 0.02, 0.48), box(0.52, 0.1, 0.38)), H, 'paint', place(-1.64, 1.457, 0), bevel=0.006)
 for i in range(6):
-    part(box(0.025, 0.075, 0.37), H, 'steel', place(-1.86 + i * 0.088, 1.52, 0, 0, 0, 0.6), bevel=0)
-studs(H, [(-1.64 + bx, 1.58, bz) for bx in (-0.285, 0, 0.285) for bz in (-0.215, 0.215)], 0.012, 0.012)
-bit(box(0.02, 0.16, 0.3), H, 'paint', place(-1.115, 1.27, 0), bevel=0.005)
-studs(H, [(-1.1, 1.27 + by, bz) for by in (-0.06, 0.06) for bz in (-0.12, 0.12)], 0.01, 0.012, 'x')
-# tow ring at the stern
-bit(box(0.08, 0.05, 0.12), H, 'steel', place(-2.14, 1.16, 0), bevel=0.008)
-part(torus(0.055, 0.018, 'z', 14, 6), H, 'steel', place(-2.17, 1.21, 0), bevel=0)
+    part(box(0.025, 0.075, 0.37), H, 'steel', place(-1.86 + i * 0.088, 1.41, 0, 0, 0, 0.6), bevel=0)
+studs(H, [(-1.64 + bx, 1.47, bz) for bx in (-0.285, 0, 0.285) for bz in (-0.215, 0.215)], 0.012, 0.012)
+bit(box(0.02, 0.16, 0.3), H, 'paint', place(-1.115, 1.25, 0), bevel=0.005)
+studs(H, [(-1.1, 1.25 + by, bz) for by in (-0.06, 0.06) for bz in (-0.12, 0.12)], 0.01, 0.012, 'x')
+# the drive: a shaft in a casing from the engine over the stern to a gearbox, and a cross shaft from it to each fan
+part(tube([(-2.0, 1.3, 0), (-2.5, 1.2, 0), (FX - 0.06, FY + 0.03, 0)], 0.06, 12), H, 'steel', bevel=0)
+part(torus(0.065, 0.014, 'x', 14, 6), H, 'steel', place(-2.13, 1.28, 0, 0, 0, 0.19), bevel=0)
+part(box(0.22, 0.22, 0.26), H, 'paint', place(FX - 0.06, FY, 0), bevel=0.02)
+studs(H, [(FX - 0.06 + bx, FY + 0.112, bz) for bx in (-0.07, 0.07) for bz in (-0.09, 0.09)], 0.012, 0.012)
+part(tube([(FX - 0.06, FY, -FZ + 0.42), (FX - 0.06, FY, FZ - 0.42)], 0.045, 12), H, 'steel', bevel=0)
+for z in (-0.55, -0.145, 0.145, 0.55):
+    part(cyl(0.068, 0.068, 0.03, 'z', 14), H, 'steel', place(FX - 0.06, FY, z), bevel=0.005, segs=1)
 
 # stowage: fuel cans in a rack to port, a strapped crate to starboard, a lifebelt and a boat hook on the rails
 for k in (-1, 1):
@@ -340,9 +368,9 @@ part(box(0.37, 0.02, 0.025), H, 'canvas', place(-1.25, 1.39, -1.115), bevel=0)
 part(box(0.4, 0.2, 0.34), H, 'canvas', place(-1.25, 1.256, 1.0), bevel=0.015)
 for x in (-1.36, -1.14):
     part(box(0.04, 0.21, 0.35), H, 'steel', place(x, 1.258, 1.0), bevel=0.003, segs=1)
-part(torus(0.17, 0.042, 'z', 24, 8), H, 'canvas', place(0.78, 1.4, 1.385, 0, 0.1, 0), bevel=0)
+part(torus(0.17, 0.042, 'z', 24, 8), H, 'canvas', place(0.78, 1.29, 1.385, 0, 0.1, 0), bevel=0)
 for a in (0.8, 2.37, 3.94, 5.5):
-    part(torus(0.045, 0.006, 'y', 10, 4), H, 'red', place(0.78 + math.cos(a) * 0.17, 1.4 + math.sin(a) * 0.17, 1.385, 0, 0.1, a - PI / 2) @ Matrix.Rotation(PI / 2, 4, 'Z'), bevel=0)
+    part(torus(0.045, 0.006, 'y', 10, 4), H, 'red', place(0.78 + math.cos(a) * 0.17, 1.29 + math.sin(a) * 0.17, 1.385, 0, 0.1, a - PI / 2) @ Matrix.Rotation(PI / 2, 4, 'Z'), bevel=0)
 part(tube([(0.95, 1.37, -1.385), (-0.85, 1.37, -1.455)], 0.016, 6), H, 'canvas', bevel=0)
 part(tube([(0.95, 1.37, -1.385), (1.02, 1.37, -1.382), (1.05, 1.4, -1.38), (1.02, 1.43, -1.382)], 0.008, 4), H, 'steel', bevel=0)
 for x, z in ((0.52, -1.425), (-0.47, -1.465)):
