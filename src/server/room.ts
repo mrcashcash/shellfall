@@ -272,6 +272,7 @@ export class Room extends DurableObject<Env> {
     if (this.tag(ws).gone) return
     const id = this.idOf(ws)
     if (id) {
+      const sat = core.match.players.some(q => q.id === id)
       // Before a match that banks are brought to, the accounts say what each player has free and set it aside: what was
       // heard when they joined may since have gone into another room. It is also the moment anyone banned meanwhile is put out.
       const people = core.starting(id, raw)
@@ -287,6 +288,8 @@ export class Room extends DurableObject<Env> {
         const idle = people.filter(p => !staked(p))
         if (got && idle.length) this.writes.push(this.accounts().release(code, idle).catch(() => undefined))
       } else core.receive(id, raw, now)
+      // whoever gave up their seat has left: their sockets go too, so that they do not stay on as watchers past the limit
+      if (sat && !core.match.players.some(q => q.id === id)) for (const w of this.live()) if (this.idOf(w) === id) this.shut(w, 1000, 'left')
     } else {
       const hello = RoomCore.parseHello(raw)
       if (!hello) return this.shut(ws, 1008, 'say hello first')

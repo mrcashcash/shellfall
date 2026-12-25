@@ -348,11 +348,11 @@ export function clubScreen(start: ClubView, mine: string | null, act: { back(): 
 
   function page(c: ClubFull, view: ClubMine | null, sent: ClubChallenges | null, rival: boolean): (HTMLElement | false | null)[] {
     const record = recordOf(c)
-    const role = view?.role ?? null, people = Array.isArray(c.members) ? c.members : []
+    const role = view?.role ?? null, people = Array.isArray(c.members) ? c.members : [], here = new Set(Array.isArray(view?.online) ? view.online : [])
     const row: ClubRow = { ...c, members: people.length }
     const stat = (label: string, value: string) => h('li', null, h('strong', null, value), h('span', null, label))
     const member = (m: ClubMember) => h('li', { class: m.id === me ? 'you' : '' },
-      m.online === true && h('i', { class: 'online', role: 'img', title: td('club.online'), 'aria-label': td('club.online') }),
+      here.has(m.id) && h('i', { class: 'online', role: 'img', title: td('club.online'), 'aria-label': td('club.online') }),
       h('bdi', null, nm(m.name)), h('small', null, td(`club.role.${m.role}`)), h('small', null, m.placed ? td('club.points', { n: m.points }) : td('club.unplaced')),
       role && m.id !== me && h('span', { class: 'acts' },
         role === 'owner' && m.role === 'member' && h('button', { type: 'button', class: 'quiet', onclick: () => void press(c.id, clubs.role(c.id, m.id, 'officer')) }, td('club.promote')),

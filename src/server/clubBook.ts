@@ -245,6 +245,8 @@ export class ClubBook {
     this.sql.exec('DELETE FROM club_members WHERE id = ?', id)
     // whoever has gone, by any way out, knows the club room's code: the next member to ask gets a new room
     this.sql.exec("UPDATE clubs SET room = '' WHERE id = ?", seat.club)
+    // and the code of every match their club has agreed: those get a new room too
+    this.sql.exec("UPDATE club_challenges SET room = '' WHERE state = 'agreed' AND (a = ? OR b = ?)", seat.club, seat.club)
     if (seat.role !== 'owner') return
     if (next) {
       this.sql.exec("UPDATE club_members SET role = 'owner' WHERE id = ?", next)

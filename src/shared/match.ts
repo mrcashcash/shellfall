@@ -1065,6 +1065,14 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       const wasEmpty = humansOn(m).length === 0
       // in a club match the side is the club's, and whoever is of neither club has no seat
       const war = m.config.clubMatch, side = war ? warSide(war, action.club) : null
+      if (known && war && inLobby && known.team !== side) {
+        // whoever has left their club since they sat down, or changed sides, does not keep the seat
+        m.players = m.players.filter(k => k !== known)
+        if (m.check) m.check.here = m.check.here.filter(id => id !== known.id)
+        fixHost(m)
+        fx.push({ e: 'state' })
+        return 'that room is a club match'
+      }
       if (known) {
         known.connected = true
         if (m.away) delete m.away[known.id]

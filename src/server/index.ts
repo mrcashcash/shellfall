@@ -328,11 +328,8 @@ export default {
         // a club's page is its whole record and a look through every live room: plenty for reading, not for hammering
         if (!(await allowed(env, req, 'clubview', 600))) return Response.json({ error: 'too many, try later' }, { status: 429 })
         const res = await books.fetch(`https://records/clubs/${id}`)
-        if (!res.ok) return res
-        // the books know the members; only the directory knows which of them are in a room right now
-        const { club } = (await res.json()) as { club: { members: { id: string }[] } }
-        const here = await env.DIRECTORY.get(env.DIRECTORY.idFromName('main')).fetch(`https://dir/in?ids=${club.members.map(m => m.id).join(',')}`).then(async r => ((await r.json()) as { ids: string[] }).ids).catch((): string[] => [])
-        return Response.json({ club: { ...club, members: club.members.map(m => ({ ...m, online: here.includes(m.id) })) } })
+        // who is in a room right now is not part of the page: only a member is told, with their own view of the club
+        return res
       }
       // club matches: a challenge is sent, listed, answered or taken back, and an agreed one has a room
       const war = parts.length === 4 && ['challenge', 'challenges', 'war'].includes(parts[3]) ? parts[3] : parts.length === 5 && parts[3] === 'challenge' ? (parts[4] === 'answer' ? 'chanswer' : parts[4] === 'withdraw' ? 'chwithdraw' : '') : ''
@@ -350,9 +347,17 @@ export default {
       const who = await whoIs(env, body)
       if (!body || !who) return Response.json({ error: 'bad request' }, { status: 400 })
       // someone the operator has muted may not chat: nor write on a board. If the accounts cannot be asked, the line goes up
-      if (op === 'post' && ((await accounts(env).admit(body.session ?? null, await playerId(body.token as string)).then(a => (a.ok && a.muted) || 0).catch(() => 0)) > Date.now())) return Response.json({ error: 'muted' }, { status: 403 })
+      if (op === 'post' && ((await accounts(env).mutedUntil(who).catch(() => 0)) > Date.now())) return Response.json({ error: 'muted' }, { status: 403 })
       // only the fields a club action reads go on; the books check each of them
       const ask = (more: object = {}) => books.fetch(`https://records/club/${op}?who=${who}&club=${id}`, { method: 'POST', body: JSON.stringify({ name: body.name, as: body.as, tag: body.tag, colour: body.colour, join: body.join, target: body.target, accept: body.accept, role: body.role, text: body.text, post: body.post, to: body.to, size: body.size, at: body.at, challenge: body.challenge, ...more }) })
+      if (op === 'mine') {
+        const seen = await ask()
+        if (!seen.ok) return seen
+        // the books know the members; only the directory knows which of them are in a room right now. A member is told, nobody else
+        const ids = await books.fetch(`https://records/clubs/${id}`).then(async r => ((await r.json()) as { club: { members: { id: string }[] } }).club.members.map(m => m.id)).catch((): string[] => [])
+        const online = !ids.length ? [] : await env.DIRECTORY.get(env.DIRECTORY.idFromName('main')).fetch(`https://dir/in?ids=${ids.join(',')}`).then(async r => ((await r.json()) as { ids: string[] }).ids).catch((): string[] => [])
+        return Response.json({ ...((await seen.json()) as object), online })
+      }
       if (op !== 'room' && op !== 'war') return ask()
       // the club's own private room, or the one room of an agreed club match: the books keep its code, and only from here can it be seen whether that room still stands
       const kept = await ask()

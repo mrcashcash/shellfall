@@ -6,7 +6,7 @@ export { WAR_SIZES, type ClubChallenge, type ClubWarRow }
 export type ClubRole = 'owner' | 'officer' | 'member'
 export type ClubJoin = 'open' | 'request'
 export interface ClubRow { id: string; name: string; tag: string; colour: number; join: ClubJoin; members: number; points: number; /** club matches won and lost */ wins?: number; losses?: number }
-export interface ClubMember { id: string; name: string; role: ClubRole; points: number; placed: boolean; /** in a room right now */ online?: boolean }
+export interface ClubMember { id: string; name: string; role: ClubRole; points: number; placed: boolean }
 /** Someone by id and the name the books show for them. */
 export interface Person { id: string; name: string }
 /** One counted match a member played, as anyone may see it: who came where, and which of them are members. */
@@ -24,7 +24,7 @@ export type ClubSort = 'points' | 'wins'
 /** One line on a club's message board. `role` is empty when the writer has since left. */
 export interface ClubPost { id: number; by: string; role: ClubRole | ''; mine: boolean; text: string; at: number }
 /** A member's own view of their club: requests come only to the owner and officers. */
-export interface ClubMine { role: ClubRole; requests: { id: string; name: string }[]; /** invitations not yet answered: owner and officers only */ invites?: Person[] }
+export interface ClubMine { role: ClubRole; requests: { id: string; name: string }[]; /** invitations not yet answered: owner and officers only */ invites?: Person[]; /** the members in a room right now */ online?: string[] }
 /** What /api/me says of the asker's club. */
 export interface MyClub { id: string; name: string; tag: string; colour: number; role: ClubRole }
 /** Every answer is either what was asked for or a short reason in English. */
