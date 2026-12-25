@@ -102,6 +102,8 @@ export const NAPALM_BURN = 2
 export const SCATTER_PIECES = 5
 export const SCATTER_STEP = 0.07
 export const SCATTER_SIDE = 0.03
+/** how far to either side of the middle one a Trident's outer shells leave the barrel, in radians: they part as they fly */
+export const TRIDENT_FAN = 0.085
 /** how many craters a Furrow cuts, the first where it lands and the rest one blast radius apart beyond it */
 export const FURROW_CUTS = 5
 /** the furthest a Shunt slides a tank: one standing right at the blast. Further out it is less, down to nothing at the edge */

@@ -4,7 +4,7 @@ import {
 import type { Rng } from './rng'
 import { crater, heightAt, inBounds, mound, normalAt } from './terrain'
 import type { Aim, DropKind, FieldKind, ShellKind, Struct, SimEvent, Tank, Terrain, Vec3 } from './types'
-import { DIRECT_DAMAGE, FIRE_CELLS, FIRE_DAMAGE, FURROW_CUTS, NAPALM_BURN, PATCH_POINTS, SCATTER_PIECES, SCATTER_SIDE, SCATTER_STEP, SHUNT_SLIDE, SOWN_MINES, SOWN_RING, UPGRADES, WEAPONS, type WeaponDef } from './weapons'
+import { DIRECT_DAMAGE, FIRE_CELLS, FIRE_DAMAGE, FURROW_CUTS, NAPALM_BURN, PATCH_POINTS, SCATTER_PIECES, SCATTER_SIDE, SCATTER_STEP, SHUNT_SLIDE, SOWN_MINES, SOWN_RING, TRIDENT_FAN, UPGRADES, WEAPONS, type WeaponDef } from './weapons'
 
 export interface World { /** which side each player is on, in a team match */ sides?: Record<string, number>; /** how much of a blast a team-mate takes: 1 unless the rules say less */ friendly?: number; terrain: Terrain; tanks: Tank[]; wind: Vec3; /** height of the sea, once it has started to rise */ water?: number; /** pull on shells, when the host has changed it */ gravity?: number; /** magnets in the ground, which pull at shells */ magnets?: { x: number; y: number; z: number }[]; /** rain: slopes are harder to climb */ wet?: boolean; structs?: Struct[]; /** bogs on the ground: nothing drives while it stands in one */ bogs?: { x: number; z: number; r: number }[] }
 
@@ -610,7 +610,7 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
 
   spawn(aim.weapon, def, muzzle(shooter), { x: dir.x * speed, y: dir.y * speed, z: dir.z * speed })
   if (aim.weapon === 'trident') {
-    for (const off of [-0.085, 0.085]) {
+    for (const off of [-TRIDENT_FAN, TRIDENT_FAN]) {
       const d = aimDir(aim.heading + off, aim.elevation)
       spawn('trident', def, muzzle(shooter), { x: d.x * speed, y: d.y * speed, z: d.z * speed })
     }

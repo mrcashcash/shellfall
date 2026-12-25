@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { onRise } from '../src/shared/bot'
+import { onRise, rowHolds } from '../src/shared/bot'
 import { SYSTEM, apply, createMatch, type Match } from '../src/shared/match'
 import { makeRng } from '../src/shared/rng'
 import { resolveShot } from '../src/shared/sim'
@@ -79,6 +79,17 @@ describe('the two shells that burn', () => {
     }
     const ember = turnsAlight(lit('ember')), napalm = turnsAlight(lit('napalm'))
     expect(napalm).toBe(ember + 2)
+  })
+})
+
+describe('a bot holding both shells that spread', () => {
+  it('keeps the Trident for a foe near enough to take all three shells, and the Scatter Pack for one further off', () => {
+    expect(rowHolds(40)).toBe(true)
+    expect(rowHolds(120)).toBe(false)
+    // at the furthest range the row still holds, the outer shells come down within one blast of the middle one
+    const blasts = resolveShot(flatWorld(['a', 0, 0]), 'a', aim('trident', 60), makeRng(1)).filter(e => e.k === 'blast') as Blast[]
+    const far = Math.max(...blasts.map(b => Math.hypot(b.pos.x, b.pos.z)))
+    expect(rowHolds(far)).toBe(Math.max(...blasts.map(b => Math.abs(b.pos.z))) < WEAPONS.trident.blast)
   })
 })
 
