@@ -1,8 +1,9 @@
 import * as THREE from 'three'
 import { addAuthored, authored } from './authored'
+import type { Hang } from './parts'
 import { antenna, barrel, boltRow, box, Builder, grille, hatch, headlight, machineGun, plan, rbox, rod, slab, smokeBank, torus, trackSet, wheel } from './build'
 
-export interface Vehicle { hull: Builder; turret: Builder; gun: Builder; fans: { b: Builder; at: [number, number, number] }[]; hover: boolean; /** shade worked out beforehand, for a vehicle loaded from a file */ shade?: THREE.Texture; /** a walker's legs, each turning about its hip */ legs: { b: Builder; hip: [number, number, number]; foot: [number, number, number] }[]; /** where smoke comes out when the hull is holed, and the usual exhausts */ vents: [number, number, number][] }
+export interface Vehicle { hull: Builder; turret: Builder; gun: Builder; fans: { b: Builder; at: [number, number, number] }[]; hover: boolean; /** shade worked out beforehand, for a vehicle loaded from a file */ shade?: THREE.Texture; /** where hull armour hangs, when the sides are not those of a box */ hang?: Hang; /** how far ahead of the turret's middle the gun turns up and down, for a gun whose mantlet sits at the turret's face */ trunnion?: number; /** a walker's legs, each turning about its hip */ legs: { b: Builder; hip: [number, number, number]; foot: [number, number, number] }[]; /** where smoke comes out when the hull is holed, and the usual exhausts */ vents: [number, number, number][] }
 const fresh = (): Vehicle => ({ hull: new Builder(), turret: new Builder(), gun: new Builder(), fans: [], hover: false, legs: [], vents: [] })
 
 /** Rows of small armour bricks on a face. */
@@ -42,6 +43,8 @@ function shovel(b: Builder, x: number, y: number, z: number): void {
 export function wedge(): Vehicle {
   const v = fresh(), h = v.hull, t = v.turret, g = v.gun
   v.vents = [[-1.45, 1.35, 0.52], [-1.6, 1.35, -0.5], [0.4, 2.0, 0.3]]
+  // the mantlet is at the turret's face, so the gun turns there: raised straight up it stays seated, and does not lift off the roof
+  v.trunnion = 1.2
   const file = authored('wedge')
   if (file) {
     // the armour and its fittings come from the file; what turns, bends or shines is still made here
@@ -283,6 +286,8 @@ export function hover(): Vehicle {
   const v = fresh(), h = v.hull, t = v.turret, g = v.gun
   v.hover = true
   v.vents = [[-0.1, 1.35, 1.0], [-0.1, 1.35, -1.0], [-1.0, 1.3, 0]]
+  // the hull is rounded: armour stands on the rub rail along the straight middle of each side, as a bulwark to the deck
+  v.hang = { band: [0.82, 1.12], runs: [{ axis: 'x', from: -1.0, to: 0.8, edge: 1.85, out: 1 }, { axis: 'x', from: -1.0, to: 0.8, edge: -1.85, out: -1 }] }
   const outline = (rx: number, rz: number, n = 28): [number, number][] => {
     const pts: [number, number][] = []
     for (let i = 0; i < n; i++) {
@@ -391,6 +396,8 @@ export function hover(): Vehicle {
 export function walker(): Vehicle {
   const v = fresh(), h = v.hull, t = v.turret, g = v.gun
   v.vents = [[-1.45, 2.2, 0.4], [-1.45, 2.2, -0.4], [0.3, 1.8, 0.4]]
+  // the legs own the corners: armour hangs on each flank of the pod, between the hips
+  v.hang = { band: [0.85, 1.2], runs: [{ axis: 'x', from: -0.55, to: 0.55, edge: 0.98, out: 1 }, { axis: 'x', from: -0.55, to: 0.55, edge: -0.98, out: -1 }] }
   const file = authored('walker')
   if (file) {
     // the pod, its hip housings, the turret and the gun come from the file; the legs turn about their hips, so they are made here
@@ -574,6 +581,8 @@ export function walker(): Vehicle {
 export function bulwark(): Vehicle {
   const v = fresh(), h = v.hull, t = v.turret, g = v.gun
   v.vents = [[-2.1, 1.75, 0.6], [-2.1, 1.75, -0.6], [0.2, 2.3, 0.2]]
+  // the mantlet is at the turret's face, so the gun turns there and stays seated when raised straight up
+  v.trunnion = 1.45
   const file = authored('bulwark')
   if (file) {
     // the armour, the blade and their fittings come from the file; what turns, bends or shines is still made here
@@ -757,6 +766,8 @@ export function manta(): Vehicle {
   const v = fresh(), h = v.hull, t = v.turret, g = v.gun
   v.hover = true
   v.vents = [[0.6, 1.3, 1.0], [0.6, 1.3, -1.0], [-0.8, 1.3, 0]]
+  // a delta has one straight edge, the stern: armour stands there, on the rail
+  v.hang = { band: [0.8, 1.08], runs: [{ axis: 'z', from: -1.5, to: 1.5, edge: -2.44, out: -1 }] }
   // the fan spins, so it is made here whether or not the rest comes from a file
   const fan = new Builder()
   fan.add(rod(0.12, 0.12, 0.14, 'x', 10), 'steel')
@@ -840,6 +851,8 @@ export function manta(): Vehicle {
 export function strider(): Vehicle {
   const v = fresh(), h = v.hull, t = v.turret, g = v.gun
   v.vents = [[-1.25, 1.75, 0.35], [-1.25, 1.75, -0.35], [0.2, 1.75, 0.3]]
+  // an egg has no flat side: one short run of armour stands behind the tail, where the body is nearest to straight
+  v.hang = { band: [0.9, 1.2], runs: [{ axis: 'z', from: -0.45, to: 0.45, edge: -1.58, out: -1 }] }
   const file = authored('strider')
   if (file) {
     // the pod, its hip housings, the turret and the gun come from the file; the legs step, so they are still made here

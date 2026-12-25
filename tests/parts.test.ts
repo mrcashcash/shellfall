@@ -50,4 +50,16 @@ describe('tank parts', () => {
       expect(b.min.x).toBeLessThan(hull.min[0])
     }
   })
+  it('hangs the gear where a vehicle says, when its sides are not those of its box', () => {
+    for (const n of [1, 2, 3]) {
+      const b = size(gearPart(n, hull, false, { band: [0.8, 1.1], runs: [{ axis: 'x', from: -1, to: 0.8, edge: 1.2, out: 1 }] }))
+      // within reach of the edge it was given, not out at the side of the box
+      expect(b.min.z).toBeGreaterThanOrEqual(1.2)
+      expect(b.max.z).toBeLessThan(1.6)
+      expect(b.min.x).toBeGreaterThanOrEqual(-1.01)
+      expect(b.max.x).toBeLessThanOrEqual(0.81)
+      expect(b.min.y).toBeGreaterThan(0.7)
+      expect(b.max.y).toBeLessThan(1.25)
+    }
+  })
 })

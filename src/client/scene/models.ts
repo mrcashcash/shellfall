@@ -492,13 +492,16 @@ export function buildTank(body: number, color: number, paintScheme = 0, world: T
   // the player's own fittings, measured against the bare hull and turret so they sit right on every body
   const top = parts.top ?? 0, gear = parts.gear ?? 0
   const space = (o: THREE.Object3D): Space => { const b = new THREE.Box3().setFromObject(o); return { min: b.min.toArray(), max: b.max.toArray() } }
-  const onTop = topPart(top, space(turret)), onHull = gearPart(gear, space(hull), v.legs.length > 0)
+  const onTop = topPart(top, space(turret)), onHull = gearPart(gear, space(hull), v.legs.length > 0, v.hang)
   if (onTop) turret.add(...onTop.build(mats).children)
   if (onHull) hull.add(...onHull.build(mats).children)
   // the gun is built around its own pivot, so it is marked as high up and stays out of the mud
   gun.traverse(o => { const e = (o as THREE.Mesh).geometry?.attributes.edge; if (e) for (let i = 0; i < e.count; i++) e.setX(i, e.getX(i) * 0.99 + 2) })
   const pivot = new THREE.Group()
-  pivot.position.y = 1.8
+  // where the gun turns up and down: at the turret's middle unless the vehicle says its trunnions are further forward
+  const trunnion = v.trunnion ?? 0
+  pivot.position.set(trunnion, 1.8, 0)
+  gun.position.x = -trunnion
   pivot.add(gun)
   turret.add(pivot)
   const fans = v.fans.map(f => {
@@ -844,7 +847,7 @@ export function buildTank(body: number, color: number, paintScheme = 0, world: T
         if (toss < 99) toss += dt
         placeLoose()
       }
-      gun.position.x = -Math.min(1, kick * 1.15) * (kind === 3 ? 0.3 : 0.75)
+      gun.position.x = -trunnion - Math.min(1, kick * 1.15) * (kind === 3 ? 0.3 : 0.75)
 
       // ---- antennas
       const wind = world.wind?.() ?? { x: 2, z: 1 }
