@@ -38,7 +38,8 @@ export function shopScreen(link: Link): HTMLElement {
       h('p', null, desc),
       facts.length ? h('dl', { class: 'stats' }, facts.map(([k, v]) => h('div', null, h('dt', null, t(`shop.stat.${k}` as Parameters<typeof t>[0])), h('dd', null, v)))) : null,
       h('button', {
-        type: 'button', disabled: !me || ready || me.money < price,
+        // a guest before the first round is shown the shelves and sold nothing
+        type: 'button', disabled: !me || ready || guest || me.money < price,
         onclick: () => { audio.buy(); link.act({ a: 'buy', item: id }) },
       }, me && shortBy(me.money, price) ? t('shop.short', { n: shortBy(me.money, price) }) : label),
     )
@@ -87,7 +88,7 @@ export function shopScreen(link: Link): HTMLElement {
           h('p', null, t(`upgrade.${id}.desc`)),
           // one pip a level, so how far an upgrade has gone shows at a glance
           h('div', { class: 'pips', role: 'img', 'aria-label': t('shop.level', { level, max: up.prices.length }) }, up.prices.map((_, i) => h('i', { class: i < level ? 'on' : '' })), h('small', null, t('shop.level', { level, max: up.prices.length }))),
-          h('button', { type: 'button', disabled: ready || price === undefined || me!.money < price, onclick: () => { audio.buy(); link.act({ a: 'buy', item: id }) } },
+          h('button', { type: 'button', disabled: ready || guest || price === undefined || me!.money < price, onclick: () => { audio.buy(); link.act({ a: 'buy', item: id }) } },
             price === undefined ? t('shop.upgrade.full') : shortBy(me!.money, price) ? t('shop.short', { n: shortBy(me!.money, price) }) : t('shop.upgrade.buy', { price })),
         )
       })),
