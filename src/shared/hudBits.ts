@@ -20,3 +20,14 @@ export function moneyText(amount: number): string {
   const n = Math.round(Number.isFinite(amount) ? amount : 0)
   return `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('en-US')}`
 }
+
+/**
+ * Whether a direct hit paid its gunner the bonus, so that the words for it are shown only when it did: the rules pay
+ * nothing for a shell landed on a dummy, on the gunner's own tank, or in a team match on a tank of their own side.
+ */
+export function directPaid(tank: { id: string; decoy?: string }, by: string, players: readonly { id: string; team?: number }[], teams: boolean): boolean {
+  if (tank.decoy || tank.id === by) return false
+  const shooter = players.find(p => p.id === by), struck = players.find(p => p.id === tank.id)
+  if (!shooter) return false
+  return !(teams && struck && shooter.team !== undefined && shooter.team === struck.team)
+}
