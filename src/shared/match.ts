@@ -387,7 +387,7 @@ function freshLoadout(p: Player, cash = START_MONEY): void {
 function newPlayer(m: Match, id: string, name: string, bot: 0 | 1 | 2 | 3): Player {
   const used = new Set(m.players.map(p => p.color))
   const color = PALETTE.find(c => !used.has(c)) ?? PALETTE[0]
-  const p = { id, name, color, body: m.players.length % 4, bot, connected: true } as Player
+  const p = { id, name, color, body: m.players.length % BODIES.length, bot, connected: true } as Player
   if (m.config.teams) p.team = m.players.filter(k => k.team === 0).length <= m.players.filter(k => k.team === 1).length ? 0 : 1
   freshLoadout(p, m.config.cash)
   return p
