@@ -103,6 +103,20 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
     }
   }
   const weapons = h('div', { class: 'weapons', role: 'group', 'aria-label': t('hud.shell') })
+  // the shelf scrolls once there are more shells than it shows: a line along its foot says how many are still below
+  const below = h('small', null, '')
+  const more = h('div', { class: 'more', hidden: true, 'aria-hidden': 'true' }, below)
+  const shelfHint = () => {
+    const edge = weapons.getBoundingClientRect().bottom + 4
+    const n = [...weapons.querySelectorAll('button')].filter(b => b.getBoundingClientRect().bottom > edge).length
+    more.hidden = n === 0
+    // the strip is kept while the shelf is scrolled, so the shells do not jump as its last row comes into view
+    weapons.classList.toggle('long', n > 0 || weapons.scrollTop > 0)
+    if (n) below.textContent = t('hud.more', { n })
+    if (more.parentElement !== weapons) weapons.append(more)
+  }
+  weapons.addEventListener('scroll', shelfHint, { passive: true })
+  window.addEventListener('resize', shelfHint)
   const aboutText = h('p', null), aboutShot = picture('shell', 'slug', 'shot')
   const about = h('div', { class: 'about' }, aboutShot, aboutText)
   const fuelText = h('span', null), fuelBar = h('i', null)
@@ -317,8 +331,9 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
       const held = me ? GEAR.filter(id => (me.items[id] ?? 0) > 0) : []
       gear.hidden = held.length === 0
       gear.replaceChildren(...held.map(id => h('button', {
-        type: 'button', class: 'quiet' + (game.picking === id ? ' on' : ''), disabled: !can, title: t(`item.${id}.desc`), onclick: () => game.useGear(id),
-      }, picture('gear', id, 'thumb'), t(`item.${id}.name`), h('small', null, ` ${me!.items[id]}`))))
+        // one Spotting Round a turn: once it has been fired its button is dead until the next
+        type: 'button', class: 'quiet' + (game.picking === id ? ' on' : ''), disabled: !can || (id === 'spotting' && !!v.spotted), title: id === 'spotting' && v.spotted ? t('game.spot.used') : t(`item.${id}.desc`), onclick: () => game.useGear(id),
+      }, picture('gear', id, 'thumb'), h('span', null, t(`item.${id}.name`)), h('small', null, ` ${me!.items[id]}`))))
       if (me && tank) {
         const chip = (label: string, value: string, on: boolean) => h('li', { class: on ? '' : 'none' }, h('span', null, label), h('b', null, value))
         const max = tank.max ?? 100, hp = Math.max(0, Math.round(tank.hp))
@@ -349,18 +364,20 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
       const said = solutionText(t(`weapon.${game.aim.weapon}.name`), game.aim.elevation, game.aim.power)
       if (solution.title !== said) { solution.title = said; solution.replaceChildren(...said.split('  ').map(part => h('span', null, part))) }
       rack.hidden = gunner.hidden = !me || !tank
+      shelfHint()
       hud.tick()
     },
     tick() {
       const v = store.view
       if (!v) return
       const s = store.secondsLeft()
-      clock.textContent = v.phase === 'playing' && !game.busy() ? t('unit.secs', { n: s }) : ''
+      // while a Spotting Round flies the clock is shown standing still: the turn is not over, and that is what it comes back to
+      const ticking = (v.phase === 'playing' && !game.busy()) || store.held !== null
+      clock.textContent = ticking ? t('unit.secs', { n: s }) : ''
       clock.classList.toggle('low', s <= 5)
-      const ticking = v.phase === 'playing' && !game.busy()
       timeBar.style.width = `${ticking ? turnShare(s, v.config.turnSecs) : 0}%`
       timeBar.classList.toggle('low', s <= 5)
-      if (v.phase === 'playing' && v.turn === store.you && s !== lastSecond && s <= 5 && s > 0) audio.tick()
+      if (v.phase === 'playing' && v.turn === store.you && store.held === null && s !== lastSecond && s <= 5 && s > 0) audio.tick()
       lastSecond = s
       const force = Math.hypot(v.wind.x, v.wind.z)
       const rel = Math.atan2(v.wind.z, v.wind.x) - (game.yaw() + Math.PI)
