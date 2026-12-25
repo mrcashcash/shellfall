@@ -137,6 +137,10 @@
 .weapons .more[hidden] { display: none; }
 .weapons .more small { position: absolute; inset-inline: 0; bottom: 0; padding: 5px 0 1px; text-align: center; font-size: 10.5px; line-height: 1.2; font-weight: 600; letter-spacing: 0.04em; opacity: 1; color: var(--amber); background: linear-gradient(rgba(21, 18, 58, 0), rgba(21, 18, 58, 0.96) 45%); }
 .weapons .more small::before { content: '\25BE\00A0'; }
+/* a small screen's shelf is cut to whole rows, two of them, so the line would lie on the second: there a long shelf is
+   taller by the strip, and the line sits under the last row shown */
+@media (max-width: 860px), (max-height: 520px) { .weapons.long { max-height: 110px; } }
+@media (max-height: 520px) and (orientation: landscape) { .weapons.long { max-height: 98px; } }
 .gear button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 @media (min-width: 861px) and (min-height: 521px) {
