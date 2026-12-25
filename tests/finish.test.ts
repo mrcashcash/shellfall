@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { ELEV_MAX, GRAVITY, MAX_SPEED, POWER_MIN } from '../src/shared/constants'
 import { FINISHERS, FINISH_LEAD, FINISH_SECS, isFinisher } from '../src/shared/finish'
-import { SYSTEM, apply, createMatch, finishFor, funOn, type Effect, type Match } from '../src/shared/match'
+import { SYSTEM, apply, botFinisher, createMatch, finishFor, funOn, type Effect, type Match } from '../src/shared/match'
 import { muzzle } from '../src/shared/sim'
 import { flatTerrain } from '../src/shared/terrain'
 import type { Aim, SimEvent, Tank } from '../src/shared/types'
@@ -206,5 +206,38 @@ describe('a shot that earns a finisher', () => {
     expect(pick(b)).toEqual(pick(a))
     apply(a, SYSTEM, { a: 'resolved' }, 9000); apply(b, SYSTEM, { a: 'resolved' }, 9000)
     expect(pick(b)).toEqual(pick(a))
+  })
+})
+
+describe('the finisher a bot arms', () => {
+  it('is a different one each shot, all three over three shots, and reads no dice', () => {
+    const m = matchA()
+    const dice = m.rngState
+    const picked: string[] = []
+    for (let shots = 0; shots < 6; shots++) {
+      tk(m, 'a').shots = shots
+      const whole = JSON.stringify(m)
+      picked.push(botFinisher(m, 'a'))
+      // asking changes nothing in the match
+      expect(JSON.stringify(m)).toBe(whole)
+    }
+    expect([...picked.slice(0, 3)].sort()).toEqual([...FINISHERS].sort())
+    expect(picked.slice(3)).toEqual(picked.slice(0, 3))
+    for (let i = 1; i < picked.length; i++) expect(picked[i]).not.toBe(picked[i - 1])
+    expect(m.rngState).toBe(dice)
+  })
+  it('follows the shots as the rules count them, and starts somewhere else each round', () => {
+    const m = matchA()
+    place(m, 'b', 150, 150)
+    const first = botFinisher(m, 'a')
+    fire(m)
+    expect(tk(m, 'a').shots).toBe(1)
+    expect(botFinisher(m, 'a')).not.toBe(first)
+    const next = matchA()
+    next.round = 1
+    expect(botFinisher(next, 'a')).not.toBe(first)
+    for (const k of [first, botFinisher(next, 'a')]) expect(isFinisher(k)).toBe(true)
+    // a bot with no tank still names one
+    expect(isFinisher(botFinisher(m, 'nobody'))).toBe(true)
   })
 })

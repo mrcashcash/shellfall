@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { SYSTEM, apply, createMatch, currentPlayerId } from '../src/shared/match'
+import { SYSTEM, apply, createMatch, currentPlayerId, type Effect } from '../src/shared/match'
+import { isFinisher } from '../src/shared/finish'
+import type { Aim } from '../src/shared/types'
+import { flatWorld } from './helpers'
 import { CHECK_MS, FILL_WAIT, FULL_WAIT, MIN_WAIT, SEAT_GRACE } from '../src/shared/queue'
 import type { ClientMsg, ServerMsg } from '../src/shared/protocol'
 import { EMPTY_ROOM_MS, RELIST_MS, RoomCore, buildMatchReplay, publicName, type Listing, type Saved } from '../src/server/core'
@@ -39,6 +42,35 @@ function twoInGame() {
   core.hello('b', 'Bob', now)
   say('a', { t: 'act', action: { a: 'start' } })
   sent = []
+}
+
+/** Ann against one bot on flat calm ground, Ann on her last point of hull: the bot's turn comes and its shot lands on her. */
+function botKnocksOutAnn(serious: boolean): Extract<Effect, { e: 'shot' }> {
+  core.hello('a', 'Ann', now)
+  say('a', { t: 'act', action: { a: 'addBot', skill: 2 } })
+  if (serious) say('a', { t: 'act', action: { a: 'config', config: { fun: false } } })
+  say('a', { t: 'act', action: { a: 'start' } })
+  const m = core.match, bot = m.players[1].id
+  if (currentPlayerId(m) !== bot) runTo(now + 40_000) // let Ann's turn lapse
+  expect(currentPlayerId(m)).toBe(bot)
+  const began = now
+  runTo(began + 600) // the bot has shown its aim
+  m.world = flatWorld([bot, 0, 0], ['a', 40, 0])
+  m.world.tanks[1].hp = 1
+  let aim: Aim | undefined
+  for (let power = 10; power <= 100 && !aim; power++) {
+    const trial = structuredClone(m), tryAim: Aim = { weapon: 'slug', power, elevation: 45, heading: 0 }
+    apply(trial, bot, { a: 'fire', aim: tryAim }, now)
+    if (!trial.world!.tanks[1].alive && trial.world!.tanks[0].alive) aim = tryAim
+  }
+  expect(aim).toBeDefined()
+  // the shot it has in mind is the one that lands
+  ;(core as unknown as { planned: { turn: number; aim: Aim } }).planned = { turn: m.turnEndsAt, aim: aim! }
+  sent = []
+  runTo(began + 1500)
+  const shot = sent.map(s => s.msg).find(msg => msg.t === 'fx' && msg.effect.e === 'shot') as Extract<ServerMsg, { t: 'fx' }>
+  expect(shot.effect).toMatchObject({ e: 'shot', shooter: bot })
+  return shot.effect as Extract<Effect, { e: 'shot' }>
 }
 
 describe('room', () => {
@@ -139,6 +171,17 @@ describe('room', () => {
     runTo(began + 1500)
     const fx = last('fx', '*')!
     expect(fx.effect).toMatchObject({ e: 'shot', shooter: bot })
+  })
+  it('has a bot arm a finisher, which shows when it knocks out a person', () => {
+    const shot = botKnocksOutAnn(false)
+    expect(shot.finish).toMatchObject({ tank: 'a' })
+    expect(isFinisher(shot.finish!.kind)).toBe(true)
+    expect(shot.finish!.t).toBe((shot.events.find(e => e.k === 'death') as { t: number }).t)
+  })
+  it('shows no finisher for a bot in a Serious room', () => {
+    const shot = botKnocksOutAnn(true)
+    expect(shot.events.some(e => e.k === 'death' && e.tank === 'a')).toBe(true)
+    expect(shot.finish).toBeUndefined()
   })
   it('hurries the bots along once no human tank is left in the round', () => {
     core.hello('a', 'Ann', now)

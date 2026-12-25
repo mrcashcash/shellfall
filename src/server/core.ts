@@ -1,7 +1,7 @@
 import type { ReportIn } from '../shared/account'
 import { clearSky } from '../shared/sky'
 import { botAim, botBanter, botDrive, botGear } from '../shared/bot'
-import { DEFAULT_RULES, SYSTEM, apply, bankOn, currentPlayerId, funOn, minesFor, publicView, rulesOf, type Action, type Effect, type Match } from '../shared/match'
+import { DEFAULT_RULES, SYSTEM, apply, bankOn, botFinisher, currentPlayerId, funOn, minesFor, publicView, rulesOf, type Action, type Effect, type Match } from '../shared/match'
 import { EMOTE_GAP_MS, MAX_CHAT, MAX_MSGS_PER_SEC, MAX_MSG_BYTES, isEmote, type ClientMsg, type ServerMsg } from '../shared/protocol'
 import { makeRng } from '../shared/rng'
 import { resultOf, type MatchResult } from '../shared/ranking'
@@ -437,7 +437,7 @@ export class RoomCore {
     if (bot && now >= this.botAt() && now < m.turnEndsAt) {
       const aim = this.planned?.turn === m.turnEndsAt ? this.planned.aim : botAim(m, bot, makeRng((m.rngState ^ now) >>> 0))
       this.planned = null
-      fx = this.act(bot, { a: 'fire', aim }, now)
+      fx = this.act(bot, { a: 'fire', aim, finish: botFinisher(m, bot) }, now)
       if (fx.some(e => e.e === 'reject')) fx = this.apply(SYSTEM, { a: 'timeout' }, now)
     } else if (bot && now >= this.botAt() - this.botLead() && now < m.turnEndsAt && this.planned?.turn !== m.turnEndsAt) {
       // gear first: it can change where the bot stands and what wind it shoots in

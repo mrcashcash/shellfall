@@ -10,7 +10,7 @@ import {
   ELEV_MAX, ELEV_MIN, GRAVITY, KILL_BONUS, MAX_PLAYERS, MONEY_PER_DMG, POWER_MAX, POWER_MIN, ROUND_STIPEND, CATCH_UP, SELF_DMG_PENALTY, SPAWN_MAX, SPAWN_MIN, START_MONEY,
   SURVIVE_BONUS, TANK_HP, WIND_MAX,
 } from './constants'
-import { FINISH_SECS, isFinisher, type Finish, type FinisherId } from './finish'
+import { FINISHERS, FINISH_SECS, isFinisher, type Finish, type FinisherId } from './finish'
 import { makeRng } from './rng'
 import { UNAIMED, emptyShooting, noteShot, type Shot } from './shooting'
 import { blastAt, bogged, cellOf, doused, driveTank, fireDamage, hurt, inStruct, resolveShot, settleTanks, sowSpots, spotShot, type World } from './sim'
@@ -529,6 +529,11 @@ export function finishFor(m: Match, by: string, events: readonly SimEvent[], ask
   }
   return last ? { kind: asked, tank: last.tank, t: last.t } : undefined
 }
+/**
+ * The finisher a bot arms for its next shot: a different one each shot, starting somewhere else each round. It goes by
+ * the round and the shots the bot's tank has fired, never by the match's dice, so a kept match runs again the same.
+ */
+export const botFinisher = (m: Match, by: string): FinisherId => FINISHERS[(m.round + (tankOf(m, by)?.shots ?? 0)) % FINISHERS.length]
 /** one tank left, or only one side */
 function roundOver(m: Match): boolean {
   const alive = living(m)
