@@ -16,6 +16,13 @@ const SAFE_BLASTS = 1.5
 /** when the best aim a bot can find still lands this far from its target, something is in the way */
 const BLOCKED = 8
 
+/** True when a spot stands above the ground a few steps round it: fire poured on it runs off downhill. */
+export function onRise(w: World, at: { x: number; z: number }): boolean {
+  const here = heightAt(w.terrain, at.x, at.z)
+  const round = [[6, 0], [-6, 0], [0, 6], [0, -6]].map(([dx, dz]) => heightAt(w.terrain, at.x + dx, at.z + dz))
+  return here - round.reduce((a, b) => a + b, 0) / round.length > 1
+}
+
 /** Finds the aim that lands nearest a point, by dry-running the ballistics and correcting. */
 function solve(w: World, me: Tank, at: { x: number; z: number }, weapon: WeaponId, elevations: number[]): { aim: Aim; miss: number } {
   const range = Math.hypot(at.x - me.pos.x, at.z - me.pos.z)
@@ -230,6 +237,8 @@ export function botAim(m: Match, botId: string, rng: Rng): Aim {
     const modest = owned.filter(id => WEAPONS[id].price < 1000)
     weapon = skill >= 2 && toughness > 60 && rng.next() < 0.5 ? pricey : modest.length ? modest[rng.int(0, modest.length - 1)] : 'slug'
   }
+  // of the two fires, the pool is for a foe in a hollow or on the flat, and the strip for one on a rise, where a pool would run away from them
+  if (!settled && skill >= 2 && (weapon === 'ember' || weapon === 'napalm') && owned.includes('ember') && owned.includes('napalm')) weapon = onRise(w, target.pos) ? 'napalm' : 'ember'
 
   found ??= solve(w, me, target.pos, weapon, elevations)
   if (!settled && found.miss > BLOCKED) {

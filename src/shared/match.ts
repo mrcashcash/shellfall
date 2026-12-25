@@ -1607,7 +1607,8 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       let end = 0
       for (const e of events) {
         end = Math.max(end, e.k === 'path' ? e.t + (e.pts.length / 3 - 1) * e.dt : e.t)
-        if (e.k === 'fire') m.fires.push({ cells: e.cells, turnsLeft: Math.max(1, living(m).length - (m.world!.wet ? 1 : 0)), by })
+        // a fire burns until the turn has come round to everyone, as many times as its kind does
+        if (e.k === 'fire') m.fires.push({ cells: e.cells, turnsLeft: Math.max(1, living(m).length * e.dur - (m.world!.wet ? 1 : 0)), by })
         // the turn change that follows the shot takes one off straight away
         if (e.k === 'field') setFields(m, [...(m.fields ?? []), { kind: e.kind, ...e.pos, r: e.r, turnsLeft: (e.kind === 'magnet' ? MAGNET_ROUNDS : e.kind === 'bog' ? BOG_ROUNDS : SMOKE_ROUNDS) * living(m).length + 1 }])
         if (e.k === 'drop' && e.kind === 'slowfuse') m.charges = [...(m.charges ?? []), { id: m.nextCharge = (m.nextCharge ?? 0) + 1, x: e.pos.x, z: e.pos.z, r: e.r, by }]

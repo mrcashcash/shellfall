@@ -22,18 +22,18 @@ const w = (id: WeaponId, name: string, price: number, pack: number, blast: numbe
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
   slug: w('slug', 'Slug', 0, Infinity, 7, 34, 4, 'Standard shell. Never runs out.'),
   heavy: w('heavy', 'Heavy Slug', 500, 3, 12, 44, 7, 'A bigger shell with a bigger bang.'),
-  scatter: w('scatter', 'Scatter Pack', 700, 2, 6, 22, 3, 'Splits into five at the top of its arc.'),
+  scatter: w('scatter', 'Scatter Pack', 700, 2, 6, 22, 3, 'Splits into five at the top of its arc, strung out along your line of fire. Forgives a little too much power, or too little.'),
   burrower: w('burrower', 'Burrower', 500, 3, 5, 38, 12, 'Drills a narrow, deep shaft.'),
   mud: w('mud', 'Mudslinger', 300, 3, 11, 0, -9, 'Throws up a hill. Build cover or wall off a rival.'),
   skipper: w('skipper', 'Skipper', 600, 3, 8, 38, 4, 'Bounces twice, then goes off.'),
-  ember: w('ember', 'Ember Pot', 800, 2, 4, 10, 0, 'Fire that runs downhill and keeps burning.'),
+  ember: w('ember', 'Ember Pot', 800, 2, 4, 10, 0, 'Fire that runs downhill and pools wide in low ground. Burns until the turn comes back round.'),
   roller: w('roller', 'Roller', 600, 3, 9, 40, 5, 'Rolls downhill until it finds something.'),
   airburst: w('airburst', 'Airburst', 900, 2, 6, 16, 3, 'Bursts overhead and rains seven fragments.'),
-  trident: w('trident', 'Trident', 650, 2, 6, 24, 3, 'Three shells side by side. Hard to dodge, easy to waste.'),
+  trident: w('trident', 'Trident', 650, 2, 6, 30, 3, 'Three shells in a row across your line of fire. Forgives a bearing that is a little off.'),
   seeker: w('seeker', 'Seeker', 900, 2, 6, 40, 3, 'Steers toward the nearest tank as it comes down.'),
   lance: w('lance', 'Lance', 700, 3, 5, 45, 3, 'Fast and flat. Ignores the wind.'),
   quake: w('quake', 'Quake', 700, 1, 30, 20, 13, 'Drops the ground across a wide area.'),
-  napalm: w('napalm', 'Napalm Strip', 850, 2, 4, 8, 0, 'A line of fire along the way the shell was flying.'),
+  napalm: w('napalm', 'Napalm Strip', 850, 2, 4, 8, 0, 'A line of fire along the way the shell was flying, up any slope. Burns twice as long as an Ember Pot.'),
   mole: w('mole', 'Mole', 900, 2, 6, 40, 4, 'Digs in where it lands and comes up under the nearest tank.'),
   smoke: w('smoke', 'Smoke', 300, 2, 12, 0, 0, 'A cloud that hides whoever stands in it. Bots aim badly into it.'),
   magnet: w('magnet', 'Magnet', 500, 1, 30, 0, 0, 'Stuck in the ground, it drags passing shells off course. Everyone\'s.'),
@@ -96,6 +96,12 @@ export const INSURANCE_PAYOUT = 600
 export const FIRE_DAMAGE = 18
 /** the most ground one ember pot can set alight */
 export const FIRE_CELLS = 60
+/** how many times round the table a Napalm Strip burns; an Ember Pot's pool burns once round */
+export const NAPALM_BURN = 2
+/** a Scatter Pack's fragments: how many, how much faster or slower each next one flies than the middle one, and how far to the side they may stray */
+export const SCATTER_PIECES = 5
+export const SCATTER_STEP = 0.07
+export const SCATTER_SIDE = 0.03
 /** how many craters a Furrow cuts, the first where it lands and the rest one blast radius apart beyond it */
 export const FURROW_CUTS = 5
 /** the furthest a Shunt slides a tank: one standing right at the blast. Further out it is less, down to nothing at the edge */
