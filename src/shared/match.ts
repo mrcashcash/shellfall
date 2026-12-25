@@ -193,6 +193,8 @@ export interface Match {
   nextCrate: number
   /** crates draw from their own stream, so they never change how a shot plays out */
   crateRng: number
+  /** where a Minelayer's ring is turned draws from its own stream, which the server sets and no shot or map ever shows */
+  mineRng?: number
   /** the wind the next turn will be played in */
   nextWind?: Vec3
   mines: Mine[]
@@ -1545,9 +1547,9 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
         if (e.k === 'drop' && e.kind === 'slowfuse') m.charges = [...(m.charges ?? []), { id: m.nextCharge = (m.nextCharge ?? 0) + 1, x: e.pos.x, z: e.pos.z, r: e.r, by }]
         // a Minelayer's mines lie idle until the turn is over, so the shot that sowed them trips none of them
         if (e.k === 'drop' && e.kind === 'minelayer') {
-          // which way the ring is turned comes from the match's own dice and is told to nobody: the flight everyone watched says nothing about where the mines lie
-          const turn = makeRng(m.rngState), ring = turn.range(0, Math.PI * 2)
-          m.rngState = turn.state()
+          // which way the ring is turned comes from dice kept apart from those the shots and the map use, and is told to nobody: the flight everyone watched says nothing about where the mines lie
+          const turn = makeRng(m.mineRng ?? m.crateRng ?? m.seed), ring = turn.range(0, Math.PI * 2)
+          m.mineRng = turn.state()
           for (const spot of sowSpots(m.world!, e.pos, ring)) {
             if ((m.mines ?? []).some(k => Math.hypot(k.x - spot.x, k.z - spot.z) < 3)) continue
             m.mines = [...(m.mines ?? []), { id: m.nextMine = (m.nextMine ?? 0) + 1, ...spot, by, armed: false }]

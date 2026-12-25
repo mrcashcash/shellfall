@@ -408,7 +408,7 @@ describe('Sapper Charge', () => {
 
 describe('Minelayer', () => {
   it('turns the ring by the match\'s own dice, so the flight everyone watched does not say where the mines lie', () => {
-    const lie = (dice: number) => { const g = table([[0, 0], [80, 60]]); g.m.rngState = dice; g.fire('minelayer', 60, 0); return g.m.mines.map(k => [k.x, k.z]) }
+    const lie = (dice: number) => { const g = table([[0, 0], [80, 60]]); g.m.mineRng = dice; g.fire('minelayer', 60, 0); return g.m.mines.map(k => [k.x, k.z]) }
     expect(lie(1)).toHaveLength(SOWN_MINES)
     expect(lie(1)).toEqual(lie(1))
     expect(lie(1)).not.toEqual(lie(2))
