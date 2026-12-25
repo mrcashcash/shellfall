@@ -413,7 +413,10 @@ def finish(out_dir, name, occluders=(), gun_at=(0.0, 0.0, 0.0), size=2048, sampl
     for ob, _ in finals:
         ob.select_set(True)
     glb = os.path.join(out_dir, f'{name}.glb')
-    bpy.ops.export_scene.gltf(filepath=glb, export_format='GLB', use_selection=True, export_materials='NONE', export_texcoords=True, export_normals=True, export_yup=True, export_apply=False, export_animations=False)
+    bpy.ops.export_scene.gltf(filepath=glb, export_format='GLB', use_selection=True, export_materials='NONE', export_texcoords=True, export_normals=True, export_yup=True, export_apply=False, export_animations=False,
+                              # packed small for the game to fetch: see pack.py, which does the same to a file already made
+                              export_draco_mesh_compression_enable=True, export_draco_mesh_compression_level=7, export_draco_position_quantization=14,
+                              export_draco_normal_quantization=10, export_draco_texcoord_quantization=14)
     print(f'DONE {name}: {len(finals)} meshes, {tris} triangles, {os.path.getsize(glb) / 1e6:.2f} MB, {ao_path}')
 
 

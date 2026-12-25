@@ -842,7 +842,9 @@ export function buildTank(body: number, color: number, paintScheme = 0, world: T
         const ce = Math.cos(elev * DEG)
         aim3.set(Math.cos(head) * ce, Math.sin(elev * DEG), Math.sin(head) * ce).applyQuaternion(q.copy(frame.quaternion).invert())
         turret.rotation.y = -Math.atan2(aim3.z, aim3.x)
-        pivot.rotation.z = Math.asin(THREE.MathUtils.clamp(aim3.y, -1, 1))
+        // something tall on the stern: turned that way, the gun is carried over it, however low it is aimed
+        const over = v.clear ? v.clear.lift * DEG * THREE.MathUtils.smoothstep(v.clear.arc * DEG - (Math.PI - Math.abs(turret.rotation.y)), 0, v.clear.arc * DEG * 0.25) : -9
+        pivot.rotation.z = Math.max(over, Math.asin(THREE.MathUtils.clamp(aim3.y, -1, 1)))
       } else if (toss >= 0) {
         if (toss < 99) toss += dt
         placeLoose()

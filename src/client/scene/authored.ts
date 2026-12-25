@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import type { Builder, Mat } from './build'
 
@@ -19,8 +20,12 @@ const NAMES = ['wedge', 'crawler', 'hover', 'walker', 'bulwark', 'rover', 'manta
 const MATS: readonly string[] = ['paint', 'steel', 'bright', 'rubber', 'glass', 'lamp', 'beacon', 'canvas', 'red', 'green', 'duct']
 const loaded = new Map<string, Authored>()
 
+// the shapes are packed small in the files; what unpacks them is fetched once, from the game's own folder
+let unpack: DRACOLoader | null = null
+
 async function one(name: string): Promise<void> {
-  const [gltf, shade] = await Promise.all([new GLTFLoader().loadAsync(`/models/${name}.glb`), new THREE.TextureLoader().loadAsync(`/models/${name}-ao.webp`)])
+  unpack ??= new DRACOLoader().setDecoderPath('/draco/')
+  const [gltf, shade] = await Promise.all([new GLTFLoader().setDRACOLoader(unpack).loadAsync(`/models/${name}.glb`), new THREE.TextureLoader().loadAsync(`/models/${name}-ao.webp`)])
   // the file's coordinates count down from the top of the picture
   shade.flipY = false
   shade.channel = 1

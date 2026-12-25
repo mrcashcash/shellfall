@@ -22,6 +22,12 @@ function roundWith(body: number, set?: (m: Match) => void): Match {
 const tank = (m: Match, id: string) => m.world!.tanks.find(t => t.id === id)!
 
 describe('the eight tank bodies', () => {
+  it('hands each newcomer the next body in turn, so a full room of bots shows all eight', () => {
+    const m = createMatch('ABCDE', 7)
+    apply(m, SYSTEM, { a: 'join', id: 'a', name: 'A' }, T0)
+    for (let i = 0; i < 7; i++) expect(rejects(apply(m, 'a', { a: 'addBot', skill: 1 }, T0))).toBe(0)
+    expect(m.players.map(p => p.body)).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
+  })
   it('are eight, each with a name of its own and a way of getting about', () => {
     expect(BODIES).toHaveLength(8)
     expect(new Set(BODIES.map(b => b.name)).size).toBe(8)
