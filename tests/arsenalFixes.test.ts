@@ -4,6 +4,7 @@ import { HALF, MINE_DAMAGE } from '../src/shared/constants'
 import { CRATE_SHELLS, DROP_GRACE_MS, SYSTEM, apply, createMatch, currentPlayerId, publicView, type Action, type Effect } from '../src/shared/match'
 import type { ClientMsg, ServerMsg } from '../src/shared/protocol'
 import { matchFingerprint } from '../src/shared/replay'
+import { placeProblem } from '../src/shared/placing'
 import { makeRng } from '../src/shared/rng'
 import { predictLanding, type World } from '../src/shared/sim'
 import { flatTerrain, heightAt } from '../src/shared/terrain'
@@ -213,6 +214,27 @@ describe('putting a tank or a dummy down by hand', () => {
     }
     // it still finds places, for all the buildings
     expect(used).toBeGreaterThan(60)
+  })
+})
+
+describe('what a screen says of a spot before it asks for it', () => {
+  it('is what the rules then say: every spot it passes is taken, and every one it stops is refused', () => {
+    const g = table([[0, 0], [30, 10]], { crates: 'normal' })
+    g.w.structs = [{ id: 1, kind: 'wall', x: -20, z: 10, y: 9, w: 16, d: 3, h: 7, hp: 45, max: 45 }]
+    // a pond to the south
+    const t = g.w.terrain
+    for (let z = 0; z < t.n; z++) for (let x = 0; x < t.n; x++) if (Math.hypot(-HALF + x * t.cell - 10, -HALF + z * t.cell + 30) < 12) t.h[z * t.n + x] = 0
+    g.m.crates = [{ id: 1, x: 12, z: 20 }]
+    Object.assign(g.player('a').items, { teleport: 1, decoy: 1, flare: 1 })
+    const seen = new Set<string>()
+    for (const item of ['teleport', 'decoy', 'flare'] as const) for (let x = -HALF + 1; x < HALF; x += 3.5) for (let z = -HALF + 1; z < HALF; z += 3.5) {
+      const said = placeProblem(item, 'a', x, z, { terrain: g.w.terrain, water: g.w.water, structs: g.w.structs, tanks: g.w.tanks, crates: g.m.crates })
+      const taken = !apply(structuredClone(g.m), 'a', { a: 'use', item, x, z }, 5000).some(e => e.e === 'reject')
+      expect(`${item} ${x},${z}: ${said === null}`).toBe(`${item} ${x},${z}: ${taken}`)
+      seen.add(`${item}:${said}`)
+    }
+    // and every reason came up for something
+    expect([...seen].sort()).toEqual(['decoy:building', 'decoy:edge', 'decoy:far', 'decoy:null', 'decoy:tank', 'decoy:wet', 'flare:building', 'flare:crate', 'flare:edge', 'flare:far', 'flare:null', 'flare:tank', 'flare:wet', 'teleport:building', 'teleport:edge', 'teleport:null', 'teleport:tank', 'teleport:wet'])
   })
 })
 

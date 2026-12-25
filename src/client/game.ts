@@ -4,7 +4,8 @@ import { HOLD_RATE, beatFor } from './scene/show/beat'
 import { matchRecord } from './progress'
 import * as THREE from 'three'
 import { GRAVITY_MULT } from '../shared/match'
-import { DRIVE_STEP, ELEV_MAX, ELEV_MIN, FOG_SIGHT, GRAVITY, HALF, MAX_SPEED, POWER_MAX, POWER_MIN, SIM_DT } from '../shared/constants'
+import { DECOY_RANGE, DRIVE_STEP, ELEV_MAX, ELEV_MIN, FLARE_RANGE, FOG_SIGHT, GRAVITY, HALF, MAX_SPEED, MINE_TRIGGER, POWER_MAX, POWER_MIN, SIM_DT } from '../shared/constants'
+import { placeProblem } from '../shared/placing'
 import { PALETTE, PLACED, type Effect } from '../shared/match'
 import { makeRng } from '../shared/rng'
 import { SHOVE_SECS, aimDir, doused, driveCost, flightOf, fly, muzzle } from '../shared/sim'
@@ -190,6 +191,8 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   // unlit, so that it stays dark mud under any sky and never shines like water
   const bogMat = new THREE.MeshBasicMaterial({ color: 0x1f160d, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })
   const bogEdgeMat = new THREE.MeshBasicMaterial({ color: 0x4a3a22, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 })
+  // and a thin line round it that the ground never hides: on a slope the mud itself is seen edge-on, and the line still says how far it reaches
+  const bogRimMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(SHELL_COLOR.mire).multiplyScalar(1.15), transparent: true, opacity: 0.7, depthWrite: false, depthTest: false, side: THREE.DoubleSide, fog: false })
   const inBog = (x: number, z: number) => liveFields.some(f => f.kind === 'bog' && Math.hypot(f.x - x, f.z - z) < f.r)
 
   // Slow Fuses lying on the ground: the ring its blast will reach, and a lamp at the middle. Both beat, and beat fast once its owner is next to move
@@ -246,9 +249,12 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       const y = ground(f.x, f.z)
       if (f.kind === 'bog') {
         // drawn where it lies, not hung on the group: every point of it sits on the ground under it
-        const mud = draped(f.x, f.z, 0, f.r - 0.5, 40, 8, 0.3), edge = draped(f.x, f.z, f.r - 0.5, f.r, 40, 1, 0.32)
-        g.add(new THREE.Mesh(mud, bogMat), new THREE.Mesh(edge, bogEdgeMat))
-        g.userData.own = [mud, edge]
+        // cut finely enough to lie on every fold of a slope, and lifted enough that the slope does not show through it
+        const mud = draped(f.x, f.z, 0, f.r - 0.5, 56, 14, 0.4), edge = draped(f.x, f.z, f.r - 0.5, f.r, 56, 1, 0.42), rim = draped(f.x, f.z, f.r - 0.3, f.r, 72, 1, 0.45)
+        const line = new THREE.Mesh(rim, bogRimMat)
+        line.renderOrder = 4
+        g.add(new THREE.Mesh(mud, bogMat), new THREE.Mesh(edge, bogEdgeMat), line)
+        g.userData.own = [mud, edge, rim]
         fieldObjs.push(g)
         stage.scene.add(g)
         continue
@@ -307,6 +313,8 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   }
   const inSmoke = (x: number, z: number) => liveFields.some(f => f.kind === 'smoke' && Math.hypot(f.x - x, f.z - z) < f.r)
   let turnKey = ''
+  /** the round and player of a turn that a Spotting Round was fired in: it is handed back, not begun again */
+  let spotBack: string | null = null
   let boggedSaid = 0
   let fired = false
   let dirty = false
@@ -347,10 +355,19 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   const foeRingGeo = new THREE.RingGeometry(1.5, 1.8, 28).rotateX(-Math.PI / 2), foeRingMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 1.7, 0.2), transparent: true, opacity: 0.85, depthTest: false, fog: false })
   const blinkGeo = new THREE.SphereGeometry(0.16, 8, 6)
   const mines = new Map<number, THREE.Group>()
+  // one's own side's: a thin line in the colour of whoever laid it, round the ground that sets it off. A plate in the
+  // grass is easily lost; the line is found at a glance, and is nothing like the small amber ring of a mine that was detected
+  const ownRings = new Map<number, THREE.MeshBasicMaterial>()
+  const ownRingMat = (color: number) => {
+    let mat = ownRings.get(color)
+    if (!mat) { mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(1.5), transparent: true, opacity: 0.75, depthWrite: false, depthTest: false, side: THREE.DoubleSide, fog: false }); ownRings.set(color, mat) }
+    return mat
+  }
+  const dropRing = (obj: THREE.Group) => { const ring = obj.userData.ring as THREE.Mesh | undefined; if (ring) { stage.scene.remove(ring); ring.geometry.dispose(); obj.userData.ring = undefined } }
   function syncMines(): void {
     const list = mode === 'match' ? store.mines : []
     const keep = new Set(list.map(k => k.id))
-    for (const [id, obj] of mines) if (!keep.has(id)) { stage.scene.remove(obj); mines.delete(id) }
+    for (const [id, obj] of mines) if (!keep.has(id)) { dropRing(obj); stage.scene.remove(obj); mines.delete(id) }
     for (const k of list) {
       let obj = mines.get(k.id)
       if (!obj) {
@@ -366,6 +383,16 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       // one that a Minelayer has just sown shows no light until it is armed; one a detector found always shows
       obj.userData.armed = k.armed !== false || !!k.foe
       obj.position.set(k.x, ground(k.x, k.z) + 0.1, k.z)
+      if (k.foe) continue
+      // laid over the ground as it is now: a crater beside the mine moves the line with it
+      const lie = [0, 1, 2, 3].map(i => ground(k.x + Math.cos(i * 1.57) * MINE_TRIGGER, k.z + Math.sin(i * 1.57) * MINE_TRIGGER).toFixed(1)).join() + seaShown.toFixed(1)
+      if (obj.userData.lie === lie) continue
+      dropRing(obj)
+      const ring = new THREE.Mesh(draped(k.x, k.z, MINE_TRIGGER - 0.22, MINE_TRIGGER, 48, 1, 0.3), ownRingMat(store.player(k.by)?.color ?? 0xffffff))
+      ring.renderOrder = 5
+      obj.userData.ring = ring
+      obj.userData.lie = lie
+      stage.scene.add(ring)
     }
   }
 
@@ -414,8 +441,12 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     // a click, not the end of a drag
     if (!item || !pressAt || Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) > 6) return
     const p = groundUnder(e.clientX, e.clientY)
-    if (!p) return
-    link?.act({ a: 'use', item, x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 })
+    // a click that cannot be taken is never met with silence: it says why, and the choosing goes on
+    if (!p) return game.toast(say('game.place.edge'))
+    const x = Math.round(p.x * 10) / 10, z = Math.round(p.z * 10) / 10, v = store.view
+    const wrong = v && terrain && PLACED.includes(item) ? placeProblem(item as 'teleport' | 'decoy' | 'flare', store.you, x, z, { terrain, water: v.water, structs: v.structs, tanks: v.tanks, crates: v.crates }) : null
+    if (wrong) return game.toast(say(`game.place.${wrong}`, { n: item === 'decoy' ? DECOY_RANGE : FLARE_RANGE }))
+    if (!link?.act({ a: 'use', item, x, z })) return game.toast(say('game.notConnected'))
     game.picking = null
     pickRing.visible = false
     store.emit()
@@ -446,6 +477,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     useGear(item) {
       if (!game.canAct()) return
       if (item === 'spotting') {
+        if (store.view?.spotted) return game.toast(say('game.spot.used'))
         // it flies on the gun as the server has it, so the server is told where the gun points first; and nothing more
         // is done with the turn until the round is down and the server hands the turn back
         if (!link?.act({ a: 'aim', aim: { ...game.aim } }) || !link.act({ a: 'use', item })) return game.toast(say('game.notConnected'))
@@ -454,7 +486,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         store.emit()
         return
       }
-      if (!PLACED.includes(item)) { link?.act({ a: 'use', item }); return }
+      if (!PLACED.includes(item)) { if (!link?.act({ a: 'use', item })) game.toast(say('game.notConnected')); return }
       game.picking = game.picking === item ? null : item
       if (game.picking) game.toast(say(item === 'teleport' ? 'game.pick.teleport' : item === 'flare' ? 'game.pick.flare' : 'game.pick.decoy'))
       store.emit()
@@ -533,6 +565,8 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     async handle(e, instant) {
       const v = store.view
       if (!v) return
+      // a Spotting Round stops the clock while it flies, and the turn it comes back to is the one it left
+      if (e.e === 'shot' && e.spot) { store.hold(); spotBack = `${v.round}:${e.shooter}` }
       if (instant && (e.e === 'shot' || e.e === 'burn')) return settle(e.events)
       if (e.e === 'aim') {
         const t = v.tanks.find(k => k.id === e.id)
@@ -1176,9 +1210,12 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       if (key !== turnKey && v.phase === 'playing') {
         turnKey = key
         fired = false
+        // a turn handed back after a Spotting Round is the same turn going on: no call to arms, and the gun and the camera stay where the player has them
+        const back = !!v.spotted && spotBack === `${v.round}:${v.turn}`
+        spotBack = null
         const t = v.tanks.find(k => k.id === v.turn)
-        if (t) rig.target(t.pos.x, t.pos.y + 2, t.pos.z)
-        if (v.turn === store.you && t) {
+        if (t && !back) rig.target(t.pos.x, t.pos.y + 2, t.pos.z)
+        if (v.turn === store.you && t && !back) {
           const me = store.me()
           const weapon: WeaponId = me && me.ammo[game.aim.weapon] > 0 ? game.aim.weapon : 'slug'
           game.aim = { heading: t.heading, elevation: t.elevation, power: t.power, weapon }

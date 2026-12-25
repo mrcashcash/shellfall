@@ -15,6 +15,8 @@ export const store = {
   mines: [] as Mine[],
   /** server clock minus local clock */
   skew: 0,
+  /** a Spotting Round is in the air: what was left of the turn's clock (ms) when it went up. The clock stands there until the server says how the turn goes on */
+  held: null as number | null,
   subs: new Set<Fn>(),
 
   subscribe(fn: Fn): Fn {
@@ -29,6 +31,7 @@ export const store = {
     }
     if (v.phase !== 'playing' && v.phase !== 'resolving') this.mines = []
     this.skew = v.now - Date.now()
+    this.held = v.held ?? null
     this.view = v
     this.emit()
   },
@@ -55,9 +58,14 @@ export const store = {
   myTurn(): boolean {
     return !!this.view && this.view.phase === 'playing' && this.view.turn === this.you
   },
+  /** A Spotting Round has gone up: the turn's clock stops where it is. The next word from the server starts it again. */
+  hold(): void {
+    if (this.view?.phase === 'playing' && this.view.turnEndsAt && this.held === null) this.held = Math.max(0, this.view.turnEndsAt - (Date.now() + this.skew))
+  },
   /** seconds left on the current clock */
   secondsLeft(): number {
     if (!this.view || !this.view.turnEndsAt) return 0
+    if (this.held !== null) return Math.ceil(this.held / 1000)
     return Math.max(0, Math.ceil((this.view.turnEndsAt - (Date.now() + this.skew)) / 1000))
   },
 }
