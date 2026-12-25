@@ -387,7 +387,8 @@ def finish(out_dir, name, occluders=(), gun_at=(0.0, 0.0, 0.0), size=2048, sampl
     img.save(quality=88)
 
     if preview:
-        _preview(scene, img, os.path.join(out_dir, 'preview', f'{name}.png'))
+        # beside the scripts, not in the game's files: the pictures are only for whoever is modelling
+        _preview(scene, img, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'preview', f'{name}.png'))
 
     for o in shades:
         bpy.data.objects.remove(o)

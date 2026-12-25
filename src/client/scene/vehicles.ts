@@ -157,6 +157,23 @@ export function crawler(): Vehicle {
   const v = fresh(), h = v.hull, t = v.turret, g = v.gun
   const xs = [-1.75, -0.6, 0.65, 1.8]
   v.vents = [[-2.0, 1.9, 0.1], [2.2, 1.85, 0], [-0.3, 2.6, 0.2]]
+  const file = authored('crawler')
+  if (file) {
+    // armour, suspension and fittings come from the file; the wheels turn, so they are still made here
+    v.shade = file.shade
+    for (const s of [-1, 1]) {
+      for (const x of xs) wheel(h, x, 0.56, s * 1.42, 0.56, 0.5, true, s)
+      h.lights.push([2.9, 1.1, s * 0.92])
+      for (const z of [0.62, 0.9]) h.lights.push([2.46, 1.735, s * z])
+      // marker strips either side of the spare wheel
+      h.add(box(0.03, 0.16, 0.44), 'beacon', -2.47, 1.38, s * 0.86)
+    }
+    addAuthored(file, 'hull', h)
+    addAuthored(file, 'turret', t)
+    addAuthored(file, 'gun', g)
+    antenna(t, -1.3, 2.54, -0.6, 2.1, 0.06)
+    return v
+  }
   for (const s of [-1, 1]) {
     for (const x of xs) {
       wheel(h, x, 0.56, s * 1.42, 0.56, 0.5, true, s)
@@ -276,6 +293,30 @@ export function hover(): Vehicle {
     }
     return pts
   }
+  // the blades of a thrust fan, which spin
+  const thrustFan = (s: number): void => {
+    const fan = new Builder()
+    fan.add(rod(0.1, 0.1, 0.12, 'x', 10), 'steel')
+    for (let i = 0; i < 5; i++) fan.add(rbox(0.03, 0.52, 0.16, 0.01), 'steel', 0, Math.cos(i * 1.2566) * 0.3, Math.sin(i * 1.2566) * 0.3, i * 1.2566 + 0.0, 0.45, 0)
+    v.fans.push({ b: fan, at: [-1.62, 2.0, s * 0.85] })
+  }
+  const file = authored('hover')
+  if (file) {
+    // hull, skirt, ducts, turret and gun come from the file; the blades, the lights, the whips and what glows are still made here
+    v.shade = file.shade
+    for (const s of [-1, 1]) {
+      h.lights.push([2.32, 1.245, s * 0.4])
+      thrustFan(s)
+    }
+    addAuthored(file, 'hull', h)
+    addAuthored(file, 'turret', t)
+    addAuthored(file, 'gun', g)
+    antenna(h, 1.2, 1.56, -0.56, 1.6, 0.1)
+    h.add(plan(outline(2.31, 1.71), 0.05, 0.01), 'beacon', 0, 0.96, 0)
+    antenna(t, -0.78, 1.72, -0.3, 1.4, 0.1)
+    for (const x of [1.5, 1.9, 2.3, 2.7]) g.add(torus(0.2, 0.018, 'x'), 'beacon', x + 0.07, 0, 0)
+    return v
+  }
   // skirt: a bulging rubber bag made of fingers
   const bag = outline(2.35, 1.75, 40)
   bag.forEach(([x, z], i) => {
@@ -310,10 +351,7 @@ export function hover(): Vehicle {
     h.add(rbox(0.5, 1.1, 0.04, 0.01), 'paint', -2.35, 2.0, s * 0.85)
     h.add(rod(0.03, 0.03, 1.2, 'y', 6), 'steel', -2.12, 2.0, s * 0.85)
     h.add(new THREE.SphereGeometry(0.06, 8, 6), s < 0 ? 'red' : 'green', 1.2, 1.74, s * 0.7)
-    const fan = new Builder()
-    fan.add(rod(0.1, 0.1, 0.12, 'x', 10), 'steel')
-    for (let i = 0; i < 5; i++) fan.add(rbox(0.03, 0.52, 0.16, 0.01), 'steel', 0, Math.cos(i * 1.2566) * 0.3, Math.sin(i * 1.2566) * 0.3, i * 1.2566 + 0.0, 0.45, 0)
-    v.fans.push({ b: fan, at: [-1.62, 2.0, s * 0.85] })
+    thrustFan(s)
   }
   hatch(h, 1.3, 1.7, 0, 0.24)
   antenna(h, 1.0, 1.7, -0.55, 1.6, 0.1)
@@ -353,6 +391,95 @@ export function hover(): Vehicle {
 export function walker(): Vehicle {
   const v = fresh(), h = v.hull, t = v.turret, g = v.gun
   v.vents = [[-1.45, 2.2, 0.4], [-1.45, 2.2, -0.4], [0.3, 1.8, 0.4]]
+  const file = authored('walker')
+  if (file) {
+    // the pod, its hip housings, the turret and the gun come from the file; the legs turn about their hips, so they are made here
+    v.shade = file.shade
+    for (const s of [-1, 1]) {
+      h.lights.push([1.82, 1.3, s * 0.62])
+      for (const f of [-1, 1]) {
+        const hip: [number, number, number] = [f * 1.05, 1.2, s * 0.95]
+        const knee: [number, number, number] = [f * 1.75, 1.75, s * 1.6]
+        const ankle: [number, number, number] = [f * 2.0, 0.3, s * 1.95]
+        const leg = new Builder()
+        v.legs.push({ b: leg, hip, foot: ankle })
+        const H = new THREE.Vector3(...hip), K = new THREE.Vector3(...knee), A = new THREE.Vector3(...ankle)
+        const at = (p: THREE.Vector3): [number, number, number] => [p.x, p.y, p.z]
+        // a limb's own up and side, turned the way `limb` turns its bars, so plates can be laid on its faces
+        const faces = (a: THREE.Vector3, b: THREE.Vector3) => {
+          const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), b.clone().sub(a).normalize())
+          return { up: new THREE.Vector3(0, 1, 0).applyQuaternion(q), side: new THREE.Vector3(0, 0, 1).applyQuaternion(q) }
+        }
+        const along = (a: THREE.Vector3, b: THREE.Vector3, k: number, up = 0, side = 0) => { const fc = faces(a, b); return a.clone().lerp(b, k).addScaledVector(fc.up, up).addScaledVector(fc.side, side) }
+        const stud = (p: THREE.Vector3, n: THREE.Vector3) => leg.limb(at(p.clone().addScaledVector(n, -0.01)), at(p.clone().addScaledVector(n, 0.022)), 0.04, 0.04, 'bright', false)
+        // the axis the knee bends about: level, and square to the way the leg reaches
+        const axis = new THREE.Vector3(-(ankle[2] - hip[2]), 0, ankle[0] - hip[0]).normalize()
+        const th = faces(H, K), sh = faces(K, A)
+
+        // thigh: a collar where it leaves the hip, the box beam, a spine along its top and bolted armour on both flanks
+        leg.limb(at(along(H, K, 0.22)), at(along(H, K, 0.4)), 0.36, 0.32, 'steel')
+        leg.limb(hip, knee, 0.3, 0.26, 'paint')
+        leg.limb(at(along(H, K, 0.3, 0.12)), at(along(H, K, 1, 0.12)), 0.12, 0.3, 'steel')
+        for (const k of [-1, 1]) {
+          leg.limb(at(along(H, K, 0.44, -0.01, k * 0.14)), at(along(H, K, 0.86, -0.01, k * 0.14)), 0.25, 0.035, 'paint')
+          for (const t of [0.48, 0.65, 0.82]) for (const u of [-0.09, 0.07]) stud(along(H, K, t, u, k * 0.155), th.side.clone().multiplyScalar(k))
+        }
+        for (const t of [0.5, 0.7, 0.9]) leg.limb(at(along(H, K, t - 0.03, 0.19)), at(along(H, K, t + 0.03, 0.19)), 0.04, 0.2, 'steel')
+        // knee: a ball on a pin with capped ends, under a cap of armour
+        leg.add(new THREE.SphereGeometry(0.24, 14, 10), 'steel', knee[0], knee[1], knee[2])
+        leg.limb(at(K.clone().addScaledVector(axis, -0.29)), at(K.clone().addScaledVector(axis, 0.29)), 0.24, 0.24, 'steel', false)
+        for (const k of [-1, 1]) {
+          leg.limb(at(K.clone().addScaledVector(axis, k * 0.29)), at(K.clone().addScaledVector(axis, k * 0.33)), 0.3, 0.3, 'paint', false)
+          leg.limb(at(K.clone().addScaledVector(axis, k * 0.33)), at(K.clone().addScaledVector(axis, k * 0.36)), 0.1, 0.1, 'bright', false)
+        }
+        leg.add(rbox(0.3, 0.34, 0.3, 0.05), 'paint', knee[0] + f * 0.08, knee[1] + 0.1, knee[2] + s * 0.08)
+        leg.add(rbox(0.2, 0.05, 0.2, 0.02), 'steel', knee[0] + f * 0.08, knee[1] + 0.28, knee[2] + s * 0.08)
+        // shin: the beam, a guard down its front, a collar above the ankle
+        leg.limb(knee, ankle, 0.22, 0.2, 'paint')
+        leg.limb(at(along(K, A, 0.2, 0.115)), at(along(K, A, 0.72, 0.115)), 0.04, 0.25, 'paint')
+        for (const t of [0.25, 0.46, 0.67]) for (const k of [-0.09, 0.09]) stud(along(K, A, t, 0.13, k), sh.up)
+        leg.limb(at(along(K, A, 0.8)), at(along(K, A, 0.9)), 0.27, 0.25, 'steel')
+        for (const k of [-1, 1]) leg.limb(at(along(K, A, 0.3, 0, k * 0.1)), at(along(K, A, 0.7, 0, k * 0.1)), 0.14, 0.03, 'steel')
+        // hydraulic ram from thigh to shin, on a lug at each end
+        const a: [number, number, number] = [hip[0] + (knee[0] - hip[0]) * 0.45, hip[1] + (knee[1] - hip[1]) * 0.45 - 0.2, hip[2] + (knee[2] - hip[2]) * 0.45]
+        const c: [number, number, number] = [knee[0] + (ankle[0] - knee[0]) * 0.45, knee[1] + (ankle[1] - knee[1]) * 0.45, knee[2] + (ankle[2] - knee[2]) * 0.45 - s * 0.1]
+        const mid: [number, number, number] = [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2, (a[2] + c[2]) / 2]
+        leg.limb(a, mid, 0.12, 0.12, 'steel', false)
+        leg.limb(mid, c, 0.06, 0.06, 'bright', false)
+        const ram = new THREE.Vector3(c[0] - a[0], c[1] - a[1], c[2] - a[2]).normalize()
+        leg.limb(at(new THREE.Vector3(...mid).addScaledVector(ram, -0.05)), mid, 0.15, 0.15, 'steel', false)
+        leg.limb(at(new THREE.Vector3(...a).addScaledVector(ram, 0.03)), at(new THREE.Vector3(...a).addScaledVector(ram, 0.07)), 0.15, 0.15, 'steel', false)
+        leg.add(rbox(0.16, 0.2, 0.16, 0.03), 'steel', a[0], a[1] + 0.06, a[2])
+        leg.add(new THREE.SphereGeometry(0.075, 10, 8), 'steel', c[0], c[1], c[2])
+        // its hose, and a cable along the shin held by clips
+        leg.limb([a[0], a[1] + 0.04, a[2] + s * 0.07], [mid[0], mid[1] + 0.03, mid[2] + s * 0.08], 0.03, 0.03, 'rubber', false)
+        leg.limb([knee[0], knee[1] - 0.2, knee[2] + s * 0.14], [ankle[0], ankle[1] + 0.2, ankle[2] + s * 0.12], 0.035, 0.035, 'rubber', false)
+        for (const t of [0.3, 0.55, 0.8]) leg.add(rbox(0.07, 0.04, 0.07, 0.01), 'steel', knee[0] + (ankle[0] - knee[0]) * t, knee[1] - 0.2 + (ankle[1] + 0.4 - knee[1]) * t, knee[2] + s * 0.14 + (ankle[2] - knee[2] - s * 0.02) * t)
+        // ankle and a three-toed foot: each toe on a pin, with a claw of rubber
+        leg.add(new THREE.SphereGeometry(0.17, 12, 8), 'steel', ankle[0], ankle[1], ankle[2])
+        leg.add(rod(0.34, 0.42, 0.16, 'y', 14), 'steel', ankle[0], 0.08, ankle[2])
+        leg.add(rod(0.2, 0.3, 0.14, 'y', 12), 'paint', ankle[0], 0.2, ankle[2])
+        leg.add(torus(0.3, 0.025, 'y'), 'steel', ankle[0], 0.165, ankle[2])
+        for (let i = 0; i < 6; i++) leg.add(rod(0.028, 0.028, 0.03, 'y', 6), 'bright', ankle[0] + Math.cos(i * 1.047 + 0.5) * 0.36, 0.165, ankle[2] + Math.sin(i * 1.047 + 0.5) * 0.36)
+        for (let i = 0; i < 3; i++) {
+          const d = Math.atan2(s, f) + (i - 1) * 0.8
+          leg.add(rbox(0.5, 0.12, 0.2, 0.03), 'steel', ankle[0] + Math.cos(d) * 0.45, 0.07, ankle[2] + Math.sin(d) * 0.45, 0, -d, 0)
+          leg.add(rbox(0.3, 0.04, 0.14, 0.015), 'paint', ankle[0] + Math.cos(d) * 0.5, 0.145, ankle[2] + Math.sin(d) * 0.5, 0, -d, 0)
+          leg.add(rod(0.035, 0.035, 0.26, 'z', 8), 'bright', ankle[0] + Math.cos(d) * 0.3, 0.12, ankle[2] + Math.sin(d) * 0.3, 0, -d, 0)
+          leg.add(rbox(0.12, 0.16, 0.16, 0.02), 'rubber', ankle[0] + Math.cos(d) * 0.72, 0.06, ankle[2] + Math.sin(d) * 0.72, 0, -d, 0)
+        }
+        // a spur behind the heel
+        const back = Math.atan2(s, f) + Math.PI
+        leg.add(rbox(0.3, 0.1, 0.16, 0.03), 'steel', ankle[0] + Math.cos(back) * 0.4, 0.06, ankle[2] + Math.sin(back) * 0.4, 0, -back, 0)
+      }
+    }
+    addAuthored(file, 'hull', h)
+    addAuthored(file, 'turret', t)
+    addAuthored(file, 'gun', g)
+    h.add(box(0.04, 0.1, 1.2), 'beacon', -1.895, 1.615, 0, 0, 0, -0.785)
+    antenna(t, -0.72, 2.2, 0.4, 1.7, 0.1)
+    return v
+  }
   // body: an armoured pod slung between the hips
   h.add(slab([[-1.5, 1.0], [-1.2, 0.8], [1.2, 0.8], [1.75, 1.15], [1.6, 1.45], [1.1, 1.68], [-1.5, 1.68]], 1.7, 0.07), 'paint')
   h.add(rbox(1.9, 0.14, 1.3, 0.04), 'steel', -0.1, 0.76, 0)
@@ -447,6 +574,24 @@ export function walker(): Vehicle {
 export function bulwark(): Vehicle {
   const v = fresh(), h = v.hull, t = v.turret, g = v.gun
   v.vents = [[-2.1, 1.75, 0.6], [-2.1, 1.75, -0.6], [0.2, 2.3, 0.2]]
+  const file = authored('bulwark')
+  if (file) {
+    // the armour, the blade and their fittings come from the file; what turns, bends or shines is still made here
+    v.shade = file.shade
+    // in the file the exhausts stand at the rear corners, where the turret's bustle swings clear of them
+    v.vents = [[-2.2, 2.0, 1.45], [-2.2, 2.0, -1.45], [0.2, 2.3, 0.2]]
+    for (const s of [-1, 1]) {
+      trackSet(h, s * 1.36, s, -2.2, 2.1, 5)
+      h.lights.push([2.46, 1.3, s * 1.3])
+    }
+    addAuthored(file, 'hull', h)
+    addAuthored(file, 'turret', t)
+    addAuthored(file, 'gun', g)
+    antenna(t, -1.5, 2.35, 0.8, 1.6, 0.06)
+    antenna(t, -1.5, 2.35, -0.8, 1.1, 0.04)
+    h.add(box(0.04, 0.1, 1.5), 'beacon', -2.425, 1.3, 0)
+    return v
+  }
   for (const s of [-1, 1]) {
     trackSet(h, s * 1.36, s, -2.2, 2.1, 5)
     // deep skirts in three slabs, with a step cut into the middle one
@@ -522,6 +667,22 @@ export function rover(): Vehicle {
   const v = fresh(), h = v.hull, t = v.turret, g = v.gun
   const xs = [-1.6, 0, 1.6]
   v.vents = [[-2.15, 1.25, 0.55], [-2.15, 1.25, -0.55], [0.1, 2.1, 0.2]]
+  const file = authored('rover')
+  if (file) {
+    // the body, its suspension and the gun mount come from the file; the six wheels turn, so they are still made here
+    v.shade = file.shade
+    for (const s of [-1, 1]) {
+      for (const x of xs) wheel(h, x, 0.5, s * 1.3, 0.5, 0.42, true, s)
+      h.lights.push([2.3, 1.02, s * 0.5])
+    }
+    addAuthored(file, 'hull', h)
+    addAuthored(file, 'turret', t)
+    addAuthored(file, 'gun', g)
+    // the marking sits on the armour panel between the rear wheels
+    for (const s of [-1, 1]) h.add(rbox(0.5, 0.26, 0.02, 0.01), 'beacon', -0.9, 1.06, s * 0.9)
+    antenna(h, -2.0, 1.32, 0.7, 2.1, 0.14)
+    return v
+  }
   for (const s of [-1, 1]) {
     for (const x of xs) {
       wheel(h, x, 0.5, s * 1.3, 0.5, 0.42, true, s)
@@ -596,6 +757,22 @@ export function manta(): Vehicle {
   const v = fresh(), h = v.hull, t = v.turret, g = v.gun
   v.hover = true
   v.vents = [[0.6, 1.3, 1.0], [0.6, 1.3, -1.0], [-0.8, 1.3, 0]]
+  // the fan spins, so it is made here whether or not the rest comes from a file
+  const fan = new Builder()
+  fan.add(rod(0.12, 0.12, 0.14, 'x', 10), 'steel')
+  for (let i = 0; i < 6; i++) fan.add(rbox(0.03, 0.62, 0.18, 0.01), 'steel', 0, Math.cos(i * 1.0472) * 0.36, Math.sin(i * 1.0472) * 0.36, i * 1.0472, 0.45, 0)
+  v.fans.push({ b: fan, at: [-1.6, 1.98, 0] })
+  const file = authored('manta')
+  if (file) {
+    // deck, skirt, duct, turret and guns come from the file; the lamps shine and the antenna bends, so those are placed here
+    v.shade = file.shade
+    for (const s of [-1, 1]) h.lights.push([2.54, 1.12, s * 0.2])
+    addAuthored(file, 'hull', h)
+    addAuthored(file, 'turret', t)
+    addAuthored(file, 'gun', g)
+    antenna(h, -1.05, 1.41, -0.22, 1.5, 0.12)
+    return v
+  }
   // a blunt arrowhead, widest at the stern
   const delta = (k: number): [number, number][] => [[2.7, 0.25], [2.7, -0.25], [1.3, -1.05], [-1.7, -1.95], [-2.3, -1.7], [-2.3, 1.7], [-1.7, 1.95], [1.3, 1.05]].map(([x, z]) => [x * k, z * k] as [number, number])
   // skirt in rubber segments along each edge, then rail and deck
@@ -631,10 +808,6 @@ export function manta(): Vehicle {
   h.add(rod(0.14, 0.09, 0.45, 'x', 12), 'steel', -1.75, 1.98, 0)
   h.add(rbox(0.4, 0.5, 0.16, 0.03), 'paint', -1.75, 1.32, 0)
   for (const z of [-0.3, 0.3]) h.add(rbox(0.45, 1.3, 0.04, 0.01), 'paint', -2.4, 1.98, z)
-  const fan = new Builder()
-  fan.add(rod(0.12, 0.12, 0.14, 'x', 10), 'steel')
-  for (let i = 0; i < 6; i++) fan.add(rbox(0.03, 0.62, 0.18, 0.01), 'steel', 0, Math.cos(i * 1.0472) * 0.36, Math.sin(i * 1.0472) * 0.36, i * 1.0472, 0.45, 0)
-  v.fans.push({ b: fan, at: [-1.6, 1.98, 0] })
   antenna(h, -1.0, 1.42, -0.4, 1.5, 0.12)
 
   // turret: a flat eight-sided drum
@@ -667,6 +840,60 @@ export function manta(): Vehicle {
 export function strider(): Vehicle {
   const v = fresh(), h = v.hull, t = v.turret, g = v.gun
   v.vents = [[-1.25, 1.75, 0.35], [-1.25, 1.75, -0.35], [0.2, 1.75, 0.3]]
+  const file = authored('strider')
+  if (file) {
+    // the pod, its hip housings, the turret and the gun come from the file; the legs step, so they are still made here
+    v.shade = file.shade
+    for (const s of [-1, 1]) h.lights.push([1.42, 0.8, s * 0.3])
+    addAuthored(file, 'hull', h)
+    addAuthored(file, 'turret', t)
+    addAuthored(file, 'gun', g)
+    h.add(box(0.04, 0.1, 0.9), 'beacon', -1.425, 1.25, 0)
+    antenna(t, -0.55, 2.1, 0.35, 1.5, 0.12)
+    const order: [number, number][] = [[-1, 38], [-1, 90], [1, 38], [-1, 142], [1, 90], [1, 142]]
+    for (const [s, deg] of order) {
+      const a = (deg * Math.PI) / 180, c = Math.cos(a), n = Math.sin(a) * s
+      const hip: [number, number, number] = [c * 1.15, 1.0, n * 0.92]
+      const knee: [number, number, number] = [c * 1.75, 1.95, n * 1.55]
+      const ankle: [number, number, number] = [c * 2.35, 0.3, n * 2.2]
+      const leg = new Builder()
+      v.legs.push({ b: leg, hip, foot: ankle })
+      // a point part of the way along a bone, pushed off it: `off` outward along the ground, `up` straight up
+      const along = (p: [number, number, number], q: [number, number, number], k: number, off = 0, up = 0): [number, number, number] => [p[0] + (q[0] - p[0]) * k + c * off, p[1] + (q[1] - p[1]) * k + up, p[2] + (q[2] - p[2]) * k + n * off]
+      const turn = -Math.atan2(n, c)
+      leg.limb(hip, knee, 0.2, 0.17, 'paint')
+      // thigh: two clamped bands, and a ram on its back that drives the knee
+      for (const k of [0.56, 0.8]) leg.limb(along(hip, knee, k - 0.04), along(hip, knee, k + 0.04), 0.24, 0.24, 'steel')
+      leg.limb(along(hip, knee, 0.5, -0.17, 0.02), along(hip, knee, 0.8, -0.15, 0.02), 0.1, 0.1, 'steel', false)
+      leg.limb(along(hip, knee, 0.78, -0.15, 0.02), along(hip, knee, 1.02, -0.1, 0.06), 0.04, 0.04, 'bright', false)
+      leg.limb(along(hip, knee, 0.5, 0.13, -0.06), along(hip, knee, 0.95, 0.13, -0.06), 0.03, 0.03, 'rubber', false)
+      // knee: a ball between two bolted side plates, under a cap
+      leg.add(new THREE.SphereGeometry(0.19, 12, 8), 'steel', knee[0], knee[1], knee[2])
+      leg.add(rod(0.21, 0.21, 0.3, 'z', 14), 'paint', knee[0], knee[1], knee[2], 0, turn, 0)
+      leg.add(rod(0.12, 0.12, 0.36, 'z', 12), 'steel', knee[0], knee[1], knee[2], 0, turn, 0)
+      leg.add(rod(0.05, 0.05, 0.4, 'z', 6), 'bright', knee[0], knee[1], knee[2], 0, turn, 0)
+      leg.add(rod(0.1, 0.1, 0.3, 'y', 8), 'bright', knee[0], knee[1] + 0.12, knee[2])
+      leg.limb(knee, ankle, 0.14, 0.11, 'paint')
+      // shin: an armoured greave over its upper half, a tendon cable down its back, a ram on its front
+      leg.limb(along(knee, ankle, 0.14), along(knee, ankle, 0.55), 0.19, 0.19, 'paint')
+      for (const k of [0.16, 0.53]) leg.limb(along(knee, ankle, k - 0.02), along(knee, ankle, k + 0.02), 0.22, 0.22, 'steel')
+      leg.limb([knee[0] - c * 0.12, knee[1] - 0.1, knee[2] - n * 0.12], [ankle[0] - c * 0.1, ankle[1] + 0.25, ankle[2] - n * 0.1], 0.03, 0.03, 'rubber', false)
+      leg.limb(along(knee, ankle, 0.5, 0.13), along(knee, ankle, 0.8, 0.1), 0.07, 0.07, 'steel', false)
+      leg.limb(along(knee, ankle, 0.78, 0.1), along(knee, ankle, 0.97, 0.06), 0.035, 0.035, 'bright', false)
+      leg.add(new THREE.SphereGeometry(0.12, 10, 8), 'steel', ankle[0], ankle[1], ankle[2])
+      leg.add(rod(0.07, 0.07, 0.3, 'z', 10), 'steel', ankle[0], ankle[1], ankle[2], 0, turn, 0)
+      // a spike of a foot on a broad rubber pad, with three toes
+      leg.add(rod(0.12, 0.2, 0.26, 'y', 10), 'steel', ankle[0], 0.16, ankle[2])
+      leg.add(rod(0.3, 0.34, 0.07, 'y', 14), 'rubber', ankle[0], 0.04, ankle[2])
+      leg.add(rod(0.22, 0.22, 0.03, 'y', 14), 'steel', ankle[0], 0.085, ankle[2])
+      for (let i = 0; i < 3; i++) {
+        const b = -turn + (i - 1) * 0.9
+        leg.add(rbox(0.3, 0.07, 0.12, 0.02), 'steel', ankle[0] + Math.cos(b) * 0.3, 0.05, ankle[2] + Math.sin(b) * 0.3, 0, -b, 0)
+        leg.add(rod(0.025, 0.025, 0.03, 'y', 6), 'bright', ankle[0] + Math.cos(b) * 0.24, 0.11, ankle[2] + Math.sin(b) * 0.24)
+      }
+    }
+    return v
+  }
   // body: a flattened pod with a belt of rivets and a belly plate
   h.add(new THREE.SphereGeometry(1.2, 28, 16).scale(1.2, 0.56, 0.95), 'paint', 0, 1.08, 0)
   h.add(rod(1.0, 0.8, 0.14, 'y', 24), 'steel', 0, 0.5, 0)
