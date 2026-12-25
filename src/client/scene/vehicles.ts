@@ -1,7 +1,8 @@
 import * as THREE from 'three'
+import { addAuthored, authored } from './authored'
 import { antenna, barrel, boltRow, box, Builder, grille, hatch, headlight, machineGun, plan, rbox, rod, slab, smokeBank, torus, trackSet, wheel } from './build'
 
-export interface Vehicle { hull: Builder; turret: Builder; gun: Builder; fans: { b: Builder; at: [number, number, number] }[]; hover: boolean; /** a walker's legs, each turning about its hip */ legs: { b: Builder; hip: [number, number, number]; foot: [number, number, number] }[]; /** where smoke comes out when the hull is holed, and the usual exhausts */ vents: [number, number, number][] }
+export interface Vehicle { hull: Builder; turret: Builder; gun: Builder; fans: { b: Builder; at: [number, number, number] }[]; hover: boolean; /** shade worked out beforehand, for a vehicle loaded from a file */ shade?: THREE.Texture; /** a walker's legs, each turning about its hip */ legs: { b: Builder; hip: [number, number, number]; foot: [number, number, number] }[]; /** where smoke comes out when the hull is holed, and the usual exhausts */ vents: [number, number, number][] }
 const fresh = (): Vehicle => ({ hull: new Builder(), turret: new Builder(), gun: new Builder(), fans: [], hover: false, legs: [], vents: [] })
 
 /** Rows of small armour bricks on a face. */
@@ -41,6 +42,22 @@ function shovel(b: Builder, x: number, y: number, z: number): void {
 export function wedge(): Vehicle {
   const v = fresh(), h = v.hull, t = v.turret, g = v.gun
   v.vents = [[-1.45, 1.35, 0.52], [-1.6, 1.35, -0.5], [0.4, 2.0, 0.3]]
+  const file = authored('wedge')
+  if (file) {
+    // the armour and its fittings come from the file; what turns, bends or shines is still made here
+    v.shade = file.shade
+    for (const s of [-1, 1]) {
+      trackSet(h, s * 1.32, s, -2.15, 2.2, 6)
+      h.lights.push([2.38, 1.12, s * 0.82])
+    }
+    addAuthored(file, 'hull', h)
+    addAuthored(file, 'turret', t)
+    addAuthored(file, 'gun', g)
+    antenna(t, -1.25, 1.95, 0.55, 1.9, 0.08)
+    antenna(t, -1.25, 1.95, -0.58, 1.3, 0.05)
+    t.add(box(0.04, 0.3, 1.1), 'beacon', -1.6, 1.68, 0, 0, 0, -0.36)
+    return v
+  }
   for (const s of [-1, 1]) {
     trackSet(h, s * 1.32, s, -2.15, 2.2, 6)
     // fender with front and rear mudguards

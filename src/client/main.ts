@@ -18,6 +18,7 @@ import { h } from './dom'
 import { botText, nm, serverText, t, td } from './i18n'
 import { LOOKS, readCounters, unlocked } from './looks'
 import { createGame } from './game'
+import { loadAuthored } from './scene/authored'
 import { createInput } from './input'
 import { connect, type Link } from './net'
 import { account, dropSession, refresh, startSync } from './account'
@@ -35,6 +36,8 @@ import './ui/theme.css'
 watchForCrashes()
 const canvas = document.getElementById('stage') as HTMLCanvasElement
 const ui = document.getElementById('ui')!
+// vehicles that come from files are fetched first, so that the first tank drawn is already the finished one
+await loadAuthored()
 const game = createGame(canvas)
 createInput(game)
 

@@ -203,6 +203,11 @@ function wornPaint(mat: THREE.MeshStandardMaterial, dials: PaintDials): void {
         uniform float uWear; uniform float uHurt; uniform float uMud; uniform float uHeat; uniform vec3 uRim; uniform sampler2D tWear;`)
       .replace('#include <map_fragment>', `#include <map_fragment>
         vec3 coarse = texture2D( tWear, vMapUv * 0.9 ).rgb, fine = texture2D( tWear, vMapUv * 3.7 + 0.31 ).rgb;
+        #ifdef USE_AOMAP
+          // grime gathers where the rain does not reach, and those are the places that see little of the sky
+          float nook = 1.0 - smoothstep( 0.2, 0.9, texture2D( aoMap, vAoMapUv ).r );
+          diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.4, 0.37, 0.32 ), nook );
+        #endif
         float chip = smoothstep( 0.62 - uWear * 0.5, 0.78 - uWear * 0.5, vEdge * ( 0.25 + coarse.r * 0.55 + fine.b * 0.35 ) );
         // soot spreads out from a few places as the hull goes, with bare metal at its border
         float burnt = coarse.g * 0.72 + fine.r * 0.28, line = 0.86 - uHurt * 0.6;
@@ -466,10 +471,19 @@ const UP = new THREE.Vector3(0, 1, 0)
 export function buildTank(body: number, color: number, paintScheme = 0, world: TankWorld = {}, parts: { top?: number; gear?: number } = {}): TankModel {
   const scheme = Number.isInteger(paintScheme) && paintScheme >= 0 && paintScheme < FINISH.length ? paintScheme : 0
   const which = VEHICLES[body] ? body : 0, kind = driveOf(which), low = !!world.low, calm = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches
-  const { mats, dials } = kit(color, scheme, low)
+  const v = VEHICLES[which]()
+  const { mats: plain, dials } = kit(color, scheme, low)
+  // a vehicle that brings its own shade wears materials of its own, each reading that picture
+  const mats = plain
+  if (v.shade) {
+    for (const key of Object.keys(plain) as Mat[]) {
+      const m = (key === 'paint' || key === 'duct' || key === 'lamp' || key === 'beacon' ? plain[key] : (mats[key] = plain[key].clone())) as THREE.MeshStandardMaterial
+      m.aoMap = v.shade
+      m.aoMapIntensity = 1
+    }
+  }
   const paint = mats.paint as THREE.MeshStandardMaterial, duct = mats.duct as THREE.MeshStandardMaterial, lampMat = mats.lamp as THREE.MeshStandardMaterial, beacon = mats.beacon as THREE.MeshStandardMaterial
   const tint = new THREE.Color(color), group = new THREE.Group()
-  const v = VEHICLES[which]()
   // the hull gets materials of its own where it has wheels, so that each tank turns only its own
   const roll = { value: 0 }
   const hullMats = { ...mats, steel: mats.steel.clone(), rubber: mats.rubber.clone(), bright: mats.bright.clone() }

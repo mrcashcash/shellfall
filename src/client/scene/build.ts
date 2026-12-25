@@ -45,11 +45,13 @@ export class Builder {
       else uv.set([p.getX(i) * 0.3, p.getY(i) * 0.3], i * 2)
     }
     g.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+    // a second unwrap, for shade worked out beforehand; parts without one all read the same clear corner of that picture
+    if (!g.attributes.uv1) g.setAttribute('uv1', new THREE.BufferAttribute(new Float32Array(p.count * 2), 2))
     if (!g.attributes.edge) g.setAttribute('edge', new THREE.BufferAttribute(new Float32Array(p.count), 1))
     const axle = new Float32Array(p.count * 3)
     if (this.axle) for (let i = 0; i < p.count; i++) axle.set(this.axle, i * 3)
     g.setAttribute('axle', new THREE.BufferAttribute(axle, 3))
-    for (const name of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'edge', 'axle'].includes(name)) g.deleteAttribute(name)
+    for (const name of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'uv1', 'edge', 'axle'].includes(name)) g.deleteAttribute(name)
     const list = this.parts.get(mat) ?? []
     list.push(g)
     this.parts.set(mat, list)
