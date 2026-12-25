@@ -1,10 +1,11 @@
 // Finishers in the scene: the models, and the runner that acts out a finisher's beats on a wreck.
 // What happens when is decided in ../finisher.ts; this file only shows and sounds it. Nothing here touches the
-// ground, the tanks' state or the match: every mesh it adds it takes away again.
+// ground, the tanks' state or the match: every mesh it adds it takes away again, but for the sink, which
+// lies on the wreck it fell on until the ground is new.
 import * as THREE from 'three'
 import type { FinisherId } from '../../shared/finish'
 import { finisherPlan, planEnd, type Cue, type FinisherStep } from '../finisher'
-import { Builder, rbox, rod, type Mat } from './build'
+import { Builder, box, rbox, rod, slab, torus, type Mat } from './build'
 
 export interface FinisherDeps {
   scene: THREE.Scene
@@ -12,15 +13,28 @@ export interface FinisherDeps {
   /** height of the land */
   ground(x: number, z: number): number
   /** how hard a thump at a place shakes this viewer's picture; nothing under reduced motion */
-  fx: { shakeFrom(pos: { x: number; y: number; z: number }, r: number, camera: THREE.Camera): number; gust(pos: { x: number; y: number; z: number }, r: number): void }
+  fx: { shakeFrom(pos: { x: number; y: number; z: number }, r: number, camera: THREE.Camera): number; gust(pos: { x: number; y: number; z: number }, r: number): void
+    pop(pos: { x: number; y: number; z: number }, color: number): void; smoulder(x: number, y: number, z: number, flame: boolean): void }
+  /** height of the sea as it stands now */
+  sea(): number
   /** `yaw` is the side the picture is seen from once the camera has come to rest */
-  rig: { addShake(amount: number): void; punch(amount: number): void; readonly yaw: number }
-  audio: { cue(name: Cue, dist: number): void }
+  rig: { addShake(amount: number): void; punch(amount: number): void; frame(dist: number, pitch: number): void; target(x: number, y: number, z: number): void; readonly yaw: number }
+  /** `landed` is the sound of the thing arriving, where the cue itself is it setting off; `hush` stops what a cut-short finisher still has sounding */
+  audio: { cue(name: Cue, dist: number, landed?: boolean): void; hush(cut: boolean): void }
+}
+
+/** What a finisher is played on. */
+export interface FinishAt {
+  wreck: THREE.Object3D
+  /** leaves the wreck squashed; called when the hand lands */
+  flat(): void
+  /** whether it is a wreck just now: the round's replay stands the tank up again for a while, and what lay on it must not show */
+  down(): boolean
 }
 
 export interface Finishers {
-  /** Start a finisher on a wreck. `flat` leaves the wreck squashed; it is called when the hand lands. Returns the seconds it will run. */
-  play(kind: FinisherId, at: { wreck: THREE.Object3D; flat(): void }, o: { calm: boolean; low: boolean }): number
+  /** Start a finisher on a wreck. Returns the seconds it will run. */
+  play(kind: FinisherId, at: FinishAt, o: { calm: boolean; low: boolean }): number
   update(dt: number): void
   /** jump to the end state and remove everything */
   finish(): void
@@ -34,7 +48,11 @@ const SKY = 58
 const SHADOW_R = 13, DUST_FROM = 6, DUST_TO = 13
 /** the palm comes to rest this far above the ground: on what is left of the tank */
 const REST = 0.5
-const UP = new THREE.Vector3(0, 1, 0)
+const UP = new THREE.Vector3(0, 1, 0), FORE = new THREE.Vector3(1, 0, 0)
+/** how high the plane flies above the wreck, and how far either side of it it comes and goes */
+const FLY = 27, SPAN = 44
+/** the bombs and the sink are on their way down for this long; the sink spends the rest of its beat on its one bounce */
+const SINK_FALL = 0.35
 
 /**
  * The hand: a huge gauntlet, palm down. Fingers point along +x, the knuckles run along z, and the underside of the
@@ -77,6 +95,74 @@ function buildHand(mats: Record<Mat, THREE.Material>): THREE.Group {
   return g
 }
 
+/** A slow old propeller plane, nose along +x, about 9 long and 13 across. The propeller turns on its own. */
+function buildPlane(mats: Record<Mat, THREE.Material>): { plane: THREE.Group; prop: THREE.Object3D } {
+  const b = new Builder()
+  b.add(rod(0.72, 0.98, 1.5, 'x', 18), 'steel', 3.3, 0, 0)
+  b.add(rod(0.98, 0.95, 3.4, 'x', 18), 'paint', 0.9, 0, 0)
+  b.add(rod(0.95, 0.28, 4.4, 'x', 18), 'paint', -3, 0.08, 0)
+  b.add(rbox(1.9, 0.8, 1.05, 0.3), 'glass', 0.2, 0.95, 0)
+  // the wing, straight across the back of the cabin, with bright tips and struts down to the body
+  b.add(rbox(2.1, 0.24, 11, 0.11), 'paint', 1, 1.45, 0)
+  for (const z of [-5.9, 5.9]) b.add(rbox(2.1, 0.24, 1.2, 0.11), 'red', 1, 1.45, z)
+  for (const z of [-1, 1]) for (const x of [0.3, 1.7]) b.limb([x, 0.1, z * 0.85], [x, 1.4, z * 3.3], 0.13, 0.13, 'steel', false)
+  b.add(rbox(1.2, 0.14, 4.6, 0.07), 'paint', -4.6, 0.3, 0)
+  b.add(slab([[-5.4, 0.2], [-3.9, 0.2], [-4.6, 1.9], [-5.4, 1.9]], 0.16), 'red')
+  // fixed wheels
+  for (const z of [-1.15, 1.15]) {
+    b.limb([1.7, -0.7, z * 0.6], [1.9, -1.55, z], 0.16, 0.16, 'steel', false)
+    b.add(rod(0.48, 0.48, 0.3, 'z', 16), 'rubber', 1.9, -1.6, z)
+  }
+  for (const z of [-0.95, 0.95]) for (let i = 0; i < 3; i++) b.add(rod(0.09, 0.09, 0.5, 'x', 8), 'rubber', 2.9 - i * 0.35, -0.35, z)
+  const plane = b.build(mats)
+  const p = new Builder()
+  p.add(rod(0.05, 0.36, 0.6, 'x', 14), 'bright', 0.3, 0, 0)
+  p.add(box(0.1, 4, 0.3), 'rubber')
+  const prop = p.build(mats)
+  // too fast to see: a faint disc, with the blades flickering in it
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(2, 28).rotateY(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xcfd3d6, transparent: true, opacity: 0.2, side: THREE.DoubleSide, depthWrite: false }))
+  prop.add(disc)
+  prop.position.set(4.1, 0, 0)
+  plane.add(prop)
+  return { plane, prop }
+}
+
+/** A small fat bomb, nose along +x. */
+function buildBomb(mats: Record<Mat, THREE.Material>): THREE.Group {
+  const b = new Builder()
+  b.add(new THREE.SphereGeometry(0.52, 14, 10), 'red', 0.55, 0, 0)
+  b.add(rod(0.52, 0.52, 1.1, 'x', 14), 'paint', 0.02, 0, 0)
+  b.add(rod(0.52, 0.12, 0.9, 'x', 14), 'paint', -0.97, 0, 0)
+  b.add(box(0.6, 1.1, 0.07), 'steel', -1.25, 0, 0)
+  b.add(box(0.6, 0.07, 1.1), 'steel', -1.25, 0, 0)
+  return b.build(mats)
+}
+
+/** The kitchen sink: a white basin with its tap still on and its waste pipe hanging below. It stands on the pipe at y = 0; the tap is at the back, at -x. */
+function buildSink(mats: Record<Mat, THREE.Material>): THREE.Group {
+  const b = new Builder(), y = 0.45
+  b.add(rbox(2.5, 0.2, 3.8, 0.08), 'paint', 0, y + 0.1, 0)
+  for (const x of [-1.2, 1.2]) b.add(rbox(0.22, 1.2, 3.8, 0.09), 'paint', x, y + 0.65, 0)
+  for (const z of [-1.8, 1.8]) b.add(rbox(2.5, 1.2, 0.22, 0.09), 'paint', 0, y + 0.65, z)
+  // the rim, wider at the back where the tap stands
+  b.add(rbox(0.9, 0.2, 4.3, 0.09), 'paint', -1.45, y + 1.25, 0)
+  b.add(rbox(0.45, 0.2, 4.3, 0.09), 'paint', 1.25, y + 1.25, 0)
+  for (const z of [-1.95, 1.95]) b.add(rbox(3, 0.2, 0.45, 0.09), 'paint', -0.1, y + 1.25, z)
+  b.add(rod(0.26, 0.26, 0.05, 'y', 16), 'bright', 0, y + 0.22, 0)
+  // a tall swan-neck tap and its two handles
+  b.add(rod(0.15, 0.2, 1.5, 'y', 12), 'bright', -1.5, y + 2, 0)
+  b.add(torus(0.55, 0.14, 'z', Math.PI), 'bright', -0.95, y + 2.72, 0)
+  b.add(rod(0.14, 0.17, 0.45, 'y', 12), 'bright', -0.4, y + 2.52, 0)
+  for (const z of [-0.85, 0.85]) {
+    b.add(rod(0.1, 0.13, 0.35, 'y', 10), 'bright', -1.5, y + 1.5, z)
+    b.add(rod(0.1, 0.1, 0.75, 'x', 8), 'bright', -1.5, y + 1.7, z)
+    b.add(rod(0.1, 0.1, 0.75, 'z', 8), 'bright', -1.5, y + 1.7, z)
+  }
+  b.add(rod(0.2, 0.2, 0.5, 'y', 12), 'bright', 0, 0.25, 0)
+  b.add(torus(0.32, 0.15, 'z'), 'bright', 0.32, 0.2, 0)
+  return b.build(mats)
+}
+
 let dustTex: THREE.Texture | null = null
 /** a soft round puff */
 function dustTexture(): THREE.Texture {
@@ -98,7 +184,8 @@ interface Run {
   idx: number
   time: number
   end: number
-  at: { wreck: THREE.Object3D; flat(): void }
+  at: FinishAt
+  kind: FinisherId
   low: boolean
   /** where the wreck is */
   pos: THREE.Vector3
@@ -111,9 +198,23 @@ interface Run {
   shadow?: { at: number; secs: number }
   fall?: { at: number; secs: number }
   slam?: number
+  /** when the dust now in the air was thrown up, and from how far out to how far */
+  dusty: { at: number; from: number; to: number }
   lift?: { at: number; secs: number }
   dust: { sprite: THREE.Sprite; ax: number; az: number; size: number; up: number }[]
+  /** the side it is all seen from: things face this way, and the plane crosses it */
+  face: THREE.Quaternion
+  /** the top of the wreck in the middle */
+  top: THREE.Vector3
+  flight?: { at: number; secs: number; y: number }
+  /** things on their way down, and what each does when it gets there */
+  falls: Fall[]
+  sink?: { at: number; secs: number; obj: THREE.Object3D; from: THREE.Vector3; to: THREE.Vector3; rest: THREE.Quaternion; hit: boolean }
 }
+
+interface Fall { obj: THREE.Object3D; at: number; secs: number; from: THREE.Vector3; to: THREE.Vector3; land(): void }
+/** something a finisher left lying on a wreck */
+interface Left { obj: THREE.Object3D; at: FinishAt }
 
 export function createFinishers(deps: FinisherDeps): Finishers {
   const { scene, camera, ground } = deps
@@ -122,8 +223,12 @@ export function createFinishers(deps: FinisherDeps): Finishers {
   let hand: THREE.Group | null = null
   let shadow: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> | null = null
   let dustMat: THREE.SpriteMaterial | null = null
+  let craft: { plane: THREE.Group; prop: THREE.Object3D } | null = null
+  let bomb: THREE.Group | null = null, sink: THREE.Group | null = null
   let run: Run | null = null
+  const lefts: Left[] = []
   const v3 = new THREE.Vector3(), q = new THREE.Quaternion()
+  const ray = new THREE.Raycaster()
 
   function materials(): Record<Mat, THREE.Material> {
     if (mats) return mats
@@ -133,6 +238,41 @@ export function createFinishers(deps: FinisherDeps): Finishers {
     // only these three are used; the rest of the list is there for the builder's sake
     mats = { canvas, steel, bright, paint: canvas, rubber: steel, glass: steel, lamp: bright, beacon: bright, red: canvas, green: canvas, duct: steel }
     return mats
+  }
+
+  const matt = (color: number, roughness: number, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness })
+  /** the same materials with some of them in other colours */
+  const dressed = (over: Partial<Record<Mat, THREE.Material>>): Record<Mat, THREE.Material> => ({ ...materials(), ...over })
+
+  function planeModel() {
+    if (craft) return craft
+    const over = dressed({ paint: matt(0x6f7a4c, 0.7), red: matt(0xb8452c, 0.65), rubber: matt(0x17181a, 0.85), glass: matt(0x24343c, 0.15, 0.4) })
+    bomb = buildBomb(over)
+    return (craft = buildPlane(over))
+  }
+  const sinkModel = () => (sink ??= buildSink(dressed({ paint: matt(0xeeeeea, 0.22) }))).clone()
+
+  /** Where something dropped on the middle of a wreck comes to rest: on whatever of it is highest there. */
+  function topOf(wreck: THREE.Object3D): THREE.Vector3 {
+    const at = wreck.getWorldPosition(new THREE.Vector3())
+    wreck.updateWorldMatrix(true, true)
+    ray.set(v3.set(at.x, at.y + 20, at.z), new THREE.Vector3(0, -1, 0))
+    let y = at.y + 0.8
+    const look = (o: THREE.Object3D): void => {
+      // what another finisher left there does not count
+      if (!o.visible || lefts.some(l => l.obj === o)) return
+      const m = o as THREE.Mesh
+      if (m.isMesh && !(m.material as THREE.Material).transparent) { const hit = ray.intersectObject(m, false)[0]; if (hit) y = Math.max(y, hit.point.y) }
+      for (const c of o.children) look(c)
+    }
+    look(wreck)
+    return at.setY(Math.min(y, at.y + 6))
+  }
+  /** Leaves a thing lying where it is, on the wreck: it goes wherever the wreck does, until the ground is new. */
+  function leave(r: Run, obj: THREE.Object3D): void {
+    if (lefts.some(l => l.obj === obj)) return
+    r.at.wreck.attach(obj)
+    lefts.push({ obj, at: r.at })
   }
 
   /** a dark disc that lies on the ground whatever its shape, soft at the rim */
@@ -174,8 +314,55 @@ export function createFinishers(deps: FinisherDeps): Finishers {
   function removeAll(): void {
     if (hand) scene.remove(hand)
     if (shadow) scene.remove(shadow)
-    for (const d of run?.dust ?? []) scene.remove(d.sprite)
-    if (run) run.dust = []
+    if (craft) scene.remove(craft.plane)
+    const r = run
+    if (!r) return
+    for (const d of r.dust) scene.remove(d.sprite)
+    for (const f of r.falls) scene.remove(f.obj)
+    if (r.sink?.obj.parent === scene) scene.remove(r.sink.obj)
+    r.dust = []
+    r.falls = []
+  }
+
+  /** What a finisher that was shown leaves on the wreck, put where it ends up whether or not it had got there. */
+  function settleAll(r: Run): void {
+    if (r.kind === 'strike') {
+      const s = r.sink ?? (r.sink = makeSink(r, 0, 0))
+      if (s.obj.parent !== scene) return
+      s.obj.position.copy(s.to)
+      s.obj.quaternion.copy(s.rest)
+      leave(r, s.obj)
+    }
+  }
+  function makeSink(r: Run, at: number, secs: number): NonNullable<Run['sink']> {
+    const obj = sinkModel()
+    // it comes to rest crooked, open side to whoever is watching
+    const rest = r.face.clone().multiply(q.setFromAxisAngle(UP, 0.45)).multiply(q.setFromEuler(new THREE.Euler(0.13, 0, -0.24)))
+    scene.add(obj)
+    return { at, secs, obj, from: r.top.clone().setY(r.top.y + FLY), to: r.top.clone().setY(r.top.y - 0.15), rest, hit: false }
+  }
+
+  /** where along its path the plane is, 0 to 1 from the start of the beat: it dawdles over the wreck */
+  function along(r: Run, k: number, out: THREE.Vector3): THREE.Vector3 {
+    const u = Math.min(1, Math.max(0, k)) * 2 - 1
+    return out.set(0, 0, SPAN * (u * 0.6 + u ** 3 * 0.4) - 5).applyQuaternion(r.face).add(r.pos).setY(r.flight!.y + Math.sin(k * 9) * 0.5)
+  }
+
+  /** a ring of dust thrown outward along the ground, and the picture jolted */
+  function thump(r: Run, at: number, size: number, from: number, to: number, punch: number): void {
+    const k = deps.fx.shakeFrom(r.pos, size, camera)
+    if (k > 0) { deps.rig.addShake(Math.max(size / 12.5, k)); deps.rig.punch(punch) }
+    for (const d of r.dust) scene.remove(d.sprite)
+    r.dust = []
+    r.dusty = { at, from, to }
+    dustMat ??= new THREE.SpriteMaterial({ map: dustTexture(), color: 0x8d8170, transparent: true, opacity: 0, depthWrite: false })
+    const n = r.low ? 9 : 18
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + Math.random() * 0.25, sprite = new THREE.Sprite(dustMat)
+      sprite.renderOrder = 4
+      scene.add(sprite)
+      r.dust.push({ sprite, ax: Math.cos(a), az: Math.sin(a), size: 1.9 + Math.random() * 1.4, up: 0.4 + Math.random() * 1.2 })
+    }
   }
 
   /**
@@ -218,18 +405,9 @@ export function createFinishers(deps: FinisherDeps): Finishers {
       }
       case 'slam': {
         r.slam = s.at
-        const k = deps.fx.shakeFrom(r.pos, 15, camera)
-        if (k > 0) { deps.rig.addShake(Math.max(1.2, k)); deps.rig.punch(0.55) }
+        thump(r, s.at, 15, DUST_FROM, DUST_TO, 0.55)
         // the air under it has to go somewhere: the smoke the wreck stood in is blown out from under the hand
         deps.fx.gust(r.pos, 12)
-        dustMat ??= new THREE.SpriteMaterial({ map: dustTexture(), color: 0x8d8170, transparent: true, opacity: 0, depthWrite: false })
-        const n = r.low ? 9 : 18
-        for (let i = 0; i < n; i++) {
-          const a = (i / n) * Math.PI * 2 + Math.random() * 0.25, sprite = new THREE.Sprite(dustMat)
-          sprite.renderOrder = 4
-          scene.add(sprite)
-          r.dust.push({ sprite, ax: Math.cos(a), az: Math.sin(a), size: 1.9 + Math.random() * 1.4, up: 0.4 + Math.random() * 1.2 })
-        }
         break
       }
       case 'flat':
@@ -238,7 +416,43 @@ export function createFinishers(deps: FinisherDeps): Finishers {
       case 'lift':
         r.lift = { at: s.at, secs: s.secs ?? 0.8 }
         break
-      // the beats of the other finishers are not acted out yet
+      case 'plane': {
+        const { plane } = planeModel()
+        // clear of the hills on its way
+        let y = r.pos.y + FLY
+        for (let k = -1; k <= 1; k += 0.1) { v3.set(0, 0, SPAN * k - 5).applyQuaternion(r.face).add(r.pos); y = Math.max(y, Math.min(r.pos.y + FLY + 9, ground(v3.x, v3.z) + 8)) }
+        r.flight = { at: s.at, secs: s.secs ?? 2.6, y }
+        plane.quaternion.copy(r.face).multiply(q.setFromAxisAngle(UP, -Math.PI / 2))
+        scene.add(plane)
+        break
+      }
+      case 'bomb': {
+        planeModel()
+        const obj = bomb!.clone(), a = Math.random() * 6.283, d = Math.random() * 1.1
+        const to = r.top.clone().add(v3.set(Math.cos(a) * d, 0, Math.sin(a) * d))
+        // where the wreck lies under water it goes off at the surface
+        to.y = Math.max(to.y, deps.sea() + 0.3)
+        const from = r.flight ? along(r, (s.at - r.flight.at) / r.flight.secs, new THREE.Vector3()).setY(r.flight.y - 1.4) : to.clone().setY(to.y + FLY)
+        scene.add(obj)
+        r.falls.push({
+          obj, at: s.at, secs: s.secs ?? 0.4, from, to,
+          land: () => {
+            deps.fx.pop(to, 0xffa850)
+            for (let i = 0; i < (r.low ? 2 : 4); i++) deps.fx.smoulder(to.x + Math.random() * 2 - 1, to.y - 0.5, to.z + Math.random() * 2 - 1, i % 2 === 0)
+            deps.rig.addShake(deps.fx.shakeFrom(to, 4, camera))
+            deps.audio.cue('bomb', heard(to), true)
+          },
+        })
+        break
+      }
+      case 'sink':
+        r.sink = makeSink(r, s.at, s.secs ?? 0.6)
+        if (r.flight) r.sink.from.copy(along(r, (s.at - r.flight.at) / r.flight.secs, v3)).setY(r.flight.y - 1.4)
+        // the picture goes in after it
+        deps.rig.target(r.top.x, r.top.y, r.top.z)
+        deps.rig.frame(34, 0.8)
+        break
+      // the beats of the anvil and piano are not acted out yet
     }
     deps.audio.cue(s.cue, heard(r.pos))
   }
@@ -246,6 +460,38 @@ export function createFinishers(deps: FinisherDeps): Finishers {
   /** puts everything where it is at this moment of the finisher */
   function pose(r: Run): void {
     const t = r.time
+    if (r.flight && craft) {
+      const k = (t - r.flight.at) / r.flight.secs
+      if (k >= 1) scene.remove(craft.plane)
+      along(r, k, craft.plane.position)
+      craft.plane.quaternion.copy(r.face).multiply(q.setFromAxisAngle(UP, -Math.PI / 2)).multiply(q.setFromAxisAngle(FORE, Math.sin(t * 3.1) * 0.07))
+      craft.prop.rotation.x = t * 41
+    }
+    for (const f of [...r.falls]) {
+      const k = Math.min(1, (t - f.at) / f.secs)
+      f.obj.position.lerpVectors(f.from, f.to, k).setY(f.from.y + (f.to.y - f.from.y) * k * k)
+      if (r.kind === 'strike') f.obj.quaternion.setFromUnitVectors(FORE, v3.subVectors(f.to, f.from).setY((f.to.y - f.from.y) * Math.max(0.15, 2 * k)).normalize())
+      if (k < 1) continue
+      r.falls.splice(r.falls.indexOf(f), 1)
+      if (r.kind === 'strike') scene.remove(f.obj)
+      f.land()
+    }
+    if (r.sink) {
+      const s = r.sink, since = t - s.at, k = Math.min(1, since / SINK_FALL)
+      s.obj.position.lerpVectors(s.from, s.to, k).setY(s.from.y + (s.to.y - s.from.y) * k * k)
+      if (k < 1) s.obj.quaternion.copy(s.rest).multiply(q.setFromEuler(new THREE.Euler(2.6 * (1 - k), 0, -3.4 * (1 - k))))
+      else {
+        if (!s.hit) {
+          s.hit = true
+          deps.rig.addShake(deps.fx.shakeFrom(s.to, 4, camera))
+          deps.audio.cue('sink', heard(s.to), true)
+        }
+        // one hop, and it is home
+        const hop = Math.min(1, (since - SINK_FALL) / Math.max(0.01, s.secs - SINK_FALL))
+        s.obj.position.y += 2.1 * 4 * hop * (1 - hop)
+        s.obj.quaternion.copy(s.rest).multiply(q.setFromAxisAngle(FORE, Math.sin(hop * Math.PI) * 0.45))
+      }
+    }
     if (r.shadow && shadow) {
       const grow = Math.min(1, (t - r.shadow.at) / r.shadow.secs), gone = r.lift ? Math.min(1, (t - r.lift.at) / 0.45) : 0
       // spreads and darkens as the hand comes nearer; with the hand down it is the hand's own shadow that shows
@@ -267,11 +513,11 @@ export function createFinishers(deps: FinisherDeps): Finishers {
       hand.position.y += h
       hand.quaternion.copy(r.lie).multiply(q.setFromAxisAngle(UP, turn))
     }
-    if (r.slam !== undefined && r.dust.length && dustMat) {
-      const k = Math.min(1, (t - r.slam) / 0.95), out = 1 - (1 - k) ** 2.4
+    if (r.dust.length && dustMat) {
+      const { at, from, to } = r.dusty, k = Math.min(1, Math.max(0, (t - at) / 0.95)), out = 1 - (1 - k) ** 2.4
       dustMat.opacity = 0.34 * (1 - k) ** 1.3
       for (const d of r.dust) {
-        const far = DUST_FROM + (DUST_TO - DUST_FROM) * out * (0.75 + d.size * 0.06)
+        const far = from + (to - from) * out * (0.75 + d.size * 0.06)
         const x = r.pos.x + d.ax * far, z = r.pos.z + d.az * far
         d.sprite.position.set(x, ground(x, z) + 0.6 + d.up * out, z)
         d.sprite.scale.setScalar(d.size * (0.7 + 1.5 * out))
@@ -287,28 +533,46 @@ export function createFinishers(deps: FinisherDeps): Finishers {
       const steps = finisherPlan(kind, o), end = planEnd(steps)
       const pos = at.wreck.getWorldPosition(new THREE.Vector3())
       const e = 6, n = new THREE.Vector3(ground(pos.x - e, pos.z) - ground(pos.x + e, pos.z), e * 2, ground(pos.x, pos.z - e) - ground(pos.x, pos.z + e)).normalize()
-      run = { steps, idx: 0, time: 0, end, at, low: o.low, pos, tilt: new THREE.Quaternion().setFromUnitVectors(UP, n), lie: new THREE.Quaternion(), rest: REST, dust: [] }
+      run = {
+        steps, idx: 0, time: 0, end, at, kind, low: o.low, pos, falls: [], dusty: { at: 0, from: 0, to: 0 },
+        face: new THREE.Quaternion().setFromAxisAngle(UP, -deps.rig.yaw), top: kind === 'hand' || !steps.length ? pos.clone() : topOf(at.wreck),
+        tilt: new THREE.Quaternion().setFromUnitVectors(UP, n), lie: new THREE.Quaternion(), rest: REST, dust: [],
+      }
       this.update(0)
       return end
     },
     update(dt) {
+      for (const l of lefts) {
+        const down = l.at.down()
+        // back on after the round's replay: the turret it lay on may be off by now
+        if (down && !l.obj.visible) l.obj.position.y += topOf(l.at.wreck).y - l.obj.getWorldPosition(v3).y
+        l.obj.visible = down
+      }
       const r = run
       if (!r) return
       r.time += dt
       while (r.idx < r.steps.length && r.steps[r.idx].at <= r.time) cue(r, r.steps[r.idx++])
-      if (r.idx >= r.steps.length && r.time >= r.end) { removeAll(); run = null; return }
       pose(r)
+      if (r.idx < r.steps.length || r.time < r.end) return
+      if (r.steps.length) settleAll(r)
+      removeAll()
+      deps.audio.hush(false)
+      run = null
     },
     finish() {
       const r = run
       if (!r) return
       // the end state: whatever the beats still to come would have left behind
       for (const s of r.steps.slice(r.idx)) if (s.cue === 'flat') r.at.flat()
+      settleAll(r)
       removeAll()
+      deps.audio.hush(true)
       run = null
     },
     clear() {
+      if (run) deps.audio.hush(true)
       removeAll()
+      for (const l of lefts.splice(0)) l.obj.removeFromParent()
       run = null
     },
   }

@@ -168,3 +168,28 @@ describe('music', () => {
     audio.music('off')
   })
 })
+
+describe('finisher sounds', () => {
+  it.each([['plane', false], ['bomb', false], ['bomb', true], ['sink', false], ['sink', true]] as const)('%s sounds (landed: %s)', (cue, landed) => {
+    audio.cue(cue, 40, landed)
+    expect(made.length).toBeGreaterThan(0)
+    // nothing is left running with no end to it
+    expect(made.every(o => o.started && o.stopped)).toBe(true)
+  })
+  it('silences everything when a finisher is cut short, and only the engine when it ends by itself', () => {
+    const closed: number[] = []
+    const real = FakeContext.prototype.createGain
+    FakeContext.prototype.createGain = function (this: FakeContext) { const n = real.call(this); n.gain.setTargetAtTime = (v?: number) => { closed.push(v ?? -1) }; return n } as typeof real
+    try {
+      audio.hush(true)
+      closed.length = 0
+      audio.cue('plane', 40); audio.cue('bomb', 40); audio.cue('sink', 40, true)
+      audio.hush(false)
+      expect(closed).toEqual([0])
+      audio.hush(true)
+      expect(closed).toEqual([0, 0, 0])
+      audio.hush(true)
+      expect(closed.length).toBe(3)
+    } finally { FakeContext.prototype.createGain = real }
+  })
+})

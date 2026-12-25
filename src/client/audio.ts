@@ -114,6 +114,18 @@ function live(): AudioContext | null {
   }
 }
 
+/** What the finisher being watched still has sounding, so that it can be stopped with it. `long` is a drone that has no end of its own to ring out to. */
+let gagSounds: { out: GainNode; until: number; long: boolean }[] = []
+/** The same voice through a gate of its own that `hush` can close. */
+function gated(v: Voice | null, dur: number, long = false): Voice | null {
+  if (!v) return null
+  const out = v.c.createGain()
+  out.connect(v.bus)
+  gagSounds = gagSounds.filter(g => g.until > v.c.currentTime)
+  gagSounds.push({ out, until: v.t + dur, long })
+  return { ...v, bus: out, wet: out }
+}
+
 /** Run a sound recipe; a failing node must never take the game down with it. */
 function safe(fn: () => void): void {
   try { fn() } catch { /* silence is an acceptable failure */ }
@@ -710,10 +722,69 @@ export const audio = {
   /**
    * One beat of a finisher, heard from `dist` away. Each is short and starts when its beat does, so a finisher that
    * is cut short has nothing still waiting to sound. Beats with no sound of their own are silent.
+   * `landed` is the thing the beat dropped arriving, for those that fall: a bomb, the sink.
    */
-  cue(name: Cue, dist = 0): void {
+  cue(name: Cue, dist = 0, landed = false): void {
     safe(() => {
-      if (name === 'shadow') {
+      if (name === 'plane') {
+        // two cylinders' worth of tired engine, louder as it comes over and lower as it goes
+        const v = gated(voice(HIGH, 3, dist, 0.12), 3, true)
+        if (!v) return
+        const f = v.c.createBiquadFilter()
+        f.type = 'lowpass'
+        f.frequency.value = 620
+        const g = v.c.createGain()
+        g.gain.setValueAtTime(0.1, v.t)
+        g.gain.linearRampToValueAtTime(1, v.t + 1.3)
+        g.gain.linearRampToValueAtTime(0.75, v.t + 2)
+        g.gain.linearRampToValueAtTime(0.02, v.t + 2.9)
+        // the chop of the propeller
+        const [chop, depth] = lfo(v.c, 21, 0.32, g.gain)
+        f.connect(g).connect(v.bus)
+        const parts: [OscillatorType, number, number][] = [['sawtooth', 84, 0.3], ['sawtooth', 87.5, 0.26], ['square', 42, 0.2]]
+        parts.forEach(([type, hz, vol], i) => {
+          const o = v.c.createOscillator(), mix = v.c.createGain()
+          o.type = type
+          mix.gain.value = vol
+          o.frequency.setValueAtTime(hz * 1.07, v.t)
+          o.frequency.linearRampToValueAtTime(hz * 1.05, v.t + 1.1)
+          o.frequency.linearRampToValueAtTime(hz * 0.9, v.t + 2.2)
+          o.connect(mix).connect(f)
+          o.start(v.t)
+          finish(o, v.t + 2.95, i ? [o, mix] : [o, mix, f, g, depth])
+        })
+        chop.stop(v.t + 2.95)
+      } else if (name === 'bomb' && !landed) {
+        const v = gated(voice(NORMAL, 0.45, dist, 0.08), 0.45)
+        if (!v) return
+        const hz = 1500 + Math.random() * 500
+        osc(v, 'sine', hz, hz * 0.42, 0, 0.4, 0.11, 0.05)
+        osc(v, 'triangle', hz * 1.5, hz * 0.63, 0, 0.4, 0.03, 0.05)
+      } else if (name === 'bomb') {
+        // a small one, dry and close: there are seven of them
+        const v = gated(voice(HIGH, 0.5, dist, 0.16), 0.5)
+        if (!v) return
+        const k = 0.9 + Math.random() * 0.25
+        hiss(v, 'lowpass', 2600 * k, 140, 0, 0.3, 0.6, 0.7, 0.002)
+        osc(v, 'sine', 125 * k, 40, 0, 0.28, 0.65, 0.003)
+        hiss(v, 'bandpass', 2100, 900, 0.02, 0.1, 0.2, 2, 0.002) // plate
+      } else if (name === 'sink' && !landed) {
+        // it whistles too, but it tumbles as it goes
+        const v = gated(voice(HIGH, 0.4, dist, 0.08), 0.4)
+        if (!v) return
+        for (let i = 0; i < 4; i++) osc(v, 'sine', 1250 - i * 190, 1050 - i * 190, i * 0.085, 0.08, 0.17, 0.015)
+      } else if (name === 'sink') {
+        // the clank, and a smaller one as it comes down from its hop
+        const v = gated(voice(HIGH, 1.1, dist, 0.2), 1.1)
+        if (!v) return
+        for (const [at, vol] of [[0, 1], [0.35, 0.45]] as const) {
+          hiss(v, 'bandpass', 3200, 1700, at, 0.05, 0.6 * vol, 1.5, 0.001)
+          osc(v, 'triangle', 512, 498, at, 0.32, 0.4 * vol, 0.001)
+          osc(v, 'sine', 1187, 1180, at, 0.42, 0.25 * vol, 0.001)
+          osc(v, 'sine', 2290, 2280, at, 0.25, 0.13 * vol, 0.001)
+          osc(v, 'sine', 170, 90, at, 0.12, 0.5 * vol, 0.002)
+        }
+      } else if (name === 'shadow') {
         // something very large is on its way: a low swell of air
         const v = voice(NORMAL, 0.8, dist, 0.2)
         if (!v) return
@@ -745,6 +816,15 @@ export const audio = {
         osc(v, 'sine', 1250, 2100, 0.16, 0.07, 0.1, 0.008)
         hiss(v, 'lowpass', 500, 160, 0.05, 0.4, 0.12, 0.7, 0.15)
       }
+    })
+  },
+
+  /** The finisher is over. `cut` stops everything it still has sounding; otherwise only its drone goes and the rest rings out. */
+  hush(cut: boolean): void {
+    safe(() => {
+      const t = ctx ? ctx.currentTime : 0
+      for (const g of gagSounds) if (cut || g.long) g.out.gain.setTargetAtTime(0, t, cut ? 0.02 : 0.08)
+      gagSounds = cut ? [] : gagSounds.filter(g => !g.long)
     })
   },
 

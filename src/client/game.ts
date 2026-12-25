@@ -117,7 +117,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   attachTouchAim(canvas, { camera: stage.camera, canAct: () => game.canAct() && !game.picking, tank: () => store.myTank()?.pos ?? null, aim: () => game.aim, setAim: c => game.setAim(c) })
   const rig = createCameraRig(stage.camera, canvas, ground)
   const fx = createEffects(stage, ground)
-  const finishers = createFinishers({ scene: stage.scene, camera: stage.camera, ground, fx, rig, audio })
+  const finishers = createFinishers({ scene: stage.scene, camera: stage.camera, ground, sea: () => seaShown, fx, rig, audio })
   const ribbons = createRibbons(stage.scene, stage.low), ghost = createGhost(stage.scene), lens = createLens(stage.scene, stage.camera)
   const calm = matchMedia('(prefers-reduced-motion: reduce)')
   /** the ground, or the top of a building where one stands */
@@ -686,11 +686,13 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     if (!u || !p || !seen || skipped || document.hidden) { endState(f); return Promise.resolve() }
     if (!calm.matches) {
       rig.follow(null)
-      // from well above: a wreck often lies in the crater that finished it, and the hand goes down there after it
-      rig.target(p.x, p.y + 2, p.z)
-      rig.frame(36, 0.92)
+      // from well above: a wreck often lies in the crater that finished it, and the hand goes down there after it.
+      // The air strike is seen from further off, to have the plane in the picture
+      const [up, far, pitch] = f.kind === 'strike' ? [11, 52, 0.74] : [2, 36, 0.92]
+      rig.target(p.x, p.y + up, p.z)
+      rig.frame(far, pitch)
     }
-    const secs = finishers.play(f.kind, { wreck: u.model.group, flat: () => squash(f.tank) }, { calm: calm.matches, low: stage.low })
+    const secs = finishers.play(f.kind, { wreck: u.model.group, flat: () => squash(f.tank), down: () => !!units.get(f.tank)?.wreck }, { calm: calm.matches, low: stage.low })
     if (secs <= 0) return Promise.resolve()
     // marked on the page like the round's replay and the kill cam are, for the time it is on
     document.body.classList.add('finisher')

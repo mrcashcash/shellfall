@@ -96,7 +96,7 @@
 .fire:disabled kbd { display: none; }
 
 /* ---------- the finisher chip: a small round button against the trigger; its menu opens upward, over the rack ---------- */
-.finisher { position: relative; flex: none; display: flex; }
+.drive .finisher { position: relative; flex: none; display: flex; }
 .drive .finisher-chip { display: grid; place-items: center; width: 34px; height: 34px; min-height: 0; padding: 0; border-radius: 50%; color: var(--amber); background: rgba(255, 200, 87, 0.1); border-color: rgba(255, 200, 87, 0.55); }
 .drive .finisher-chip:hover { background: rgba(255, 200, 87, 0.22); }
 .drive .finisher-chip.none { color: rgba(243, 234, 216, 0.6); background: rgba(243, 234, 216, 0.06); border-color: var(--line); }

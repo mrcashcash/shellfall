@@ -41,10 +41,10 @@ export function finisherPlan(kind: FinisherId, o: { calm: boolean; low: boolean 
       break
     case 'strike':
       steps = [
-        { at: 0, cue: 'plane', secs: 2.6 },
+        { at: 0, cue: 'plane', secs: 2.9 },
         ...bombs(o.low ? 3 : 7),
-        // the kitchen sink leaves last and takes its time coming down
-        { at: 2.3, cue: 'sink', secs: 0.6 },
+        // the kitchen sink leaves last: it falls, hops once and lies still
+        { at: 2.25, cue: 'sink', secs: 0.7 },
       ]
       break
     case 'piano':
