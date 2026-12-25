@@ -14,3 +14,9 @@ export function vitalTone(hp: number, max: number): 'ok' | 'warn' | 'low' {
 export function solutionText(shell: string, elevation: number, power: number): string {
   return `${shell}  ${Math.round(elevation)}°  ${Math.round(power)}`
 }
+
+/** A sum of money as it is written everywhere: whole dollars, thousands apart, and a loss with its sign before the dollar. */
+export function moneyText(amount: number): string {
+  const n = Math.round(Number.isFinite(amount) ? amount : 0)
+  return `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('en-US')}`
+}

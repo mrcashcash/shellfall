@@ -411,7 +411,9 @@ describe('Minelayer', () => {
     const g = table([[0, 0], [80, 60]])
     const evs = g.fire('minelayer', 60, 0)
     const drop = of(evs, 'drop')[0]
-    expect(drop).toMatchObject({ kind: 'minelayer', heading: 0 })
+    // the shot everyone is sent says where it came down, and not which way it flew: that would give the mines away
+    expect(drop).toMatchObject({ kind: 'minelayer' })
+    expect('heading' in drop).toBe(false)
     expect(of(evs, 'blast')).toHaveLength(0)
     expect(g.m.mines).toHaveLength(SOWN_MINES)
     const angles = g.m.mines.map(k => {
@@ -779,11 +781,15 @@ describe('bots with the second batch', () => {
     expect([...got.keys()]).toEqual(['sapper'])
     const l = landing(d, got.get('sapper')!)
     expect(Math.hypot(l.x - d.me.pos.x, l.z - d.me.pos.z)).toBeLessThan(WEAPONS.sapper.blast)
+    // not with a mine of its own in reach of the charge, which would go off under it
+    d.m.mines = [{ id: 1, x: d.me.pos.x - 4, z: d.me.pos.z, by: d.bot.id }]
+    expect(fired(d).has('sapper')).toBe(false)
+    d.m.mines = []
     // with fuel it would drive out instead
     d.me.fuel = 20
     expect(fired(d).has('sapper')).toBe(false)
   })
-  it('clear a Slow Fuse whose ring covers them, and a magnet within 30', () => {
+  it('clear a Slow Fuse whose ring covers them, and a magnet within 30 that an enemy is nearer to', () => {
     const d = duel()
     d.bot.ammo.sapper = 2
     d.foe.moved = true
@@ -794,8 +800,17 @@ describe('bots with the second batch', () => {
     expect(Math.hypot(l.x + 44, l.z - 3)).toBeLessThan(WEAPONS.sapper.blast)
     d.m.charges = [{ id: 1, x: 0, z: 40, r: 14, by: 'a' }]
     expect(fired(d).has('sapper')).toBe(false)
+    // a magnet near home is the bot's own cover, and is left alone
     d.m.fields = [{ kind: 'magnet', x: -30, y: 10, z: 10, r: 30, turnsLeft: 5 }]
+    expect(fired(d).has('sapper')).toBe(false)
+    // the same magnet with an enemy beside it is the enemy's
+    d.foe.pos = { x: -22, y: 10, z: 16 }
     expect([...fired(d).keys()]).toEqual(['sapper'])
+    // unless the charge would set off a mine of the bot's own
+    d.m.mines = [{ id: 1, x: -36, z: 4, by: d.bot.id }]
+    expect(fired(d).has('sapper')).toBe(false)
+    d.m.mines = []
+    d.foe.pos = { x: 50, y: 10, z: 0 }
     d.m.fields = [{ kind: 'magnet', x: 20, y: 10, z: 10, r: 30, turnsLeft: 5 }]
     expect(fired(d).has('sapper')).toBe(false)
   })
@@ -815,11 +830,59 @@ describe('bots with the second batch', () => {
     foe.hp = 20
     expect(fired(d).has('patch')).toBe(false)
   })
-  it('never fire a Patch Round where there are no sides', () => {
+  it('never fire a Patch Round at anyone else where there are no sides', () => {
     const d = duel({ bots: 2 }, [[60, 0], [-50, 0], [-20, 50]])
     d.bot.ammo.patch = 2
     for (const t of d.w.tanks) { t.moved = true; t.hp = 40 }
+    d.me.hp = 100
     expect(fired(d).has('patch')).toBe(false)
+  })
+  it('mend themselves with a Patch Round once under half their hull, in any match, unless an enemy would share in it', () => {
+    const d = duel()
+    d.bot.ammo.patch = 2
+    d.foe.moved = true
+    d.me.hp = 55
+    expect(fired(d).has('patch')).toBe(false)
+    d.me.hp = 45
+    const got = fired(d)
+    expect(got.has('patch')).toBe(true)
+    // it comes down near enough to reach the bot itself, and the rules take the shot and mend it
+    const l = landing(d, got.get('patch')!)
+    expect(Math.hypot(l.x - d.me.pos.x, l.z - d.me.pos.z)).toBeLessThan(WEAPONS.patch.blast - 2)
+    const fx = d.act(d.bot.id, { a: 'fire', aim: got.get('patch')! })
+    expect(fx.some(e => e.e === 'reject')).toBe(false)
+    expect(d.me.hp).toBe(45 + PATCH_POINTS)
+    const near = duel({}, [[-40, 0], [-50, 0]])
+    near.bot.ammo.patch = 2
+    near.me.hp = 45
+    expect(fired(near).has('patch')).toBe(false)
+  })
+  it('bog down, in a plain match too, an enemy who has been driving and has fuel left', () => {
+    const d = duel()
+    d.bot.ammo.mire = 2
+    d.foe.fuel = 20
+    expect(fired(d).has('mire')).toBe(false)
+    d.foe.moved = true
+    const a = fired(d).get('mire')!
+    expect(a).toBeDefined()
+    expect(d.act(d.bot.id, { a: 'fire', aim: a }).some(e => e.e === 'reject')).toBe(false)
+    const again = duel()
+    again.bot.ammo.mire = 2
+    again.foe.moved = true
+    again.foe.fuel = 20
+    // not one who is in a bog already
+    again.w.bogs = [{ x: 50, z: 0, r: 12 }]
+    expect(fired(again).has('mire')).toBe(false)
+  })
+  it('never try a banned shell that a crate or an old kit left them with', () => {
+    const d = duel()
+    all(d)
+    d.bot.ammo.heavy = 3
+    d.bot.ammo.smoke = 2
+    d.me.hp = 40
+    d.foe.fuel = 20
+    d.m.config.rules = { ...d.m.config.rules!, banned: ['heavy', 'smoke', 'slowfuse', 'patch', 'mire', 'shunt', 'sapper', 'minelayer'] }
+    expect([...fired(d, 120).keys()]).toEqual(['slug'])
   })
   it('drive out of a Slow Fuse\'s ring when they have the fuel, and stay out', () => {
     const d = duel()
@@ -863,16 +926,27 @@ describe('bots with the second batch', () => {
     d.m.charges = [{ id: 1, x: -46, z: 0, r: 14, by: 'a' }]
     expect(botDrive(d.m, d.bot.id)).toBeNull()
   })
-  it('buy the ones a match has a use for somewhere along it: mines and bogs where there is ground to hold, a Patch Round where there are sides', () => {
+  it('buy the ones a match has a use for somewhere along it: mines where there is ground to hold, bogs there or where an enemy brings fuel', () => {
     const bought = (o: Parameters<typeof table>[1]) => {
       const d = duel(o, o?.teams ? [[60, 0], [-20, 50], [-50, 0], [60, 40]] : undefined)
       const seen = new Set<string>()
       for (let round = 1; round <= 24; round++) { d.m.round = round; d.bot.money = 9000; for (const id of botShop(d.m, d.bot.id)) seen.add(id) }
       return SIX.filter(id => seen.has(id))
     }
-    expect(bought({})).toEqual(['shunt', 'slowfuse', 'sapper'])
-    expect(bought({ mode: 'hill' })).toEqual(['shunt', 'slowfuse', 'sapper', 'minelayer', 'mire'])
+    expect(bought({})).toEqual(['shunt', 'slowfuse', 'sapper', 'patch'])
+    expect(bought({ mode: 'hill' })).toEqual(SIX)
     expect(bought({ teams: true, bots: 2 })).toEqual(['shunt', 'slowfuse', 'sapper', 'patch'])
+    // a Hover across the field comes with fuel every round: a bog is worth having against it
+    const d = duel()
+    d.m.players.find(k => !k.bot)!.body = 2
+    const seen = new Set<string>()
+    for (let round = 1; round <= 24; round++) { d.m.round = round; d.bot.money = 9000; for (const id of botShop(d.m, d.bot.id)) seen.add(id) }
+    expect(seen.has('mire')).toBe(true)
+    expect(seen.has('minelayer')).toBe(false)
+    // with money to spare a Breaker is bought now and then, and never where it is banned
+    expect(seen.has('breaker')).toBe(true)
+    d.m.config.rules = { ...d.m.config.rules!, banned: ['breaker'] }
+    for (let round = 1; round <= 24; round++) { d.m.round = round; d.bot.money = 9000; expect(botShop(d.m, d.bot.id)).not.toContain('breaker') }
     const poor = duel()
     poor.bot.money = 1200
     expect(botShop(poor.m, poor.bot.id).some(id => (SIX as string[]).includes(id))).toBe(false)

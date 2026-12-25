@@ -68,7 +68,7 @@ export function admitReplay(order: readonly string[], code: string, max = MAX_RE
  * ground, the weapons and their numbers, what a bot buys) makes older records play out differently. Raise this with every
  * such change: records made under another number are refused, never played wrongly. tests/matchReplay.test.ts trips when one is missed.
  */
-export const RULES_VERSION = 7
+export const RULES_VERSION = 8
 /** how many whole matches are kept; the oldest goes when a new one would make more */
 export const MAX_MATCH_REPLAYS = 200
 /** one whole match, as JSON text, may be no longer than this */
@@ -153,11 +153,16 @@ export function record(rec: Recording, by: string, action: Action, now: number):
   if (rec.chars > MAX_MATCH_REPLAY_CHARS) { rec.full = true; rec.steps = [] }
 }
 
-/** A short mark of how a match stands, made only of whole numbers that do not depend on who the players are. */
+/**
+ * A short mark of how a match stands, made only of whole numbers that do not depend on who the players are. What each
+ * player holds is in it, so a change to what a shop sells, a crate gives or a bot buys shows as surely as one to the shooting.
+ */
 export function matchFingerprint(m: Match): number {
+  // the same text whatever order a kit was filled in, and nothing for what a player has none of
+  const held = (kit: Partial<Record<string, number>> | undefined) => Object.keys(kit ?? {}).sort().flatMap(k => (kit![k] ? [`${k}:${kit![k] === Infinity ? 'all' : kit![k]}`] : [])).join()
   const text = JSON.stringify([
     m.phase, m.round, m.rngState, m.crateRng,
-    m.players.map(p => [p.score, p.kills, p.money, p.stats?.shots ?? 0, p.stats?.hits ?? 0, p.stats?.dmg ?? 0]),
+    m.players.map(p => [p.score, p.kills, p.money, p.stats?.shots ?? 0, p.stats?.hits ?? 0, p.stats?.dmg ?? 0, held(p.ammo), held(p.items), held(p.upgrades)]),
     (m.world?.tanks ?? []).map(t => [t.alive ? 1 : 0, Math.round(t.hp)]),
   ])
   let h = 0x811c9dc5

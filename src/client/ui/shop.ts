@@ -15,6 +15,7 @@ import { keepShopTab, shopTabs, shortBy, type ShopTab } from './shopTabs'
 /** the page of the supply stop in use and how far down it is scrolled: kept across the redraw every purchase brings */
 let tabNow: ShopTab = 'shells', scrolled = 0, roundSeen = -1
 import { priced } from '../../shared/match'
+import { moneyText } from '../../shared/hudBits'
 
 export function shopScreen(link: Link): HTMLElement {
   const v = store.view!
@@ -54,7 +55,7 @@ export function shopScreen(link: Link): HTMLElement {
         h('th', { scope: 'row' }, h('span', { class: 'dot', style: `background:${css(p.color)}` }), h('bdi', null, p.name), p.id === v.lastSurvivor ? t('shop.survived') : ''),
         h('td', null, String(p.roundDmg ?? 0)),
         h('td', null, String(p.roundKills ?? 0)),
-        h('td', null, `$${p.roundEarned ?? 0}`, p.roundPaid ? h('small', { class: 'insured' }, ' ', t('shop.insured', { n: p.roundPaid })) : null),
+        h('td', null, moneyText(p.roundEarned ?? 0), p.roundPaid ? h('small', { class: 'insured' }, ' ', t('shop.insured', { n: p.roundPaid })) : null),
         h('td', null, String(p.score)),
         h('td', { class: 'state' }, p.bot || v.ready.includes(p.id) ? t('shop.state.ready') : p.connected ? t('shop.state.shopping') : t('shop.state.away')),
       ))),
@@ -110,7 +111,7 @@ export function shopScreen(link: Link): HTMLElement {
         h('h2', null, t('shop.title', { round: v.round + 1, rounds: v.config.rounds })),
         h('p', { class: 'note' }, v.lastTeam !== null && v.lastTeam !== undefined ? t('shop.last.team', { team: t(v.lastTeam === 0 ? 'team.0' : 'team.1') }) : survivor ? t('shop.last.survivor', { name: nm(survivor.name) }) : t('shop.last.nobody')),
       ),
-      me && h('div', { class: 'wallet' }, h('small', null, t('shop.wallet')), h('div', { class: 'money' }, `$${me.money.toLocaleString('en-US')}`)),
+      me && h('div', { class: 'wallet' }, h('small', null, t('shop.wallet')), h('div', { class: 'money' }, moneyText(me.money))),
     ),
     teach && h('p', { class: 'shop-tip', role: 'status' }, t('tip.shop.buy'), ' ', h('button', { type: 'button', class: 'link', onclick: (e: Event) => { coach.skip(); (e.currentTarget as HTMLElement).parentElement!.remove() } }, t('tip.skip'))),
     tabs, page,

@@ -327,6 +327,10 @@ export interface MatchView {
   nextWind: Vec3 | null
   /** height of the sea */
   water: number
+  /** a Spotting Round has been fired in the turn being played: there is not another until the next turn */
+  spotted?: boolean
+  /** a Spotting Round is in the air: what is left of the turn's clock (ms), which stands still until it is down */
+  held?: number
   /** the mines the viewer's own side has laid, and any of the other side's that the viewer's mine detector has found */
   mines: Mine[]
   lastTeam: number | null
@@ -377,6 +381,7 @@ export function publicView(m: Match, now: number, withTerrain: boolean, viewer?:
     ...(m.watchers && Object.keys(m.watchers).length ? { watchers: Object.values(m.watchers).sort((a, b) => b.points - a.points) } : {}),
     ...(viewer && m.picks?.[viewer] ? { picked: m.picks[viewer] } : {}),
     pickOpen: m.phase === 'playing' && (m.turnsThisRound ?? 0) <= 1,
+    ...(m.spotted ? { spotted: true } : {}), ...(m.spotting ? { held: m.spotting.left } : {}),
   }
   if (withTerrain && m.world) v.terrain = Array.from(m.world.terrain.h, h => Math.round(h * 100) / 100)
   if (m.phase === 'over') {
@@ -580,13 +585,16 @@ function dropCrate(m: Match): void {
   m.crateRng = rng.state()
 }
 
-const CRATE_SHELLS: WeaponId[] = ['scatter', 'burrower', 'roller', 'airburst', 'ember', 'lance', 'quake', 'piercer', 'dropshot', 'furrow', 'shunt', 'slowfuse', 'mire']
+/** the shells a crate may hold */
+export const CRATE_SHELLS: WeaponId[] = ['scatter', 'burrower', 'roller', 'airburst', 'ember', 'lance', 'quake', 'piercer', 'dropshot', 'furrow', 'shunt', 'slowfuse', 'mire']
 
 /** Hands the shooter every crate a blast of this shot reached. */
 function collectCrates(m: Match, by: string, events: SimEvent[]): Pickup[] {
   const w = m.world!, p = playerOf(m, by), tank = tankOf(m, by), out: Pickup[] = []
   if (!p || !m.crates?.length) return out
   const rng = makeRng(m.crateRng ?? m.seed)
+  // a banned shell is in no crate; with every one of them banned, a crate that would have held shells holds money
+  const banned = rulesOf(m.config).banned, shells = CRATE_SHELLS.filter(id => !banned.includes(id))
   for (const e of events) {
     if (e.k !== 'blast') continue
     m.crates = m.crates.filter(c => {
@@ -595,7 +603,8 @@ function collectCrates(m: Match, by: string, events: SimEvent[]): Pickup[] {
       const roll = rng.next()
       let text: string
       if (roll < 0.4) { p.money += CRATE_CASH; text = `$${CRATE_CASH}` }
-      else if (roll < 0.75) { const id = CRATE_SHELLS[rng.int(0, CRATE_SHELLS.length - 1)]; p.ammo[id] += 2; text = `2 ${WEAPONS[id].name} shells` }
+      else if (roll < 0.75 && shells.length === 0) { p.money += CRATE_CASH; text = `$${CRATE_CASH}` }
+      else if (roll < 0.75) { const id = shells[rng.int(0, shells.length - 1)]; p.ammo[id] += 2; text = `2 ${WEAPONS[id].name} shells` }
       else if (roll < 0.9 && tank && tank.alive && tank.shield < SHIELD_POINTS) { tank.shield = SHIELD_POINTS; text = 'a shield' }
       else { p.items.repair++; text = 'a repair kit' }
       p.score += CRATE_SCORE
@@ -663,16 +672,22 @@ function blowCharges(m: Match, owner: string, fx: Effect[]): void {
     const events = blastAt(w, { x: c.x, y: heightAt(w.terrain, c.x, c.z) + 0.5, z: c.z }, def.blast, def.dmg, def.dig, c.by, 'slowfuse', true)
     award(m, events)
     shakePrize(m, events)
+    // the shot that laid it was counted when it was fired, and as a miss: this is what it did in the end
+    const st = playerOf(m, c.by)?.stats
+    const dealt = events.reduce((sum, e) => sum + (e.k === 'hit' && !allied(m, ownerOf(m, e.tank), c.by) && !tankOf(m, e.tank)?.decoy ? e.dmg : 0), 0)
+    if (st && dealt > 0) { st.hits++; st.dmg += dealt; st.best = Math.max(st.best, dealt) }
     fx.push({ e: 'burn', events })
   }
 }
 
-/** A spot a tank could be put down on: on the map, above the sea and clear of other tanks. */
+/** A spot a tank could be put down on: on the map, above the sea, outside every building and clear of other tanks. */
 function openGround(m: Match, x: unknown, z: unknown, except: string): { x: number; z: number } | null {
   const w = m.world!
   if (typeof x !== 'number' || typeof z !== 'number' || !Number.isFinite(x) || !Number.isFinite(z)) return null
   if (Math.abs(x) > HALF - 6 || Math.abs(z) > HALF - 6) return null
   if (heightAt(w.terrain, x, z) < (w.water ?? WATER_LEVEL) + 0.5) return null
+  // as near a wall as a tank may drive, and no nearer
+  if ((w.structs ?? []).some(b => inStruct(b, { x, y: b.y, z }, 1))) return null
   if (w.tanks.some(t => t.alive && t.id !== except && Math.hypot(t.pos.x - x, t.pos.z - z) < TANK_RADIUS * 2.5)) return null
   return { x, z }
 }
@@ -1012,9 +1027,11 @@ function shotDone(m: Match, now: number, fx: Effect[]): void {
   if (!spot) return afterShot(m, now, fx)
   delete m.spotting
   const p = playerOf(m, m.order[m.turn])
+  const away = !!p && !p.bot && !p.connected
   m.phase = 'playing'
-  m.turnWas = undefined
-  m.turnEndsAt = now + (p && !p.bot && !p.connected ? Math.min(spot.left, DROP_GRACE_MS) : spot.left)
+  // the short clock is only for as long as they stay away: back in time, they get what the turn still had
+  m.turnWas = away && spot.left > DROP_GRACE_MS ? now + spot.left : undefined
+  m.turnEndsAt = now + (away ? Math.min(spot.left, DROP_GRACE_MS) : spot.left)
   fx.push({ e: 'state' })
 }
 
@@ -1445,8 +1462,8 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
         if ((m.crates?.length ?? 0) >= crateCap(m.config)) return 'as many crates are out as there can be'
         const to = openGround(m, action.x, action.z, '')
         if (!to || Math.hypot(to.x - t.pos.x, to.z - t.pos.z) > FLARE_RANGE) return 'too far away, or not open ground'
-        // not into a building, nor on top of a crate that is there already
-        if ((w.structs ?? []).some(b => inStruct(b, { x: to.x, y: b.y, z: to.z }, 1)) || (m.crates ?? []).some(c => Math.hypot(c.x - to.x, c.z - to.z) < FLARE_CLEAR)) return 'too far away, or not open ground'
+        // nor on top of a crate that is there already
+        if ((m.crates ?? []).some(c => Math.hypot(c.x - to.x, c.z - to.z) < FLARE_CLEAR)) return 'too far away, or not open ground'
         m.crates = [...(m.crates ?? []), { id: m.nextCrate = (m.nextCrate ?? 1) + 1, x: to.x, z: to.z }]
         me.items.flare--
         fx.push({ e: 'state' })
@@ -1524,9 +1541,13 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
         if (e.k === 'field') setFields(m, [...(m.fields ?? []), { kind: e.kind, ...e.pos, r: e.r, turnsLeft: (e.kind === 'magnet' ? MAGNET_ROUNDS : e.kind === 'bog' ? BOG_ROUNDS : SMOKE_ROUNDS) * living(m).length + 1 }])
         if (e.k === 'drop' && e.kind === 'slowfuse') m.charges = [...(m.charges ?? []), { id: m.nextCharge = (m.nextCharge ?? 0) + 1, x: e.pos.x, z: e.pos.z, r: e.r, by }]
         // a Minelayer's mines lie idle until the turn is over, so the shot that sowed them trips none of them
-        if (e.k === 'drop' && e.kind === 'minelayer') for (const spot of sowSpots(m.world!, e.pos, e.heading ?? 0)) {
-          if ((m.mines ?? []).some(k => Math.hypot(k.x - spot.x, k.z - spot.z) < 3)) continue
-          m.mines = [...(m.mines ?? []), { id: m.nextMine = (m.nextMine ?? 0) + 1, ...spot, by, armed: false }]
+        if (e.k === 'drop' && e.kind === 'minelayer') {
+          for (const spot of sowSpots(m.world!, e.pos, e.heading ?? 0)) {
+            if ((m.mines ?? []).some(k => Math.hypot(k.x - spot.x, k.z - spot.z) < 3)) continue
+            m.mines = [...(m.mines ?? []), { id: m.nextMine = (m.nextMine ?? 0) + 1, ...spot, by, armed: false }]
+          }
+          // which way it flew is what says where the mines lie, so it goes no further than this: the event is sent to everyone
+          delete e.heading
         }
       }
       // the shot that settles the round is given room to be watched

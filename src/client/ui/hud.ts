@@ -14,7 +14,7 @@ import { grain, shotCam } from '../scene/show/setting'
 import { store } from '../store'
 import { driveCost } from '../../shared/sim'
 import { portrait } from '../scene/portrait'
-import { solutionText, turnShare, vitalTone } from '../../shared/hudBits'
+import { moneyText, solutionText, turnShare, vitalTone } from '../../shared/hudBits'
 import { ranksFor } from '../ranks'
 import { fillRankSlot } from './rankBadge'
 import { rankIds } from './rankIds'
@@ -327,7 +327,7 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
         vitals.replaceChildren(
           gauge('hull ' + vitalTone(hp, max), t('kit.hull'), hp, (hp * 100) / max),
           gauge('shield' + (tank.shield > 0 ? '' : ' none'), t('kit.shield'), Math.round(tank.shield), tank.shield),
-          h('div', { class: 'cash' }, h('span', null, t('kit.cash')), h('b', null, `$${me.money.toLocaleString('en-US')}`)),
+          h('div', { class: 'cash' }, h('span', null, t('kit.cash')), h('b', null, moneyText(me.money))),
         )
         kit.replaceChildren(
           chip(t('kit.chutes'), String(tank.chutes), tank.chutes > 0),

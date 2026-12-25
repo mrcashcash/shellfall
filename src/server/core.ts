@@ -528,6 +528,12 @@ export class RoomCore {
         }
       }
     }
+    // a mine that goes off under a drive leaves a tank that lives through it with its turn, so no word goes to everyone
+    // after it: those who were shown the mine are told afresh, or its mark would lie there until the turn changed
+    if (fx.some(e => e.e === 'moved') && fx.some(e => e.e === 'burn') && !fx.some(e => e.e === 'state')) {
+      for (const p of this.match.players) if (!p.bot && p.connected) this.io.send(p.id, { t: 'mines', mines: minesFor(this.match, p.id) })
+      this.toldMines = (this.match.mines?.length ?? 0) > 0
+    }
   }
 
   // empty, so the first change after the room wakes always reports: what it last told the list is not remembered
