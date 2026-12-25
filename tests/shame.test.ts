@@ -50,6 +50,9 @@ describe('shame moments', () => {
     expect(shameOf(shot([blast(100 - 55)]), two(), true)).toBe('miles')
     expect(shameOf(shot([blast(100, 53)]), two(), true)).toBe(null)
     expect(shameOf(shot([blast(100, 55)]), two(), true)).toBe('miles')
+    // the line itself: exactly MILES_OFF away is still near, anything past it is not
+    expect(shameOf(shot([blast(100 - MILES_OFF)]), two(), true)).toBe(null)
+    expect(shameOf(shot([blast(100 - MILES_OFF - 0.01)]), two(), true)).toBe('miles')
   })
 
   it('measures along the ground, not up and down', () => {

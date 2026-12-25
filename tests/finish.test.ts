@@ -185,6 +185,13 @@ describe('a shot that earns a finisher', () => {
     const m = matchA()
     expect(finishFor(m, 'a', [death('b', 'a', 1.2), death('a', 'a', 1.9)], 'piano')).toEqual({ kind: 'piano', tank: 'b', t: 1.2 })
     expect(finishFor(m, 'a', [death('a', 'a', 0.4), death('b', 'a', 1.2)], 'piano')).toEqual({ kind: 'piano', tank: 'b', t: 1.2 })
+    // and with a real shell: `a` fires straight up beside `b`, both on their last point of hull
+    const near = matchA()
+    place(near, 'b', 4)
+    tk(near, 'a').hp = 1
+    const shot = shotIn(apply(near, 'a', { a: 'fire', aim: { weapon: 'slug', power: POWER_MIN, elevation: ELEV_MAX, heading: 0 }, finish: 'piano' }, 1000))
+    expect(deaths(shot.events).map(e => [e.tank, e.by]).sort()).toEqual([['a', 'a'], ['b', 'a']])
+    expect(shot.finish).toEqual({ kind: 'piano', tank: 'b', t: deathTime(shot.events, 'b') })
   })
   it('gives none for a knock-out by a mine or by fire', () => {
     // somebody else's doing inside this shot's events is not the shooter's knock-out
