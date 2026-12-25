@@ -30,3 +30,11 @@ it('names every new label of the supply stop in both languages', () => {
   for (const k of ['shop.tab.shells', 'shop.tab.upgrades', 'shop.tab.gear', 'shop.tab.round', 'shop.short', 'shop.wallet', 'shop.pack', 'shop.waiting'])
     for (const d of [en] as Record<string, string>[]) expect(d[k], k).toBeTruthy()
 })
+
+it('offers the player their tank in place of the last round before the first round, and a watcher the same as ever', () => {
+  expect(shopTabs(true)).toEqual(['shells', 'upgrades', 'gear', 'round'])
+  expect(shopTabs(true, true)).toEqual(['tank', 'shells', 'upgrades', 'gear'])
+  expect(shopTabs(false, true)).toEqual(['round'])
+  for (const k of ['shop.tab.tank', 'shop.first', 'shop.first.guest', 'shop.first.tank', 'shop.first.watching', 'shop.ready.first', 'shop.ready.guest', 'lobby.arm', 'lobby.summary.arm', 'err.log in to buy before the first round'])
+    for (const d of [en] as Record<string, string>[]) expect(d[k], k).toBeTruthy()
+})
