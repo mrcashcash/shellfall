@@ -850,6 +850,50 @@ export const audio = {
     })
   },
 
+  /** Own goal: four notes going down on a muted trombone, the last one long and unsteady. */
+  trombone(): void {
+    safe(() => {
+      const v = gated(voice(HIGH, 1.9, 0, 0.18), 1.9)
+      if (!v) return
+      // the hand over the bell: each note opens a little and closes again
+      const mute = v.c.createBiquadFilter()
+      mute.type = 'lowpass'
+      mute.Q.value = 3
+      mute.connect(v.bus)
+      const line: [number, number, number][] = [[233.1, 0, 0.28], [220, 0.3, 0.28], [207.7, 0.6, 0.28], [185, 0.9, 0.95]]
+      line.forEach(([hz, at, dur], i) => {
+        const t = v.t + at, last = i === line.length - 1
+        mute.frequency.setValueAtTime(420, t)
+        mute.frequency.linearRampToValueAtTime(1250, t + 0.09)
+        mute.frequency.linearRampToValueAtTime(480, t + dur)
+        const o = v.c.createOscillator(), g = v.c.createGain()
+        o.type = 'sawtooth'
+        o.frequency.setValueAtTime(hz, t)
+        // held, unlike a struck note, and let go at the end
+        g.gain.setValueAtTime(0, t)
+        g.gain.linearRampToValueAtTime(0.34, t + 0.04)
+        g.gain.linearRampToValueAtTime(0.26, t + dur * 0.7)
+        g.gain.linearRampToValueAtTime(0, t + dur)
+        if (last) for (let k = 1; k <= 10; k++) o.frequency.linearRampToValueAtTime(hz * (1 - 0.006 * k) * (k % 2 ? 1.022 : 0.985), t + 0.15 + k * 0.08)
+        o.connect(g).connect(mute)
+        o.start(t)
+        finish(o, t + dur + 0.03, last ? [o, g, mute] : [o, g])
+      })
+    })
+  },
+
+  /** Miles off: one cricket, in the quiet. Three chirps of a few quick pulses. */
+  cricket(dist = 0): void {
+    safe(() => {
+      const v = gated(voice(HIGH, 1.7, Math.min(40, distance(dist)), 0.1), 1.7)
+      if (!v) return
+      for (const at of [0.05, 0.6, 1.15]) for (let i = 0; i < 4; i++) {
+        osc(v, 'sine', 4350, 4250, at + i * 0.055, 0.045, 0.3, 0.008)
+        osc(v, 'sine', 4720, 4660, at + i * 0.055, 0.04, 0.09, 0.008)
+      }
+    })
+  },
+
   /** The finisher is over. `cut` stops everything it still has sounding; otherwise only its drone goes and the rest rings out. */
   hush(cut: boolean): void {
     safe(() => {

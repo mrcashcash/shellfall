@@ -40,6 +40,7 @@ import { surveyCanopy } from './scene/show/canopy'
 import { createLens, NAMES, setApartName } from './scene/show/lens'
 import { createGhost, createRibbons } from './scene/show/ribbon'
 import { shotCam } from './scene/show/setting'
+import { shameOf } from './shame'
 import { pickHero, planShot, SLOW_RATE, type ShotPlan } from './scene/show/shotPlan'
 import { heroTake, sideTake, sweepTake, targetTake, type ShotTake, type Take } from './scene/show/takes'
 import { store } from './store'
@@ -47,7 +48,7 @@ import { attachTouchAim } from './touchAim'
 
 type PathEvent = Extract<SimEvent, { k: 'path' }>
 interface Flying { ev: PathEvent; obj: THREE.Object3D; prev: THREE.Vector3; whistled: boolean }
-interface Playback { events: SimEvent[]; idx: number; time: number; end: number; flying: Flying[]; done: () => void; pickups: Pickup[]; final: boolean; /** a second showing: pictures and sound only, nothing changes */ replay?: boolean; /** shot seconds per real second, for a second showing */ speed?: number; /** a kill cam: the view rides with the shell */ cam?: boolean; /** how this shot is filmed: the take, and when in the shot's time it starts */ film?: { take: ShotTake; at: number; begun: boolean }; /** the stretch played slowly */ slow?: ShotPlan['slow']; /** real seconds since it began */ real: number }
+interface Playback { events: SimEvent[]; idx: number; time: number; end: number; flying: Flying[]; done: () => void; pickups: Pickup[]; final: boolean; /** a second showing: pictures and sound only, nothing changes */ replay?: boolean; /** shot seconds per real second, for a second showing */ speed?: number; /** a kill cam: the view rides with the shell */ cam?: boolean; /** how this shot is filmed: the take, and when in the shot's time it starts */ film?: { take: ShotTake; at: number; begun: boolean }; /** the stretch played slowly */ slow?: ShotPlan['slow']; /** real seconds since it began */ real: number; /** the shame moment it earned, until it is shown: once everything has landed, `at` this moment of the shot */ shame?: { kind: 'own' | 'miles'; at: number; shooter: string } }
 interface Unit { wreck?: boolean; model: TankModel; fall: { from: number; to: number; age: number; span: number } | null; /** a Shunt is sliding it along the ground */ slide?: { fx: number; fy: number; fz: number; tx: number; ty: number; tz: number; age: number; air: boolean } | null }
 
 export interface Game {
@@ -170,6 +171,8 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   let gag: { left: number; done: () => void } | null = null
   /** the tank a finisher is coming for or playing on: its wreck does not smoke until that is over */
   let quiet: string | null = null
+  /** seconds left of a shame moment: the camera stays on it, and only then goes to the player whose turn has begun meanwhile (`owed`) */
+  let gaze = { left: 0, owed: false }
   /** wrecks The Hand has flattened this round. Pictures only: the server knows nothing of it, so it lasts as long as this ground does */
   const flatIds = new Set<string>()
   function squash(id: string): void {
@@ -589,6 +592,8 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     skip() {
       // a finisher goes straight to how it would have ended, and takes its hand with it
       finishers.finish()
+      audio.hush(true)
+      endGaze()
       if (gag) { skipped = true; endGag() }
       const p = play
       if (!p) return
@@ -662,7 +667,9 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         const plan = planShot({ events: e.events, shooter: e.shooter, tanks: standing, auto: shotCam.on(), calm: calm.matches, fog: v.weather === 'fog', final: !!e.final, nth: shotsSeen++ })
         pending = e.finish ?? null
         quiet = e.finish?.tank ?? null
-        await run(e.events, e.pickups, !!e.final, plan)
+        // worked out from the field as it stood when the gun went off
+        const shame = shameOf(e, v.tanks, funOn(v.config))
+        await run(e.events, e.pickups, !!e.final, plan, shame ? { kind: shame, shooter: e.shooter } : undefined)
         pending = null
         // the finisher belongs to this first showing only: the second showings below stop at the knock-out, as they always have
         if (e.finish) await showFinish(e.finish)
@@ -708,6 +715,37 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     g.done()
   }
 
+  /**
+   * Shows the shame moment a shot earned, while the picture still rests on where it ended. Nothing waits for it: the
+   * next turn comes when it would have. Under reduced motion only the words are left.
+   */
+  function showShame(kind: 'own' | 'miles', shooter: string): void {
+    const p = units.get(shooter)?.model.group.position
+    if (!p || document.hidden) return
+    if (kind === 'own') {
+      // by now the damage numbers have risen out of the way; any sooner and the words would be stacked on top of them, out of the picture
+      fx.number({ x: p.x, y: p.y, z: p.z }, say('game.shame.own'), '#ffd23f')
+      gaze = { left: 1.4, owed: false }
+      if (!calm.matches) audio.trombone()
+      return
+    }
+    if (calm.matches) return
+    audio.cricket()
+    // a tank this player cannot make out is not pointed at
+    if (shooter !== store.you && (inSmoke(p.x, p.z) || lostInFog(p.x, p.z))) return
+    // a cut, not a glide: it was a long way off, and the gliding would take as long as the joke
+    rig.cut()
+    rig.target(p.x, p.y + 2, p.z, true)
+    gaze = { left: finishers.tumble(p, stage.low), owed: false }
+  }
+  /** The shame moment is over: the camera goes where the turn that began meanwhile would have sent it. */
+  function endGaze(): void {
+    const { owed } = gaze
+    gaze = { left: 0, owed: false }
+    const v = store.view, t = owed && !play && v?.phase === 'playing' && v.tanks.find(k => k.id === v.turn)
+    if (t) rig.target(t.pos.x, t.pos.y + 2, t.pos.z)
+  }
+
   /** Applies what events did to the ground without showing them; the state that follows corrects the rest. */
   function settle(events: SimEvent[]): void {
     for (const e of events) {
@@ -744,12 +782,12 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     return wide ? { take: wide, at: path.t + 0.25, begun: false } : undefined
   }
 
-  function run(events: SimEvent[], pickups: Pickup[] = [], final = false, plan?: ShotPlan): Promise<void> {
+  function run(events: SimEvent[], pickups: Pickup[] = [], final = false, plan?: ShotPlan, shame?: { kind: 'own' | 'miles'; shooter: string }): Promise<void> {
     return new Promise(done => {
       let end = 0
       for (const e of events) end = Math.max(end, e.k === 'path' ? e.t + (e.pts.length / 3 - 1) * e.dt : e.t)
       endSweep()
-      play = { events, idx: 0, time: 0, end: end + (plan?.tail ?? 1), flying: [], done, pickups: [...pickups], final, film: plan && filmFor(events, plan), slow: plan?.slow, real: 0 }
+      play = { events, idx: 0, time: 0, end: end + (plan?.tail ?? 1), flying: [], done, pickups: [...pickups], final, film: plan && filmFor(events, plan), slow: plan?.slow, real: 0, shame: shame && { ...shame, at: end + (events.some(e => e.k === 'miss') ? 0.3 : 0.55) } }
       guide.visible = dropMark.visible = false
       store.emit()
     })
@@ -1141,6 +1179,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       fx.spark(f.obj.position, SHELL_COLOR[f.ev.kind])
       if (f.ev.kind !== 'frag') fx.spark(f.prev, SHELL_COLOR[f.ev.kind])
     }
+    if (p.shame && p.time >= p.shame.at) { const { kind, shooter } = p.shame; p.shame = undefined; showShame(kind, shooter) }
     if (p.film && p.flying[0]) p.film.take.shell(p.flying[0].obj.position)
     if (!p.replay) rig.follow(p.flying[0]?.obj ?? null)
     else if (p.cam && p.time < p.end - KILLCAM_TAIL) rig.follow(p.flying[0]?.obj ?? null)
@@ -1222,6 +1261,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         fx.clear()
         // new ground: every tank stands at its full height again
         finishers.clear()
+        gaze = { left: 0, owed: false }
         flatIds.clear()
         liveFires = []
         ghost.keep(null)
@@ -1303,7 +1343,9 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         const back = !!v.spotted && spotBack === `${v.round}:${v.turn}`
         spotBack = null
         const t = v.tanks.find(k => k.id === v.turn)
-        if (t && !back) rig.target(t.pos.x, t.pos.y + 2, t.pos.z)
+        // whoever only watches this turn begin sees a shame moment out first
+        if (gaze.left > 0 && v.turn !== store.you) gaze.owed = true
+        else if (t && !back) rig.target(t.pos.x, t.pos.y + 2, t.pos.z)
         if (v.turn === store.you && t && !back) {
           const me = store.me()
           const weapon: WeaponId = me && me.ammo[game.aim.weapon] > 0 ? game.aim.weapon : 'slug'
@@ -1416,6 +1458,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     // a finisher runs at the pace the match is being watched at, and never in slow motion
     finishers.update(real * rate)
     if (gag && (gag.left -= real * rate) <= 0) endGag()
+    if (gaze.left > 0 && (gaze.left -= real * rate) <= 0) endGaze()
     const shell = play?.flying[0]?.obj
     tracer.intensity = shell ? (stage.night() ? 420 : 90) : 0
     if (shell) { tracer.position.copy(shell.position); tracer.color.set(SHELL_COLOR[play!.flying[0].ev.kind]) }

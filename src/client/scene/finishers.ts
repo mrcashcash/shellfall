@@ -2,6 +2,7 @@
 // What happens when is decided in ../finisher.ts; this file only shows and sounds it. Nothing here touches the
 // ground, the tanks' state or the match: every mesh it adds it takes away again, but for the sink and the anvil, which
 // lie on the wreck they fell on until the ground is new.
+// The tumbleweed of a shot that landed miles from anyone is here too: it needs the same things and is cleared away with them.
 import * as THREE from 'three'
 import type { FinisherId } from '../../shared/finish'
 import { finisherPlan, planEnd, type Cue, type FinisherStep } from '../finisher'
@@ -36,6 +37,12 @@ export interface Finishers {
   /** Start a finisher on a wreck. Returns the seconds it will run. */
   play(kind: FinisherId, at: FinishAt, o: { calm: boolean; low: boolean }): number
   update(dt: number): void
+  /**
+   * Roll a tumbleweed past a tank, across the picture from left to right, just beyond it: on the near side it would go by
+   * behind the aiming and shell panels. Returns the seconds it will take.
+   * It goes on by itself and nothing need wait for it.
+   */
+  tumble(past: { x: number; z: number }, low: boolean): number
   /** jump to the end state and remove everything */
   finish(): void
   /** remove everything, with no end state: the scene it was playing in is gone */
@@ -208,6 +215,33 @@ function buildPiano(mats: Record<Mat, THREE.Material>, side: number): THREE.Grou
   return b.build(mats)
 }
 
+/** how big the tumbleweed is, how long it takes, how far it rolls and how far behind the tank it passes */
+const WEED_R = 2.2, WEED_SECS = 2.2, WEED_PATH = 34, WEED_BEHIND = 5.5
+
+/** The tumbleweed: a loose ball of dry wire-thin stalks, with nothing in the middle. */
+function buildWeed(mat: THREE.Material, low: boolean): THREE.Group {
+  const b = new Builder(), n = low ? 24 : 40
+  // the same ball every time
+  let seed = 7
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  for (let i = 0; i < n; i++) {
+    // bowed stalks of every size, none quite round the middle
+    const r = WEED_R * (0.5 + 0.5 * rnd()), off = WEED_R - r
+    b.add(torus(r, 0.055 + rnd() * 0.045, 'y', Math.PI * (0.9 + rnd() * 1.1)).applyMatrix4(new THREE.Matrix4().makeScale(1, 1, 0.8 + rnd() * 0.2)), 'canvas',
+      (rnd() - 0.5) * off, (rnd() - 0.5) * off, (rnd() - 0.5) * off, rnd() * 6.283, rnd() * 6.283, rnd() * 6.283)
+  }
+  // broken ends sticking out all round, so that it is no neat ball
+  for (let i = 0; i < n; i++) {
+    const u = rnd() * 2 - 1, a = rnd() * 6.283, s = Math.sqrt(1 - u * u), d = new THREE.Vector3(s * Math.cos(a), u, s * Math.sin(a))
+    const from = d.clone().multiplyScalar(WEED_R * 0.75), to = d.multiplyScalar(WEED_R * (1 + rnd() * 0.22)).add(new THREE.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).multiplyScalar(0.9))
+    b.limb([from.x, from.y, from.z], [to.x, to.y, to.z], 0.14, 0.07, 'canvas', false)
+  }
+  const g = b.build({ canvas: mat } as Record<Mat, THREE.Material>)
+  // stalks this thin shade one another into nothing
+  g.traverse(o => { o.receiveShadow = false })
+  return g
+}
+
 let dustTex: THREE.Texture | null = null
 /** a soft round puff */
 function dustTexture(): THREE.Texture {
@@ -276,6 +310,9 @@ export function createFinishers(deps: FinisherDeps): Finishers {
   let bomb: THREE.Group | null = null, sink: THREE.Group | null = null, anvil: THREE.Group | null = null
   let piano: { whole: THREE.Group; halves: THREE.Group[]; bits: THREE.InstancedMesh[]; mats: THREE.MeshStandardMaterial[] } | null = null
   let run: Run | null = null
+  let weed: { obj: THREE.Group; mat: THREE.MeshStandardMaterial } | null = null
+  /** the tumbleweed on its way: where it set off, which way it goes, how high it is and how fast it rises */
+  let roll: { time: number; from: THREE.Vector3; dir: THREE.Vector3; y: number; vy: number; turn: number } | null = null
   const lefts: Left[] = []
   const v3 = new THREE.Vector3(), q = new THREE.Quaternion(), m4 = new THREE.Matrix4(), one = new THREE.Vector3(1, 1, 1)
   const ray = new THREE.Raycaster()
@@ -377,6 +414,29 @@ export function createFinishers(deps: FinisherDeps): Finishers {
       at.setXYZ(1 + (k - 1) * SEG + s, x, ground(x, z) + 0.22, z)
     }
     at.needsUpdate = true
+  }
+
+  /** The tumbleweed bowls along whatever ground it meets, hopping as it goes, and fades in and out at the ends of its path. */
+  function rollOn(dt: number): void {
+    if (!roll || !weed) return
+    const w = roll
+    w.time += dt
+    if (w.time >= WEED_SECS) return stopRoll()
+    const k = w.time / WEED_SECS, { obj, mat } = weed
+    const x = w.from.x + w.dir.x * WEED_PATH * k, z = w.from.z + w.dir.z * WEED_PATH * k
+    const floor = Math.max(ground(x, z), deps.sea()) + WEED_R * 0.9
+    w.vy -= 24 * dt
+    w.y += w.vy * dt
+    // no two hops quite alike
+    if (w.y <= floor) { w.y = floor; w.vy = 5 + 2.5 * Math.sin(w.time * 9) }
+    w.turn += (WEED_PATH / WEED_SECS / WEED_R) * dt
+    obj.position.set(x, w.y, z)
+    obj.quaternion.setFromAxisAngle(v3.set(w.dir.z, 0, -w.dir.x), w.turn)
+    mat.opacity = Math.min(1, w.time / 0.2, (WEED_SECS - w.time) / 0.35)
+  }
+  function stopRoll(): void {
+    if (weed) scene.remove(weed.obj)
+    roll = null
   }
 
   function removeAll(): void {
@@ -711,7 +771,17 @@ export function createFinishers(deps: FinisherDeps): Finishers {
       this.update(0)
       return end
     },
+    tumble(past, low) {
+      if (!weed) { const mat = matt(0xc2a26a, 1); mat.transparent = true; mat.emissive.set(0x3d3018); weed = { mat, obj: buildWeed(mat, low) } }
+      const yaw = deps.rig.yaw, far = new THREE.Vector3(-Math.cos(yaw), 0, -Math.sin(yaw)), dir = new THREE.Vector3(-far.z, 0, far.x)
+      const from = new THREE.Vector3(past.x, 0, past.z).addScaledVector(far, WEED_BEHIND).addScaledVector(dir, -WEED_PATH / 2)
+      roll = { time: 0, from, dir, y: Math.max(ground(from.x, from.z), deps.sea()) + WEED_R + 1.5, vy: 0, turn: 0 }
+      scene.add(weed.obj)
+      rollOn(0)
+      return WEED_SECS
+    },
     update(dt) {
+      rollOn(dt)
       for (const l of lefts) {
         const down = l.at.down()
         // back on after the round's replay: the turret it lay on may be off by now
@@ -731,6 +801,7 @@ export function createFinishers(deps: FinisherDeps): Finishers {
       run = null
     },
     finish() {
+      stopRoll()
       const r = run
       if (!r) return
       // the end state: whatever the beats still to come would have left behind
@@ -741,6 +812,7 @@ export function createFinishers(deps: FinisherDeps): Finishers {
       run = null
     },
     clear() {
+      stopRoll()
       if (run) deps.audio.hush(true)
       removeAll()
       for (const l of lefts.splice(0)) l.obj.removeFromParent()

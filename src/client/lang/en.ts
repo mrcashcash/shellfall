@@ -1121,6 +1121,7 @@ export const en = {
   "finisher.hint": "Plays on a tank you knock out",
   "finisher.chip": "Finisher: {name}",
   "lobby.fun": "Funny moments",
+  "game.shame.own": "Own goal",
   "game.finish.hand": "{by} flattened {name}",
   "game.finish.strike": "{by} called an air strike on what was left of {name}",
   "game.finish.piano": "{by} dropped an anvil and a piano on {name}",

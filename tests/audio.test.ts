@@ -197,3 +197,19 @@ describe('finisher sounds', () => {
     } finally { FakeContext.prototype.createGain = real }
   })
 })
+
+describe('shame sounds', () => {
+  it('plays four falling notes on the trombone, and the last of them ends', () => {
+    audio.trombone()
+    const notes = made.filter(o => o.type === 'sawtooth').map(o => o.frequency.value)
+    expect(notes).toHaveLength(4)
+    expect([...notes].sort((a, b) => b - a)).toEqual(notes)
+    expect(new Set(notes).size).toBe(4)
+    expect(made.every(o => o.started && o.stopped)).toBe(true)
+  })
+  it('chirps like a cricket, high up, and stops', () => {
+    audio.cricket(30)
+    expect(made.length).toBeGreaterThan(3)
+    expect(made.every(o => o.started && o.stopped && o.frequency.value > 3000)).toBe(true)
+  })
+})
