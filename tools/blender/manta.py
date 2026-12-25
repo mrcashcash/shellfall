@@ -1,12 +1,16 @@
 """
-The Manta: a delta-winged skimmer on a rubber skirt, pushed by one great fan at the stern. Run with
+The Manta: a delta-winged skimmer on a rubber skirt, pushed by a row of four low fans in a bay across the stern. Run with
 
     blender --background --python tools/blender/manta.py -- public/models
 
-The fan's hub and blades are not here: they spin in the game, so the game builds them, and the whip antenna bends
-there too. Sizes follow `manta()` in src/client/scene/vehicles.ts so the two fit each other: the fan turns at
-(-1.6, 1.98, 0) inside a duct 0.737 wide, the turret ring is at y = 1.4, the gun pivot at y = 1.8, the two muzzles
+The fans' hubs and blades are not here: they spin in the game, so the game builds them, and the whip antenna bends
+there too. Sizes follow `manta()` in src/client/scene/vehicles.ts so the two fit each other: each fan turns at
+(-1.72, 1.28, z) inside a duct 0.262 wide, the turret ring is at y = 1.4, the gun pivot at y = 1.8, the two muzzles
 3.2 ahead of the pivot and 0.2 either side of the middle.
+
+The guns reach 3.2 from the pivot, which is past every corner of the hull, and level their undersides pass at
+y = 1.69. So nothing on the hull behind the turret stands higher than about 1.63: the ducts, the rudders and the
+fins are all kept under the guns, which can then swing across the stern at any height they can be aimed.
 """
 import math, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -191,10 +195,10 @@ for s in (-1, 1):
     groove(1.2, s * 0.6, 1.2, s * (ztop(1.2) - 0.03))
     groove(0.02, s * 0.84, 0.02, s * (ztop(0.02) - 0.03))
     groove(-0.42, s * 0.7, -0.42, s * (ztop(-0.42) - 0.03))
-    groove(-1.4, s * 0.6, -1.4, s * (ztop(-1.4) - 0.03))
-    groove(-1.4, s * 0.98, -2.1, s * 0.98)
     groove(-0.42, s * 1.6, -1.4, s * 1.6)
-groove(-2.1, -0.4, -2.1, 0.4)
+# a bay sunk into the stern for the fans, open to the rear
+BAY, FLOOR = 1.38, 0.95
+lines.append(moved(box(1.2, 0.5, BAY * 2), place(-2.06, FLOOR + 0.25, 0)))
 calm(part(drop_below(cut(deck, *lines), 0.83), H, 'paint', bevel=0.012), 1.02)
 
 
@@ -223,27 +227,23 @@ def wing(s):
         c, sn = math.cos(a) * 0.37, math.sin(a) * 0.37
         part(rod((fx - c, 1.138, fz - sn), (fx + c, 1.138, fz + sn), 0.009, 6), H, 'steel', bevel=0)
     # access panels, each held by its own fasteners
-    for (px, pz, w, d, turn) in ((-0.2, 1.1, 0.3, 0.22, s * SWEEP), (-1.82, 0.74, 0.4, 0.3, 0), (1.6, 0.36, 0.26, 0.16, -s * 0.52)):
+    for (px, pz, w, d, turn) in ((-0.2, 1.1, 0.3, 0.22, s * SWEEP), (1.6, 0.36, 0.26, 0.16, -s * 0.52)):
         m = place(px, DECK + 0.004, s * pz, 0, turn, 0)
         part(box(w, 0.012, d), H, 'paint', m, bevel=0.004)
         for bx in (-1, 0, 1):
             for bz in (-1, 1):
                 bolt(H, m @ Vector((bx * (w / 2 - 0.03), 0.008, bz * (d / 2 - 0.03))), r=0.011, h=0.008)
     # a filler cap
-    part(cyl(0.07, 0.075, 0.03, 'y', 16), H, 'steel', place(-1.95, DECK + 0.012, s * 1.25), bevel=0.006)
-    part(box(0.1, 0.014, 0.025), H, 'bright', place(-1.95, DECK + 0.032, s * 1.25, 0, 0.5, 0), bevel=0)
-    # rivets along the edge of the wing and across the stern
+    part(cyl(0.07, 0.075, 0.03, 'y', 16), H, 'steel', place(-2.0, DECK + 0.012, s * 1.7), bevel=0.006)
+    part(box(0.1, 0.014, 0.025), H, 'bright', place(-2.0, DECK + 0.032, s * 1.7, 0, 0.5, 0), bevel=0)
+    # rivets along the edge of the wing
     for i in range(19):
         x = 1.15 - i * 0.172
         bolt(H, (x, DECK + 0.003, s * (ztop(x) - 0.05)), r=0.013, h=0.01)
-    for i in range(7):
-        bolt(H, (-2.03, DECK + 0.003, s * (0.12 + i * 0.2)), r=0.013, h=0.01)
-    # lifting eyes, and a cleat to tie up by
-    for x, z in ((1.32, 0.72), (-2.0, 1.42)):
+    # a lifting eye
+    for x, z in ((1.32, 0.72),):
         part(cyl(0.05, 0.055, 0.016, 'y', 10), H, 'steel', place(x, DECK + 0.006, s * z), bevel=0)
         part(torus(0.045, 0.014, 'z', 12, 6), H, 'steel', place(x, DECK + 0.05, s * z, 0, s * 0.6, 0), bevel=0)
-    part(box(0.05, 0.05, 0.05), H, 'steel', place(-1.95, DECK + 0.02, s * 0.62), bevel=0.008)
-    part(tube([(-2.06, DECK + 0.06, s * 0.62), (-1.84, DECK + 0.06, s * 0.62)], 0.016), H, 'steel', bevel=0)
     # headlamp in a faired pod on the bow
     ly, lz = 1.12, s * 0.2
     part(lathe([(2.16, 0.02), (2.22, 0.065), (2.34, 0.088), (2.5, 0.092), (2.52, 0.08)], 18), H, 'paint', place(0, ly, lz), bevel=0, smooth=50)
@@ -322,14 +322,6 @@ def spine(s):
         a = (i + 0.5) / 24 * 2 * PI
         if abs(math.sin(a)) * 0.79 > 0.6 and math.sin(a) * s > 0:
             bolt(H, (math.cos(a) * 0.79, 1.108, math.sin(a) * 0.79), r=0.016, h=0.016)
-    # duct strut: a flat bar from the wing to the side of the duct, on a bolted foot
-    foot, head = Vector((-1.75, DECK, s * 1.22)), Vector((-1.79, 1.98 - 0.835 * math.sin(0.42), s * 0.835 * math.cos(0.42)))
-    part(bar(foot, head + (head - foot).normalized() * 0.03, 0.15, 0.035), H, 'paint', bevel=0.012)
-    part(box(0.26, 0.026, 0.15), H, 'steel', place(foot.x, DECK + 0.01, foot.z), bevel=0.006)
-    for bx in (-0.1, 0.1):
-        bolt(H, (foot.x + bx, DECK + 0.026, foot.z + s * 0.045), r=0.014, h=0.012)
-        bolt(H, (foot.x + bx, DECK + 0.026, foot.z - s * 0.045), r=0.014, h=0.012)
-
 
 mirror_z(spine)
 part(cyl(0.72, 0.76, 0.36, 'y', 44), H, 'paint', place(0, 1.22, 0), bevel=0.015)
@@ -339,51 +331,53 @@ part(cyl(0.22, 0.22, 0.016, 'y', 24), H, 'steel', place(1.15, S1 + 0.006, 0), be
 part(cyl(0.18, 0.2, 0.03, 'y', 24), H, 'paint', place(1.15, S1 + 0.028, 0), bevel=0.008)
 part(box(0.1, 0.014, 0.03), H, 'steel', place(1.2, S1 + 0.05, 0), bevel=0)
 part(box(0.07, 0.03, 0.12), H, 'steel', place(1.15, S1 + 0.02, 0.23), bevel=0.006)
-# the mount the whip antenna stands on
-part(box(0.2, 0.02, 0.18), H, 'steel', place(-1.05, S1 + 0.008, -0.22), bevel=0.005)
-for bx in (-0.07, 0.07):
-    for bz in (-0.06, 0.06):
-        bolt(H, (-1.05 + bx, S1 + 0.02, -0.22 + bz), r=0.011, h=0.008)
 
-# ---------------------------------------------------------------- hull: the fan's duct, rudders and fins
+# ---------------------------------------------------------------- hull: the fans' ducts, rudders and fins
 
-FX, FY = -1.8, 1.98
-part(cut(moved(box(0.63, 0.42, 1.04), place(-1.735, 1.19, 0)), moved(cyl(0.8, 0.8, 1.2, 'x', 44), place(FX, FY, 0))), H, 'paint', bevel=0.02)
-duct = [(-1.49, 0.775), (-1.505, 0.75), (-1.56, 0.737), (-2.06, 0.737), (-2.1, 0.75), (-2.105, 0.77), (-2.08, 0.795), (-1.8, 0.84), (-1.6, 0.835), (-1.51, 0.805), (-1.49, 0.775)]
-part(lathe(duct, 48, False, False), H, 'paint', place(0, FY, 0), bevel=0, smooth=50)
-for x, r in ((-1.62, 0.838), (-1.98, 0.813)):
-    part(torus(r, 0.012, 'x', 36, 5), H, 'steel', place(x, FY, 0), bevel=0)
-    for i in range(12):
-        a = (i + 0.5) / 12 * 2 * PI
-        bolt(H, (x - 0.04, FY + math.cos(a) * (r + 0.006), math.sin(a) * (r + 0.006)), (0, math.cos(a), math.sin(a)), 0.013, 0.012)
-# a guard over the mouth: rings on spokes from a boss in the middle
-GX = -1.482
-part(cyl(0.07, 0.07, 0.03, 'x', 14), H, 'steel', place(GX, FY, 0), bevel=0.006)
-for r in (0.26, 0.48, 0.67):
-    part(torus(r, 0.008, 'x', 32, 4), H, 'steel', place(GX, FY, 0), bevel=0)
-for i in range(8):
-    a = i / 8 * 2 * PI + 0.39
-    part(rod((GX, FY + math.cos(a) * 0.06, math.sin(a) * 0.06), (GX - 0.004, FY + math.cos(a) * 0.775, math.sin(a) * 0.775), 0.009, 6), H, 'steel', bevel=0)
-# the motor behind the fan, held by straightening vanes
-part(lathe([(-2.34, 0.02), (-2.22, 0.085), (-1.98, 0.14), (-1.72, 0.14), (-1.69, 0.125)], 20), H, 'steel', place(0, FY, 0), bevel=0, smooth=50)
-for i in range(5):
-    a = (i + 0.5) / 5 * 2 * PI
-    part(box(0.2, 0.62, 0.02), H, 'paint', place(-1.92, FY + math.cos(a) * 0.44, math.sin(a) * 0.44, a, 0, 0), bevel=0.005)
+# four small ducts side by side in the bay, their tops under the level guns
+FANS = (-1.05, -0.35, 0.35, 1.05)
+FY, FR = 1.28, 0.31
+duct = [(-1.6, 0.285), (-1.612, 0.268), (-1.65, 0.262), (-2.04, 0.262), (-2.07, 0.268), (-2.075, 0.28), (-2.06, 0.292), (-1.85, FR), (-1.68, 0.308), (-1.615, 0.3), (-1.6, 0.285)]
+GX = -1.592
+for z in FANS:
+    part(lathe(duct, 32, False, False), H, 'paint', place(0, FY, z), bevel=0, smooth=50)
+    part(torus(FR, 0.01, 'x', 28, 4), H, 'steel', place(-1.72, FY, z), bevel=0)
+    for i in range(8):
+        a = (i + 0.5) / 8 * 2 * PI
+        bolt(H, (-1.75, FY + math.cos(a) * FR, z + math.sin(a) * FR), (0, math.cos(a), math.sin(a)), 0.011, 0.016)
+    # a saddle under each end
+    for x in (-1.7, -1.98):
+        part(box(0.08, 0.1, 0.34), H, 'steel', place(x, FLOOR + 0.05, z), bevel=0.01)
+    # a guard over the mouth: rings on spokes from a boss in the middle
+    part(cyl(0.035, 0.035, 0.02, 'x', 10), H, 'steel', place(GX, FY, z), bevel=0)
+    for r in (0.11, 0.2):
+        part(torus(r, 0.006, 'x', 20, 4), H, 'steel', place(GX, FY, z), bevel=0)
+    for i in range(6):
+        a = i / 6 * 2 * PI + 0.39
+        part(rod((GX, FY + math.cos(a) * 0.03, z + math.sin(a) * 0.03), (GX - 0.004, FY + math.cos(a) * 0.278, z + math.sin(a) * 0.278), 0.006, 5), H, 'steel', bevel=0)
+    # the motor behind the fan, held by straightening vanes
+    part(lathe([(-2.2, 0.01), (-2.15, 0.04), (-2.02, 0.062), (-1.8, 0.062), (-1.785, 0.052)], 14), H, 'steel', place(0, FY, z), bevel=0, smooth=50)
+    for i in range(4):
+        a = (i + 0.5) / 4 * 2 * PI
+        part(box(0.14, 0.21, 0.014), H, 'paint', place(-1.95, FY + math.cos(a) * 0.16, z + math.sin(a) * 0.16, a, 0, 0), bevel=0.004)
+    # a rudder vane in the fan's wash, hung on lugs from the lip of the duct
+    blade = [(-2.13, 0.008), (-2.16, 0.02), (-2.22, 0.023), (-2.4, 0.008), (-2.4, -0.008), (-2.22, -0.023), (-2.16, -0.02), (-2.13, -0.008)]
+    part(plan(blade, 0.5), H, 'paint', place(0, FY - 0.25, z), bevel=0.004)
+    for y in (FY - 0.265, FY + 0.265):
+        part(box(0.13, 0.03, 0.05), H, 'steel', place(-2.11, y, z), bevel=0.006)
+    part(cyl(0.008, 0.008, 0.56, 'y', 6), H, 'steel', place(-2.17, FY, z), bevel=0)
+    part(box(0.03, 0.02, 0.07), H, 'steel', place(-2.34, FY, z + 0.03), bevel=0)
+# the ducts are tied to each other, and the outer ones to the fins; one rod works all four rudders
+for z in (-0.7, 0, 0.7):
+    part(box(0.3, 0.06, 0.12), H, 'paint', place(-1.84, FY, z), bevel=0.012)
+for s in (-1, 1):
+    part(box(0.22, 0.06, 0.16), H, 'paint', place(-1.84, FY, s * 1.41), bevel=0.012)
+part(rod((-2.34, FY, FANS[0]), (-2.34, FY, FANS[-1] + 0.06), 0.008, 6), H, 'steel', bevel=0)
 
 
 def tail(s):
-    # rudder vane in the fan's wash, hung on lugs from the lip of the duct
-    z = s * 0.3
-    blade = [(-2.17, 0.012), (-2.21, 0.028), (-2.3, 0.032), (-2.62, 0.011), (-2.62, -0.011), (-2.3, -0.032), (-2.21, -0.028), (-2.17, -0.012)]
-    part(plan(blade, 1.32), H, 'paint', place(0, FY - 0.66, z), bevel=0.005)
-    for y in (FY - 0.4, FY, FY + 0.4):
-        part(box(0.34, 0.022, 0.066), H, 'paint', place(-2.38, y, z), bevel=0.005)
-    for y in (FY - 0.69, FY + 0.69):
-        part(box(0.2, 0.04, 0.07), H, 'steel', place(-2.17, y, z), bevel=0.008)
-    part(cyl(0.012, 0.012, 1.42, 'y', 8), H, 'steel', place(-2.25, FY, z), bevel=0)
-    part(box(0.03, 0.02, 0.1), H, 'steel', place(-2.5, 1.6, z - s * 0.05), bevel=0)
-    # swept tail fin: thick at the root, thin at the tip
-    fz, y0, y1 = s * 1.5, 1.0, 2.3
+    # a low swept tail fin, kept under the guns: thick at the root, thin at the tip
+    fz, y0, y1 = s * 1.5, 1.0, 1.54
 
     def section(x0, x1, y, t, t0, t1):
         """A slice through a blade at one height: blunt at the front, thickest a little behind it."""
@@ -391,18 +385,18 @@ def tail(s):
         return [(x0, y, fz + t0 / 2), (xm, y, fz + t / 2), (x1, y, fz + t1 / 2), (x1, y, fz - t1 / 2), (xm, y, fz - t / 2), (x0, y, fz - t0 / 2)]
 
     def lead(y):
-        return -1.2 - 0.7 * (y - y0) / (y1 - y0)
+        return -1.2 - 0.7 * (y - y0) / 1.3
 
     def hinge(y):
-        return -1.95 - 0.29 * (y - y0) / (y1 - y0)
+        return -1.95 - 0.29 * (y - y0) / 1.3
 
     def trail(y):
-        return -2.26 - 0.14 * (y - y0) / (y1 - y0)
-    part(skin([section(lead(y0), hinge(y0), y0, 0.11, 0.04, 0.08), section(lead(y1), hinge(y1), y1, 0.05, 0.03, 0.04)]), H, 'paint', bevel=0.008)
-    # the rudder hangs behind it on three hinges, a finger's width clear
-    r0, r1 = y0 + 0.17, y1 - 0.08
-    part(skin([section(hinge(r0) - 0.014, trail(r0), r0, 0.07, 0.066, 0.024), section(hinge(r1) - 0.014, trail(r1), r1, 0.04, 0.038, 0.02)]), H, 'paint', bevel=0.006)
-    for k in (0.12, 0.5, 0.88):
+        return -2.26 - 0.14 * (y - y0) / 1.3
+    part(skin([section(lead(y0), hinge(y0), y0, 0.11, 0.04, 0.08), section(lead(y1), hinge(y1), y1, 0.075, 0.035, 0.055)]), H, 'paint', bevel=0.008)
+    # the rudder hangs behind it on two hinges, a finger's width clear
+    r0, r1 = y0 + 0.14, y1 - 0.05
+    part(skin([section(hinge(r0) - 0.014, trail(r0), r0, 0.07, 0.066, 0.024), section(hinge(r1) - 0.014, trail(r1), r1, 0.05, 0.048, 0.02)]), H, 'paint', bevel=0.006)
+    for k in (0.2, 0.8):
         y = r0 + (r1 - r0) * k
         part(box(0.08, 0.05, 0.05 + 0.05 * (1 - k)), H, 'steel', frame((hinge(y) - 0.007, y, fz), (hinge(r1) - hinge(r0), r1 - r0, 0), (1, 0, 0)), bevel=0.004)
     # the stub of the fin under the rudder
@@ -411,20 +405,15 @@ def tail(s):
     for i in range(6):
         for dz in (-0.075, 0.075):
             bolt(H, (-1.28 - i * 0.18, DECK + 0.042, fz + dz), r=0.012, h=0.01)
-    # navigation lamp in a housing at the tip, and wicks to bleed off static
-    part(box(0.42, 0.03, 0.06), H, 'steel', place(-2.15, y1 + 0.008, fz), bevel=0.008)
-    part(ball(0.05, 12, 8), H, 'red' if s < 0 else 'green', place(-2.12, y1 + 0.04, fz), bevel=0)
-    for y in (1.55, 1.95):
-        x = -2.26 - (y - y0) / (y1 - y0) * 0.14
+    # navigation lamp in a housing at the tip, and a wick to bleed off static
+    part(box(0.42, 0.03, 0.07), H, 'steel', place(-2.0, y1 + 0.008, fz), bevel=0.008)
+    part(ball(0.05, 12, 8), H, 'red' if s < 0 else 'green', place(-2.02, y1 + 0.04, fz), bevel=0)
+    for y in (1.3,):
+        x = trail(y)
         part(rod((x + 0.02, y, fz), (x - 0.14, y - 0.02, fz), 0.005, 5), H, 'steel', bevel=0)
-    # a brace from the fin across to the duct
-    a = 0.5
-    part(rod((-1.86, 1.86, fz - s * 0.02), (FX, FY + 0.835 * math.sin(a), s * 0.835 * math.cos(a)), 0.02, 8), H, 'steel', bevel=0)
-    part(box(0.1, 0.1, 0.035), H, 'steel', place(-1.86, 1.86, fz - s * 0.035), bevel=0.006)
 
 
 mirror_z(tail)
-part(rod((-2.5, 1.6, -0.3), (-2.5, 1.6, 0.3), 0.01, 6), H, 'steel', bevel=0)
 
 # ---------------------------------------------------------------- turret: two cheeks either side of the guns
 
@@ -512,6 +501,8 @@ part(box(0.16, 0.02, 0.65), T, 'paint', place(-0.93, 1.905, 0, 0, 0, -0.2), beve
 for z in (-0.2, 0.2):
     part(box(0.02, 0.08, 0.05), T, 'steel', place(-1.01, 1.85, z, 0, 0, -0.2), bevel=0.004)
 part(box(0.02, 0.045, 0.5), T, 'beacon', place(-1.045, 1.72, 0, 0, 0, -0.2), bevel=0)
+# the mount the whip antenna stands on, on the lid of the bin: on the hull the guns would sweep through the whip
+part(box(0.12, 0.02, 0.12), T, 'steel', place(-0.93, 1.918, 0.2, 0, 0, -0.2), bevel=0.005)
 
 # ---------------------------------------------------------------- gun (about its own pivot)
 
