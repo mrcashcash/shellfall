@@ -6,15 +6,15 @@ import { decodeMap } from './custommap'
 import { dailySeed, dailySetup, dayOf, isDay, isWeek, weekKey } from './daily'
 import {
   CRATES_PER_ROUND, CRATE_CASH, CRATE_CHANCE, CRATE_MAX, CRATE_REACH, CRATE_SCORE, WATER_LEVEL, HALF,
-  IDLE_TURN_SECS, CAPTURE_POINTS, CAPTURE_REACH, PRIZE_REACH, RANGE_SHOTS, RANGE_SHOT_BONUS, RANGE_TARGETS, HILL_FUEL, HILL_POINTS, HILL_RADIUS, BOLT_DAMAGE, BOLT_EVERY, BOLT_RADIUS, MAGNET_ROUNDS, SMOKE_ROUNDS, SEAT_HOLD_MS, DECOY_HP, DECOY_RANGE, DROWN_DAMAGE, MINE_BLAST, MINE_DAMAGE, MINE_TRIGGER, SEA_RISE, SUDDEN_DEATH_CYCLES, TANK_RADIUS, WIND_GUST, WIND_SWING,
+  IDLE_TURN_SECS, CAPTURE_POINTS, CAPTURE_REACH, PRIZE_REACH, RANGE_SHOTS, RANGE_SHOT_BONUS, RANGE_TARGETS, HILL_FUEL, HILL_POINTS, HILL_RADIUS, BOLT_DAMAGE, BOLT_EVERY, BOLT_RADIUS, MAGNET_ROUNDS, SMOKE_ROUNDS, BOG_ROUNDS, SEAT_HOLD_MS, DECOY_HP, DECOY_RANGE, DROWN_DAMAGE, MINE_BLAST, MINE_DAMAGE, MINE_TRIGGER, SEA_RISE, SUDDEN_DEATH_CYCLES, TANK_RADIUS, WIND_GUST, WIND_SWING,
   ELEV_MAX, ELEV_MIN, GRAVITY, KILL_BONUS, MAX_PLAYERS, MONEY_PER_DMG, POWER_MAX, POWER_MIN, ROUND_STIPEND, CATCH_UP, SELF_DMG_PENALTY, SPAWN_MAX, SPAWN_MIN, START_MONEY,
   SURVIVE_BONUS, TANK_HP, WIND_MAX,
 } from './constants'
 import { makeRng } from './rng'
 import { UNAIMED, emptyShooting, noteShot, type Shot } from './shooting'
-import { blastAt, cellOf, driveTank, hurt, resolveShot, settleTanks, type World } from './sim'
+import { blastAt, bogged, cellOf, doused, driveTank, hurt, resolveShot, settleTanks, sowSpots, type World } from './sim'
 import { crater, flatten, generateTerrain, heightAt, mound, normalAt } from './terrain'
-import type { Aim, Crate, Field, GearId, ItemId, MapId, Mine, Pickup, Player, SimEvent, Struct, Tank, UpgradeId, Vec3, Weather, WeaponId } from './types'
+import type { Aim, Charge, Crate, Field, GearId, ItemId, MapId, Mine, Pickup, Player, SimEvent, Struct, Tank, UpgradeId, Vec3, Weather, WeaponId } from './types'
 import { CASH_CHOICES, MAX_BANK } from './account'
 import { BODIES, FIRE_DAMAGE, FUEL_UNITS, ITEMS, REPAIR_POINTS, SHIELD_POINTS, UPGRADES, WEAPONS, WEAPON_IDS, DIRECT_CASH, TRACK_FUEL } from './weapons'
 import { botShop } from './bot'
@@ -134,7 +134,9 @@ function shakePrize(m: Match, events: SimEvent[]): void {
 /** Keeps the list of fields and what the shot rules see of it in step. */
 function setFields(m: Match, fields: Field[]): void {
   m.fields = fields
-  if (m.world) m.world.magnets = fields.filter(f => f.kind === 'magnet').map(f => ({ x: f.x, y: f.y, z: f.z }))
+  if (!m.world) return
+  m.world.magnets = fields.filter(f => f.kind === 'magnet').map(f => ({ x: f.x, y: f.y, z: f.z }))
+  m.world.bogs = fields.filter(f => f.kind === 'bog').map(f => ({ x: f.x, z: f.z, r: f.r }))
 }
 
 /** the starting money a host can pick */
@@ -157,8 +159,11 @@ export interface Match {
   /** deadline (ms) of the current timed phase: a turn, a shot playing out, or the shop */
   turnEndsAt: number
   fires: Fire[]
-  /** smoke and magnets on the ground */
+  /** smoke, magnets and bogs on the ground */
   fields?: Field[]
+  /** Slow Fuses lying on the ground, each waiting for its owner's next turn */
+  charges?: Charge[]
+  nextCharge?: number
   /** this round's weather, and where lightning is about to land */
   weather?: Weather
   bolt?: { x: number; z: number }
@@ -298,6 +303,8 @@ export interface MatchView {
   now: number
   fires: number[][]
   fields?: Field[]
+  /** Slow Fuses on the ground: everyone is shown them */
+  charges?: Charge[]
   structs?: Struct[]
   weather?: Weather
   bolt?: { x: number; z: number } | null
@@ -343,7 +350,7 @@ export function publicView(m: Match, now: number, withTerrain: boolean, viewer?:
     // what an account holds, and what it staked, are between it and the room: nobody is shown them
     players: m.players.some(p => p.bank !== undefined || p.stake !== undefined) ? m.players.map(({ bank: _bank, stake: _stake, ...p }) => p) : m.players, tanks: m.world?.tanks ?? [],
     wind: m.world?.wind ?? { x: 0, y: 0, z: 0 }, round: m.round, order: m.order, turn: currentPlayerId(m), turnEndsAt: m.turnEndsAt,
-    now, fires: m.fires.map(f => f.cells), fields: m.fields ?? [], structs: m.world?.structs ?? [], weather: m.weather ?? 'clear', bolt: m.bolt ?? null, ...(m.hill ? { hill: m.hill } : {}), ...(m.prize ? { prize: m.prize, bases: m.bases } : {}), ...(m.config.mode === 'range' ? { rangeShots: m.rangeShots ?? 0 } : {}), ready: m.ready, lastSurvivor: m.lastSurvivor,
+    now, fires: m.fires.map(f => f.cells), fields: m.fields ?? [], charges: m.charges ?? [], structs: m.world?.structs ?? [], weather: m.weather ?? 'clear', bolt: m.bolt ?? null, ...(m.hill ? { hill: m.hill } : {}), ...(m.prize ? { prize: m.prize, bases: m.bases } : {}), ...(m.config.mode === 'range' ? { rangeShots: m.rangeShots ?? 0 } : {}), ready: m.ready, lastSurvivor: m.lastSurvivor,
     crates: m.world ? (m.crates ?? []).map(c => ({ ...c, y: heightAt(m.world!.terrain, c.x, c.z) })) : [],
     nextWind: m.nextWind ?? null, water: m.world?.water ?? WATER_LEVEL, mines: minesFor(m, viewer), lastTeam: m.lastTeam ?? null,
     // each watcher sees their own call only; the tallies are for all
@@ -551,7 +558,7 @@ function dropCrate(m: Match): void {
   m.crateRng = rng.state()
 }
 
-const CRATE_SHELLS: WeaponId[] = ['scatter', 'burrower', 'roller', 'airburst', 'ember', 'lance', 'quake', 'piercer', 'dropshot', 'furrow']
+const CRATE_SHELLS: WeaponId[] = ['scatter', 'burrower', 'roller', 'airburst', 'ember', 'lance', 'quake', 'piercer', 'dropshot', 'furrow', 'shunt', 'slowfuse', 'mire']
 
 /** Hands the shooter every crate a blast of this shot reached. */
 function collectCrates(m: Match, by: string, events: SimEvent[]): Pickup[] {
@@ -585,16 +592,55 @@ function shiftWind(w: Vec3, rng: { range(a: number, b: number): number }, mult =
   return { x: Math.cos(dir) * force, y: 0, z: Math.sin(dir) * force }
 }
 
-/** Sets off every mine that an enemy tank is standing close to. */
+/** Sets off every armed mine that an enemy tank is standing close to. */
 function tripMines(m: Match, fx: Effect[]): void {
   const w = m.world
   if (!w || !m.mines?.length) return
   for (const mine of [...m.mines]) {
+    if (mine.armed === false) continue
     const near = w.tanks.some(t => t.alive && !allied(m, ownerOf(m, t.id), mine.by) && Math.hypot(t.pos.x - mine.x, t.pos.z - mine.z) < MINE_TRIGGER)
     if (!near) continue
     m.mines = m.mines.filter(k => k !== mine)
     const events = blastAt(w, { x: mine.x, y: heightAt(w.terrain, mine.x, mine.z) + 0.5, z: mine.z }, MINE_BLAST, MINE_DAMAGE, 3, mine.by)
     award(m, events)
+    fx.push({ e: 'burn', events })
+  }
+}
+
+/**
+ * What a Sapper Charge in this shot clears, and the events of the mines it set off, to be played with the shot's own.
+ * Every mine within its reach goes off, whoever laid it, and what that does is the shooter's doing. Burning ground in
+ * reach is put out; smoke, magnets, bogs and Slow Fuses whose middle is in reach are simply gone.
+ */
+function sap(m: Match, by: string, events: SimEvent[]): SimEvent[] {
+  const w = m.world!, out: SimEvent[] = []
+  for (const e of events) {
+    if (e.k !== 'drop' || e.kind !== 'sapper') continue
+    const inReach = (k: { x: number; z: number }) => Math.hypot(k.x - e.pos.x, k.z - e.pos.z) < e.r
+    const set = (m.mines ?? []).filter(inReach)
+    m.mines = (m.mines ?? []).filter(k => !set.includes(k))
+    set.forEach((mine, i) => {
+      const when = Math.round((e.t + 0.25 + i * 0.15) * 1000) / 1000
+      for (const b of blastAt(w, { x: mine.x, y: heightAt(w.terrain, mine.x, mine.z) + 0.5, z: mine.z }, MINE_BLAST, MINE_DAMAGE, 3, by)) out.push({ ...b, t: when })
+    })
+    m.fires = m.fires.map(f => ({ ...f, cells: doused(w.terrain, f.cells, e.pos, e.r) })).filter(f => f.cells.length > 0)
+    setFields(m, (m.fields ?? []).filter(f => !inReach(f)))
+    m.charges = (m.charges ?? []).filter(c => !inReach(c))
+  }
+  return out
+}
+
+/**
+ * Sets off the Slow Fuses of one place in the order of play, as that place comes round: its owner's turn is about to
+ * begin, or would have been if they were still in it. What each does is its owner's doing, for better or worse.
+ */
+function blowCharges(m: Match, owner: string, fx: Effect[]): void {
+  const w = m.world!, def = WEAPONS.slowfuse
+  for (const c of (m.charges ?? []).filter(k => k.by === owner)) {
+    m.charges = m.charges!.filter(k => k !== c)
+    const events = blastAt(w, { x: c.x, y: heightAt(w.terrain, c.x, c.z) + 0.5, z: c.z }, def.blast, def.dmg, def.dig, c.by, 'slowfuse', true)
+    award(m, events)
+    shakePrize(m, events)
     fx.push({ e: 'burn', events })
   }
 }
@@ -728,6 +774,7 @@ function startRound(m: Match, now: number, fx: Effect[]): void {
   m.lastSurvivor = null
   m.lastTeam = null
   m.mines = []
+  m.charges = []
   m.turnsThisRound = 0
   m.turn = -1
   m.crates = []
@@ -782,6 +829,7 @@ function endRound(m: Match, now: number, fx: Effect[]): void {
   })
   m.round++
   m.fires = []
+  m.charges = []
   m.ready = []
   if (m.round >= m.config.rounds) {
     m.phase = 'over'
@@ -809,9 +857,12 @@ function advance(m: Match, now: number, fx: Effect[]): void {
   for (let guard = 0; guard <= len; guard++) {
     if (m.turn >= 0 && roundOver(m)) return endRound(m, now, fx)
     let found = -1
+    // every place in the order that comes round on the way to the next turn, the one that gets it last
+    const passed: string[] = []
     for (let i = 1; i <= len && found < 0; i++) {
       const idx = (((m.turn + i) % len) + len) % len
       const p = playerOf(m, m.order[idx]), t = tankOf(m, m.order[idx])
+      passed.push(m.order[idx])
       if (p && t && t.alive && (p.bot || p.connected)) found = idx
     }
     if (found < 0) {
@@ -861,6 +912,11 @@ function advance(m: Match, now: number, fx: Effect[]): void {
         m.bolt = { x: (top % tr.n) * cell - HALF, z: Math.floor(top / tr.n) * cell - HALF }
       }
     }
+    if (m.charges?.length) {
+      // a Slow Fuse goes off as its owner's turn begins; one whose owner is out or away, as their turn is passed over
+      for (const id of passed) blowCharges(m, id, fx)
+      if (roundOver(m)) continue
+    }
     for (const f of m.fires) f.turnsLeft--
     m.fires = m.fires.filter(f => f.turnsLeft > 0)
     for (const f of m.fields ?? []) f.turnsLeft--
@@ -906,6 +962,8 @@ function advance(m: Match, now: number, fx: Effect[]): void {
 
 function afterShot(m: Match, now: number, fx: Effect[]): void {
   tripMines(m, fx)
+  // the turn is over: what a Minelayer sowed in it is live from here on
+  for (const k of m.mines ?? []) if (k.armed === false) delete k.armed
   // a decoy does not outlast the tank it was copying
   for (const t of m.world?.tanks ?? []) if (t.decoy && t.alive && !tankOf(m, t.decoy)?.alive) t.alive = false
   if (roundOver(m)) endRound(m, now, fx)
@@ -939,7 +997,7 @@ function rematch(m: Match, fx: Effect[]): void {
     delete p.stake
     freshLoadout(p, m.config.cash)
   }
-  Object.assign(m, { phase: 'lobby', world: null, round: 0, order: [], turn: 0, turnEndsAt: 0, fires: [], fields: [], ready: [], lastSurvivor: null, crates: [], mines: [], lastTeam: null, nextWind: undefined, bases: undefined, prize: undefined, hill: undefined, bolt: undefined })
+  Object.assign(m, { phase: 'lobby', world: null, round: 0, order: [], turn: 0, turnEndsAt: 0, fires: [], fields: [], charges: [], ready: [], lastSurvivor: null, crates: [], mines: [], lastTeam: null, nextWind: undefined, bases: undefined, prize: undefined, hill: undefined, bolt: undefined })
   fx.push({ e: 'state' })
 }
 
@@ -1290,8 +1348,9 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
     }
     case 'drive': {
       if (!me || !myTurn) return 'not your turn'
-      if (!driveTank(m.world!, by, action.dx, action.dz)) return 'cannot drive there'
       const t = tankOf(m, by)!
+      if (t.alive && bogged(m.world!, t)) return 'stuck in a bog'
+      if (!driveTank(m.world!, by, action.dx, action.dz)) return 'cannot drive there'
       fx.push({ e: 'moved', id: by, pos: { ...t.pos }, fuel: t.fuel })
       tripMines(m, fx)
       if (touchPrize(m, by)) fx.push({ e: 'state' })
@@ -1310,6 +1369,7 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
         const to = openGround(m, action.x, action.z, by)
         if (!to) return 'cannot land there'
         t.pos = { x: to.x, y: heightAt(w.terrain, to.x, to.z), z: to.z }
+        t.moved = true
         me.items.teleport--
         fx.push({ e: 'moved', id: by, pos: { ...t.pos }, fuel: t.fuel })
         tripMines(m, fx)
@@ -1352,11 +1412,14 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       const from = mine ? { ...mine.pos } : { x: 0, y: 0, z: 0 }, first = !mine?.shots, windNow = Math.hypot(m.world!.wind.x, m.world!.wind.z)
       if (mine) mine.shots = (mine.shots ?? 0) + 1
       const rng = makeRng(m.rngState)
-      const events = resolveShot(m.world!, by, aim, rng)
+      const shot = resolveShot(m.world!, by, aim, rng)
       m.rngState = rng.state()
+      // crates are opened by the shell's own blasts, not by the mines a Sapper Charge sets off
+      const pickups = collectCrates(m, by, shot)
+      const sapped = sap(m, by, shot)
+      const events = sapped.length ? [...shot, ...sapped].map((e, i) => [e, i] as const).sort((a, b) => a[0].t - b[0].t || a[1] - b[1]).map(k => k[0]) : shot
       award(m, events)
       shakePrize(m, events)
-      const pickups = collectCrates(m, by, events)
       // what this shot was worth, for the end-of-match table
       const st = (me.stats ??= { shots: 0, hits: 0, dmg: 0, best: 0, crates: 0 })
       const dealt = events.reduce((sum, e) => sum + (e.k === 'hit' && !allied(m, ownerOf(m, e.tank), by) && !tankOf(m, e.tank)?.decoy ? e.dmg : 0), 0)
@@ -1371,7 +1434,13 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
         end = Math.max(end, e.k === 'path' ? e.t + (e.pts.length / 3 - 1) * e.dt : e.t)
         if (e.k === 'fire') m.fires.push({ cells: e.cells, turnsLeft: Math.max(1, living(m).length - (m.world!.wet ? 1 : 0)), by })
         // the turn change that follows the shot takes one off straight away
-        if (e.k === 'field') setFields(m, [...(m.fields ?? []), { kind: e.kind, ...e.pos, r: e.r, turnsLeft: (e.kind === 'magnet' ? MAGNET_ROUNDS : SMOKE_ROUNDS) * living(m).length + 1 }])
+        if (e.k === 'field') setFields(m, [...(m.fields ?? []), { kind: e.kind, ...e.pos, r: e.r, turnsLeft: (e.kind === 'magnet' ? MAGNET_ROUNDS : e.kind === 'bog' ? BOG_ROUNDS : SMOKE_ROUNDS) * living(m).length + 1 }])
+        if (e.k === 'drop' && e.kind === 'slowfuse') m.charges = [...(m.charges ?? []), { id: m.nextCharge = (m.nextCharge ?? 0) + 1, x: e.pos.x, z: e.pos.z, r: e.r, by }]
+        // a Minelayer's mines lie idle until the turn is over, so the shot that sowed them trips none of them
+        if (e.k === 'drop' && e.kind === 'minelayer') for (const spot of sowSpots(m.world!, e.pos, e.heading ?? 0)) {
+          if ((m.mines ?? []).some(k => Math.hypot(k.x - spot.x, k.z - spot.z) < 3)) continue
+          m.mines = [...(m.mines ?? []), { id: m.nextMine = (m.nextMine ?? 0) + 1, ...spot, by, armed: false }]
+        }
       }
       // the shot that settles the round is given room to be watched
       const final = roundOver(m)

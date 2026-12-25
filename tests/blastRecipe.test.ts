@@ -53,6 +53,14 @@ describe('recipeFor', () => {
     expect(make('furrow').fire).toBeLessThan(make('slug').fire)
     expect(make('furrow').crown).toBeGreaterThan(make('furrow').fire)
   })
+  it('makes a Shunt a shove with hardly any fire or earth, and a Slow Fuse a full blast', () => {
+    expect(make('shunt').fire).toBeLessThan(make('slug').fire)
+    expect(make('shunt').clods).toBeLessThan(make('slug').clods)
+    expect(make('shunt').column).toBe(0)
+    expect(make('shunt').rings.length).toBe(2)
+    expect(make('slowfuse').fire).toBeGreaterThan(make('slug').fire)
+    expect(make('slowfuse').clods).toBeGreaterThanOrEqual(make('heavy').clods)
+  })
   it('throws a wider crown for a Heavy Slug than for a Slug, and a taller, narrower one for a Burrower', () => {
     expect(make('heavy').crownOut).toBeGreaterThan(make('slug').crownOut)
     expect(make('burrower').crownUp).toBeGreaterThan(make('heavy').crownUp)

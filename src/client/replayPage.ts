@@ -112,7 +112,7 @@ function viewOf(d: ReplayData, run: number): MatchView {
   return {
     code, phase: 'playing', config: { rounds: d.rounds, turnSecs: 0, teams: d.teams, map: d.map }, hostId: '', players,
     tanks: structuredClone(d.tanks), wind: d.wind, round: d.round, order: players.map(p => p.id), turn: d.shot.shooter, turnEndsAt: run, now: Date.now(),
-    fires: d.fires ?? [], fields: d.fields ?? [], structs: structuredClone(d.structs ?? []), weather: d.weather ?? 'clear', bolt: null, ready: [], lastSurvivor: null,
+    fires: d.fires ?? [], fields: d.fields ?? [], charges: d.charges ?? [], structs: structuredClone(d.structs ?? []), weather: d.weather ?? 'clear', bolt: null, ready: [], lastSurvivor: null,
     crates: [], nextWind: null, water: d.water, mines: [], lastTeam: null, terrain: d.terrain,
   }
 }

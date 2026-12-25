@@ -330,9 +330,11 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
         )
       }
       const f = tank ? Math.floor(tank.fuel) : 0
-      fuelText.textContent = f > 0 ? t('hud.fuel', { n: f }) : t('hud.noFuel')
+      // in a bog the fuel is there and no use: the reading says why the buttons are dead
+      const stuck = game.bogged()
+      fuelText.textContent = stuck ? t('hud.bogged') : f > 0 ? t('hud.fuel', { n: f }) : t('hud.noFuel')
       fuelBar.style.width = `${Math.min(100, f)}%`
-      back.disabled = fwd.disabled = !can || f < 2
+      back.disabled = fwd.disabled = !can || f < 2 || stuck
       fire.disabled = !can
       // the same three readings as the line a screen reader gets, set apart so each can be found at a glance
       const said = solutionText(t(`weapon.${game.aim.weapon}.name`), game.aim.elevation, game.aim.power)

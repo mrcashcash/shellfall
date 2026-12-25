@@ -28,7 +28,7 @@ export const LONG_SHOT = 120
 /** wind at least this hard makes a shot a wind shot */
 export const STRONG_WIND = 5
 /** shell ids that are NOT aimed at a tank and so never count toward hit rate */
-export const UNAIMED: ReadonlySet<string> = new Set(['mud', 'smoke', 'magnet'])
+export const UNAIMED: ReadonlySet<string> = new Set(['mud', 'smoke', 'magnet', 'slowfuse', 'sapper', 'minelayer', 'mire', 'patch'])
 
 /** A record with nothing in it yet. */
 export function emptyShooting(): Shooting {

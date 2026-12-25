@@ -79,6 +79,8 @@ export const DECOY_RANGE = 40
 export const MAGNET_PULL = 70
 export const MAGNET_ROUNDS = 3
 export const SMOKE_ROUNDS = 2
+/** how many times round the table a Mire's bog holds whoever stands in it */
+export const BOG_ROUNDS = 2
 export const MOLE_REACH = 20
 export const MOLE_SPEED = 16
 /** lightning in a storm: how often (in turns), how hard, how wide */

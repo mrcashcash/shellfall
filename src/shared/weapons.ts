@@ -41,6 +41,12 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   piercer: w('piercer', 'Piercer', 600, 2, 4, 30, 2, 'Goes through a shield as if it were not there.'),
   dropshot: w('dropshot', 'Dropshot', 600, 3, 7, 36, 4, 'Stops at the top of its arc and falls straight down.'),
   furrow: w('furrow', 'Furrow', 450, 2, 5, 20, 9, 'Cuts a trench along the way the shell was flying.'),
+  shunt: w('shunt', 'Shunt', 650, 2, 10, 12, 0, 'Little damage. Shoves every tank near it away from the blast.'),
+  slowfuse: w('slowfuse', 'Slow Fuse', 700, 2, 14, 60, 8, 'Lies where it lands and goes off as your next turn begins. Everyone can see it.'),
+  sapper: w('sapper', 'Sapper Charge', 300, 2, 14, 0, 0, 'Sets off every mine it reaches and puts out every fire. Harmless otherwise.'),
+  minelayer: w('minelayer', 'Minelayer', 700, 1, 8, 0, 0, 'Sows three mines where it lands. They arm when your turn ends.'),
+  mire: w('mire', 'Mire', 400, 2, 12, 0, 0, 'Leaves a bog. Nothing drives out of it for two rounds.'),
+  patch: w('patch', 'Patch Round', 500, 2, 8, 0, 0, 'Mends 30 hull on every tank it reaches. Friend or not.'),
   sunfall: w('sunfall', 'Sunfall', 2500, 1, 32, 95, 18, 'Ends arguments. Stand well back.'),
 }
 
@@ -83,6 +89,13 @@ export const FIRE_DAMAGE = 18
 export const FIRE_CELLS = 60
 /** how many craters a Furrow cuts, the first where it lands and the rest one blast radius apart beyond it */
 export const FURROW_CUTS = 5
+/** the furthest a Shunt slides a tank: one standing right at the blast. Further out it is less, down to nothing at the edge */
+export const SHUNT_SLIDE = 10
+/** how many mines a Minelayer sows, and how far from where it lands */
+export const SOWN_MINES = 3
+export const SOWN_RING = 6
+/** the hull a Patch Round puts back on each tank it reaches */
+export const PATCH_POINTS = 30
 
 export interface UpgradeDef { id: UpgradeId; name: string; desc: string; /** price of each level in turn */ prices: number[]; /** what one level adds */ step: number }
 /** Bought in the shop, kept until the match ends. */

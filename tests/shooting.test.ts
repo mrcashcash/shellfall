@@ -18,7 +18,7 @@ describe('the constants', () => {
   it('are the agreed numbers', () => {
     expect(LONG_SHOT).toBe(120)
     expect(STRONG_WIND).toBe(5)
-    expect([...UNAIMED].sort()).toEqual(['magnet', 'mud', 'smoke'])
+    expect([...UNAIMED].sort()).toEqual(['magnet', 'minelayer', 'mire', 'mud', 'patch', 'sapper', 'slowfuse', 'smoke'])
   })
 
   it('an empty record is all zeros', () => {

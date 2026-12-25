@@ -1,12 +1,12 @@
 import {
-  CHUTE_MIN_DMG, FALL_DMG_PER_UNIT, FALL_FREE, FUEL_PER_UNIT, GRAVITY, HALF, MAGNET_PULL, WET_GRIP, MOLE_REACH, MOLE_SPEED, MAX_SIM_TIME, MAX_SLOPE_DRIVE, MAX_SPEED, SIM_DT, TANK_RADIUS,
+  CHUTE_MIN_DMG, DECOY_HP, TANK_HP, FALL_DMG_PER_UNIT, FALL_FREE, FUEL_PER_UNIT, GRAVITY, HALF, MAGNET_PULL, WET_GRIP, MOLE_REACH, MOLE_SPEED, MAX_SIM_TIME, MAX_SLOPE_DRIVE, MAX_SPEED, SIM_DT, TANK_RADIUS,
 } from './constants'
 import type { Rng } from './rng'
 import { crater, heightAt, inBounds, mound, normalAt } from './terrain'
-import type { Aim, FieldKind, ShellKind, Struct, SimEvent, Tank, Terrain, Vec3 } from './types'
-import { DIRECT_DAMAGE, FIRE_CELLS, FIRE_DAMAGE, FURROW_CUTS, WEAPONS, type WeaponDef } from './weapons'
+import type { Aim, DropKind, FieldKind, ShellKind, Struct, SimEvent, Tank, Terrain, Vec3 } from './types'
+import { DIRECT_DAMAGE, FIRE_CELLS, FIRE_DAMAGE, FURROW_CUTS, PATCH_POINTS, SHUNT_SLIDE, SOWN_MINES, SOWN_RING, WEAPONS, type WeaponDef } from './weapons'
 
-export interface World { /** which side each player is on, in a team match */ sides?: Record<string, number>; /** how much of a blast a team-mate takes: 1 unless the rules say less */ friendly?: number; terrain: Terrain; tanks: Tank[]; wind: Vec3; /** height of the sea, once it has started to rise */ water?: number; /** pull on shells, when the host has changed it */ gravity?: number; /** magnets in the ground, which pull at shells */ magnets?: { x: number; y: number; z: number }[]; /** rain: slopes are harder to climb */ wet?: boolean; structs?: Struct[] }
+export interface World { /** which side each player is on, in a team match */ sides?: Record<string, number>; /** how much of a blast a team-mate takes: 1 unless the rules say less */ friendly?: number; terrain: Terrain; tanks: Tank[]; wind: Vec3; /** height of the sea, once it has started to rise */ water?: number; /** pull on shells, when the host has changed it */ gravity?: number; /** magnets in the ground, which pull at shells */ magnets?: { x: number; y: number; z: number }[]; /** rain: slopes are harder to climb */ wet?: boolean; structs?: Struct[]; /** bogs on the ground: nothing drives while it stands in one */ bogs?: { x: number; z: number; r: number }[] }
 
 const DEG = Math.PI / 180
 const PATH_EVERY = 3
@@ -14,6 +14,11 @@ const SHOOTER_SAFE_TIME = 0.25
 const BARREL_LEN = 3.2
 const TURRET_HEIGHT = 1.8
 const r2 = (v: number) => Math.round(v * 100) / 100
+/** how long a tank that a Shunt shoved takes to slide to where it ends up; any fall from there comes after */
+export const SHOVE_SECS = 0.5
+/** a shoved tank stops at a bank that rises more than this in one unit, and is off the ground once it falls away by more than `SHOVE_LEDGE` */
+const SHOVE_CLIMB = 2
+const SHOVE_LEDGE = 1.5
 
 export function aimDir(heading: number, elevation: number): Vec3 {
   const e = elevation * DEG
@@ -60,17 +65,78 @@ export function hurt(tank: Tank, amount: number, by: string, t: number): SimEven
   return out
 }
 
-/** An explosion that no shell brought: a mine going off. Digs, hurts and lets tanks settle, like any other blast. */
-export function blastAt(w: World, at: Vec3, r: number, dmg: number, dig: number, by: string): SimEvent[] {
-  const out: SimEvent[] = [{ k: 'blast', t: 0, pos: { ...at }, r, kind: 'heavy' }]
+/** How far a blast is from a building: to its nearest face, and nothing when it is inside. */
+function structGap(at: Vec3, b: Struct): number {
+  return Math.hypot(Math.max(Math.abs(at.x - b.x) - b.w / 2, 0), Math.max(at.y - (b.y + b.h), b.y - at.y, 0), Math.max(Math.abs(at.z - b.z) - b.d / 2, 0))
+}
+
+/**
+ * An explosion that no shell brought at that moment: a mine going off, or a Slow Fuse whose time has come. Digs, hurts
+ * and lets tanks settle, like any other blast. `kind` is the shell it looks like; a blast that `wrecks` knocks
+ * buildings about as a shell's would.
+ */
+export function blastAt(w: World, at: Vec3, r: number, dmg: number, dig: number, by: string, kind: ShellKind = 'heavy', wrecks = false): SimEvent[] {
+  const out: SimEvent[] = [{ k: 'blast', t: 0, pos: { ...at }, r, kind }]
   if (dig > 0) out.push({ k: 'terrain', t: 0, ...crater(w.terrain, at.x, at.z, r, dig) })
   for (const tank of w.tanks) {
     if (!tank.alive) continue
     const dist = Math.hypot(tank.pos.x - at.x, tank.pos.y + 1 - at.y, tank.pos.z - at.z)
     if (dist < r) damage(tank, blastOn(w, tank, by, Math.round(dmg * (1 - dist / r))), by, 0, out)
   }
+  if (wrecks) for (const b of [...(w.structs ?? [])]) {
+    const gap = structGap(at, b), amount = gap < r ? Math.round(dmg * (1 - gap / r)) : 0
+    if (amount <= 0) continue
+    b.hp -= amount
+    if (b.hp > 0) out.push({ k: 'struct', t: 0, id: b.id, hp: b.hp })
+    else { out.push({ k: 'collapse', t: 0, id: b.id }); w.structs = w.structs!.filter(k => k !== b) }
+  }
   out.push(...settleTanks(w, 0, by))
   return out
+}
+
+/** The burning cells that are left once everything within `r` of a place has been put out. */
+export function doused(t: Terrain, cells: readonly number[], at: { x: number; z: number }, r: number): number[] {
+  return cells.filter(c => Math.hypot((c % t.n) * t.cell - HALF - at.x, Math.floor(c / t.n) * t.cell - HALF - at.z) >= r)
+}
+
+/**
+ * Where a Minelayer that landed here, flying this way, puts its mines: evenly round a ring, the first straight ahead.
+ * A place off the map or inside a building gets none.
+ */
+export function sowSpots(w: World, at: { x: number; z: number }, heading: number): { x: number; z: number }[] {
+  const out: { x: number; z: number }[] = []
+  for (let i = 0; i < SOWN_MINES; i++) {
+    const a = heading + (i * Math.PI * 2) / SOWN_MINES, x = r2(at.x + Math.cos(a) * SOWN_RING), z = r2(at.z + Math.sin(a) * SOWN_RING)
+    if (!inBounds(x, z) || (w.structs ?? []).some(b => inStruct(b, { x, y: b.y, z }))) continue
+    out.push({ x, z })
+  }
+  return out
+}
+
+/** True for a tank standing in a bog: it cannot drive until the bog is gone or something else moves it. */
+export function bogged(w: World, tank: Tank): boolean {
+  return (w.bogs ?? []).some(b => Math.hypot(tank.pos.x - b.x, tank.pos.z - b.z) < b.r)
+}
+
+/**
+ * Slides a tank one unit along (dx,dz), a unit vector, as a Shunt's blast does. It stops where driving would: at the
+ * map's edge, a building or another tank, and also at a bank too steep to be pushed up. Over an edge it keeps the
+ * height it had, so the fall is charged when the tanks are next put back on the ground.
+ */
+function slideTank(w: World, tank: Tank, dx: number, dz: number): boolean {
+  const x = tank.pos.x + dx, z = tank.pos.z + dz
+  if (Math.abs(x) > HALF - 4 || Math.abs(z) > HALF - 4) return false
+  if ((w.structs ?? []).some(b => inStruct(b, { x, y: b.y, z }, 1))) return false
+  for (const o of w.tanks) {
+    if (o === tank || !o.alive) continue
+    const now = Math.hypot(o.pos.x - x, o.pos.z - z)
+    if (now < TANK_RADIUS * 2 && now < Math.hypot(o.pos.x - tank.pos.x, o.pos.z - tank.pos.z)) return false
+  }
+  const ground = heightAt(w.terrain, x, z)
+  if (ground - tank.pos.y > SHOVE_CLIMB) return false
+  tank.pos = { x, y: ground >= tank.pos.y - SHOVE_LEDGE ? ground : tank.pos.y, z }
+  tank.moved = true
+  return true
 }
 
 /** Puts every living tank back on the ground: falls cost health unless a parachute is spent. */
@@ -100,7 +166,7 @@ export function driveTank(w: World, tankId: string, dx: number, dz: number): boo
   if (!tank || !tank.alive || !Number.isFinite(dist) || dist <= 0 || dist > 3) return false
   const tracks = tank.tracks ?? 0
   const cost = dist * FUEL_PER_UNIT * (1 - 0.25 * tracks)
-  if (tank.fuel < cost) return false
+  if (tank.fuel < cost || bogged(w, tank)) return false
   const x = tank.pos.x + dx, z = tank.pos.z + dz
   if (Math.abs(x) > HALF - 4 || Math.abs(z) > HALF - 4) return false
   if ((w.structs ?? []).some(b => inStruct(b, { x, y: b.y, z }, 1))) return false
@@ -113,6 +179,7 @@ export function driveTank(w: World, tankId: string, dx: number, dz: number): boo
   }
   tank.pos = { x, y, z }
   tank.fuel -= cost
+  tank.moved = true
   return true
 }
 
@@ -168,6 +235,8 @@ const FLIGHT: Partial<Record<ShellKind, Partial<Flight>>> = {
   lance: { speed: 2.2, gravity: 0.25, wind: false },
   dropshot: { drop: true },
 }
+/** the shells that come to rest where they land, with no blast */
+const RESTS: ReadonlySet<ShellKind> = new Set(['smoke', 'magnet', 'mire', 'slowfuse', 'minelayer'])
 export const flightOf = (kind: ShellKind): Flight => ({ ...PLAIN, ...FLIGHT[kind] })
 
 /**
@@ -230,7 +299,7 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
   }
   /** And to a building, measured from the blast to its nearest face. */
   const wreck = (s: Shell, at: Vec3, b: Struct): number => {
-    const dist = Math.hypot(Math.max(Math.abs(at.x - b.x) - b.w / 2, 0), Math.max(at.y - (b.y + b.h), b.y - at.y, 0), Math.max(Math.abs(at.z - b.z) - b.d / 2, 0))
+    const dist = structGap(at, b)
     return dist < s.def.blast ? Math.round(s.def.dmg * (1 - dist / s.def.blast)) : 0
   }
   const knock = (b: Struct, amount: number, when: number) => {
@@ -243,6 +312,7 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
   const explode = (s: Shell, at: Vec3, struck?: Tank) => {
     landed = true
     if (s.kind === 'furrow') { trench(s, at, struck); return }
+    if (s.kind === 'sapper' || s.kind === 'patch') { relief(s, at); return }
     const d = s.def
     out.push({ k: 'blast', t, pos: { x: r2(at.x), y: r2(at.y), z: r2(at.z) }, r: d.blast, kind: s.kind })
     if (d.dig > 0) out.push({ k: 'terrain', t, ...crater(w.terrain, at.x, at.z, d.blast, d.dig) })
@@ -258,7 +328,47 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
     if (d.dmg > 0) for (const b of [...(w.structs ?? [])]) knock(b, wreck(s, at, b), t)
     if (s.kind === 'ember') ignite(at)
     if (s.kind === 'napalm') strip(at, s.vel)
-    out.push(...settleTanks(w, t, shooterId))
+    // a fall from wherever a Shunt left a tank comes once it has slid there
+    const slid = s.kind === 'shunt' && shove(s, at)
+    out.push(...settleTanks(w, slid ? r2Time(t + SHOVE_SECS) : t, shooterId))
+  }
+
+  /**
+   * A Shunt's push: every living tank in reach slides straight away from the blast, further the closer it stood. They
+   * go a unit at a time and in turn, so one that is stopped does not hold up the rest. A tank right at the middle has
+   * no way that is "away", and goes the way the shell was flying. True when anything moved.
+   */
+  const shove = (s: Shell, at: Vec3): boolean => {
+    const sp = Math.hypot(s.vel.x, s.vel.z)
+    const movers: { tank: Tank; dx: number; dz: number; left: number; moved: boolean }[] = []
+    for (const tank of w.tanks) {
+      if (!tank.alive) continue
+      const dist = Math.hypot(tank.pos.x - at.x, tank.pos.y + 1 - at.y, tank.pos.z - at.z)
+      const left = dist < s.def.blast ? Math.round(SHUNT_SLIDE * (1 - dist / s.def.blast)) : 0
+      if (left <= 0) continue
+      const dx = tank.pos.x - at.x, dz = tank.pos.z - at.z, flat = Math.hypot(dx, dz)
+      if (flat > 0.01) movers.push({ tank, dx: dx / flat, dz: dz / flat, left, moved: false })
+      else movers.push({ tank, dx: sp > 0.01 ? s.vel.x / sp : 1, dz: sp > 0.01 ? s.vel.z / sp : 0, left, moved: false })
+    }
+    for (let unit = 0; unit < SHUNT_SLIDE; unit++) for (const k of movers) {
+      if (k.left <= 0) continue
+      if (slideTank(w, k.tank, k.dx, k.dz)) { k.left--; k.moved = true } else k.left = 0
+    }
+    for (const k of movers) if (k.moved) out.push({ k: 'shove', t, tank: k.tank.id, to: { ...k.tank.pos } })
+    return movers.some(k => k.moved)
+  }
+
+  /** A Sapper Charge or a Patch Round going off: no blast and no harm. What a Sapper clears is the match's to work out. */
+  const relief = (s: Shell, at: Vec3) => {
+    out.push({ k: 'drop', t, kind: s.kind as DropKind, pos: { x: r2(at.x), y: r2(at.y), z: r2(at.z) }, r: s.def.blast })
+    if (s.kind !== 'patch') return
+    for (const tank of w.tanks) {
+      if (!tank.alive || Math.hypot(tank.pos.x - at.x, tank.pos.y + 1 - at.y, tank.pos.z - at.z) >= s.def.blast) continue
+      const gain = Math.min(PATCH_POINTS, (tank.max ?? (tank.decoy ? DECOY_HP : TANK_HP)) - tank.hp)
+      if (gain <= 0) continue
+      tank.hp += gain
+      out.push({ k: 'mend', t, tank: tank.id, gain, hp: tank.hp })
+    }
   }
 
   /** Fire floods from the impact cell into neighbours that are not uphill. */
@@ -323,10 +433,16 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
     out.push(...settleTanks(w, when, shooterId))
   }
 
-  /** Smoke and magnets do no harm: they stay where they land. */
+  /**
+   * Smoke, magnets and bogs do no harm: they stay where they land. So does a Slow Fuse, until its time comes, and a
+   * Minelayer, which says which way it was flying so that its mines can be set out.
+   */
   const settle = (s: Shell, at: Vec3) => {
     landed = true
-    out.push({ k: 'field', t, kind: s.kind as FieldKind, pos: { x: r2(at.x), y: r2(heightAt(w.terrain, at.x, at.z)), z: r2(at.z) }, r: s.def.blast })
+    const pos = { x: r2(at.x), y: r2(heightAt(w.terrain, at.x, at.z)), z: r2(at.z) }
+    if (s.kind === 'slowfuse') out.push({ k: 'drop', t, kind: s.kind, pos, r: s.def.blast })
+    else if (s.kind === 'minelayer') out.push({ k: 'drop', t, kind: s.kind, pos, r: s.def.blast, heading: r2(Math.atan2(s.vel.z, s.vel.x)) })
+    else out.push({ k: 'field', t, kind: s.kind === 'mire' ? 'bog' : (s.kind as FieldKind), pos, r: s.def.blast })
   }
 
   const tankHit = (s: Shell, radius: number): Tank | null => {
@@ -428,12 +544,12 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
     }
 
     if ((w.structs ?? []).some(b => inStruct(b, s.pos))) {
-      if (s.kind === 'smoke' || s.kind === 'magnet') settle(s, s.pos)
+      if (RESTS.has(s.kind)) settle(s, s.pos)
       else explode(s, s.pos)
       return false
     }
     const direct = tankHit(s, TANK_RADIUS)
-    if (direct && (s.kind === 'smoke' || s.kind === 'magnet')) { settle(s, direct.pos); return false }
+    if (direct && RESTS.has(s.kind)) { settle(s, direct.pos); return false }
     if (direct) {
       explode(s, { x: direct.pos.x, y: direct.pos.y + 1, z: direct.pos.z }, direct)
       return false
@@ -453,7 +569,7 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
         return true
       }
     }
-    if (s.kind === 'smoke' || s.kind === 'magnet') { settle(s, s.pos); return false }
+    if (RESTS.has(s.kind)) { settle(s, s.pos); return false }
     if (s.kind === 'mole') {
       let near: Tank | undefined, best = MOLE_REACH
       for (const k of w.tanks) {

@@ -40,7 +40,7 @@ const TEAM_NUMS = [0, 1] as const
 const REFUSALS = [
   'not allowed', 'match already started', 'room is full', 'that room is a daily challenge', 'not now', 'colour not available', 'no such tank', 'no such side',
   'only the host can do that', 'no such skill', 'cannot kick that seat', 'that is not a map', 'only the host can start', 'the range is for one player',
-  'need at least two players', 'both sides need a tank', 'not your turn', 'bad aim', 'cannot drive there', 'no such gear', 'you have none of those',
+  'need at least two players', 'both sides need a tank', 'not your turn', 'bad aim', 'cannot drive there', 'stuck in a bog', 'no such gear', 'you have none of those',
   'cannot land there', 'too far away, or not open ground', 'there is a mine here already', 'the shop is closed', 'cannot buy that', 'unknown action', 'bad message',
 ] as const
 
@@ -268,6 +268,7 @@ export const en = {
   'shop.group.spread': 'Many small hits',
   'shop.group.fire': 'Fire',
   'shop.group.ground': 'Ground and cover',
+  'shop.group.tools': 'Tools',
   'shop.undo': 'Take back {name} for ${price}',
   'shop.undo.none': 'Nothing to take back',
   'hud.direct': 'Direct hit +${cash}',
@@ -341,6 +342,7 @@ export const en = {
   'hud.fire': 'Fire',
   'hud.fire.key': 'Space bar',
   'hud.fuel': 'Fuel {n}',
+  'hud.bogged': 'Bogged',
   'hud.noFuel': 'No fuel',
   'hud.sound.on': 'Sound on',
   'hud.sound.off': 'Sound off',
@@ -412,6 +414,10 @@ export const en = {
   'game.out': '{name} is out',
   'game.kill': '{by} takes out {name}',
   'game.miss': 'Clean miss',
+  'game.bogged': 'Stuck in a bog: nothing drives out of it',
+  'game.charge': 'A Slow Fuse is lying there. It goes off as its owner\'s next turn begins',
+  'game.sown': 'Mines sown. They arm when the turn ends',
+  'game.sapped': 'Cleared',
   'game.crate.you': 'Crate: you get {what}',
   'game.crate.other': '{name} gets a crate: {what}',
   'crate.shells': '{n} {name} shells',

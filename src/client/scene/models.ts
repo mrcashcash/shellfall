@@ -955,6 +955,7 @@ export const SHELL_COLOR: Record<ShellKind, number> = {
   slug: 0xffc857, heavy: 0xff9a4a, scatter: 0xffe08a, frag: 0xffe08a, burrower: 0xc9a27a, mud: 0xa9855a, skipper: 0x7df0c4,
   ember: 0xff5a2a, roller: 0x9ad0ff, airburst: 0xd9b3ff, lance: 0x9dfff0, quake: 0xb98cff, sunfall: 0xfff1c2, seeker: 0xff6ad5, trident: 0x8fd3ff, napalm: 0xff7a1a, mole: 0x8a6a4a, smoke: 0xd8dde2, magnet: 0xff3355,
   breaker: 0xffb347, piercer: 0xc9a0ff, dropshot: 0x9fd8ff, furrow: 0xd9a441,
+  shunt: 0x7fb8ff, slowfuse: 0xff4a3a, sapper: 0xf2e85a, minelayer: 0xb7c46a, mire: 0x9a7b4f, patch: 0x8dffb0,
 }
 
 let glowTex: THREE.Texture | null = null
@@ -1078,6 +1079,46 @@ export function buildShell(kind: ShellKind): THREE.Object3D {
       b.add(rbox(0.7, 0.9, 0.12, 0.03), 'bright', 0.55, 0, 0)
       b.add(torus(0.37, 0.035, 'x'), 'beacon', -0.2, 0, 0)
       b.add(rod(0.25, 0.2, 0.1, 'x', 12), 'beacon', -0.9, 0, 0)
+      break
+    case 'shunt':
+      // a blunt drum with a wide flat face: made to push, not to cut
+      b.add(rod(0.55, 0.55, 0.9, 'x', 16), 'paint')
+      b.add(rod(0.62, 0.62, 0.12, 'x', 16), 'bright', 0.5, 0, 0)
+      b.add(torus(0.56, 0.04, 'x'), 'beacon', -0.1, 0, 0)
+      fins(-0.6, 0.55)
+      break
+    case 'slowfuse':
+      // a squat charge with a clock face on its side and a lit cap
+      b.add(rod(0.5, 0.5, 1, 'x', 14), 'paint')
+      b.add(rod(0.3, 0.3, 0.08, 'y', 14), 'bright', 0, 0.5, 0)
+      b.add(new THREE.SphereGeometry(0.2, 10, 8), 'beacon', 0.6, 0, 0)
+      for (const x of [-0.4, 0.4]) b.add(torus(0.51, 0.035, 'x'), 'lamp', x, 0, 0)
+      break
+    case 'sapper':
+      // a bundle of three sticks, taped, with a short aerial
+      for (let i = 0; i < 3; i++) b.add(rod(0.2, 0.2, 1.3, 'x', 10), 'paint', 0, Math.cos(i * 2.094) * 0.22, Math.sin(i * 2.094) * 0.22)
+      for (const x of [-0.35, 0.35]) b.add(torus(0.42, 0.04, 'x'), 'beacon', x, 0, 0)
+      b.add(rod(0.02, 0.02, 0.7, 'y', 6), 'bright', 0.3, 0.55, 0)
+      break
+    case 'minelayer':
+      // a canister with three mine plates stacked along it
+      b.add(rod(0.3, 0.3, 1.6, 'x', 12), 'paint')
+      for (const x of [-0.45, 0, 0.45]) b.add(rod(0.52, 0.52, 0.14, 'x', 14), 'steel', x, 0, 0)
+      b.add(new THREE.SphereGeometry(0.14, 8, 6), 'beacon', 0.85, 0, 0)
+      fins(-0.85, 0.5)
+      break
+    case 'mire':
+      // a sagging sack of wet earth, bound round the middle
+      b.add(new THREE.IcosahedronGeometry(0.62, 1).scale(1.3, 0.85, 1), 'canvas')
+      b.add(torus(0.56, 0.05, 'x'), 'beacon')
+      for (let i = 0; i < 4; i++) b.add(new THREE.IcosahedronGeometry(0.2, 0), 'canvas', Math.sin(i * 1.9) * 0.55, -0.35, Math.cos(i * 1.9) * 0.4)
+      break
+    case 'patch':
+      // a round case with a cross on it, where a warhead would be
+      b.add(shellBody(0.4, 1.4), 'bright')
+      b.add(rbox(0.12, 0.5, 0.9, 0.02), 'beacon', 0.1, 0, 0)
+      b.add(rbox(0.12, 0.9, 0.5, 0.02), 'beacon', 0.1, 0, 0)
+      b.add(torus(0.41, 0.03, 'x'), 'lamp', -0.45, 0, 0)
       break
     case 'sunfall':
       b.add(new THREE.IcosahedronGeometry(0.8, 2), 'beacon')

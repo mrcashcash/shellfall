@@ -6,15 +6,20 @@ export type WeaponId =
   | 'slug' | 'heavy' | 'scatter' | 'burrower' | 'mud' | 'skipper'
   | 'ember' | 'roller' | 'airburst' | 'lance' | 'quake' | 'sunfall' | 'seeker' | 'trident' | 'napalm' | 'mole' | 'smoke' | 'magnet'
   | 'breaker' | 'piercer' | 'dropshot' | 'furrow'
+  | 'shunt' | 'slowfuse' | 'sapper' | 'minelayer' | 'mire' | 'patch'
 export type UpgradeId = 'armour' | 'barrel' | 'tracks' | 'loader' | 'ward' | 'mender' | 'sight'
 export type ItemId = 'shield' | 'chute' | 'fuel' | 'repair' | 'teleport' | 'calm' | 'decoy' | 'mine'
 /** gear that is used by hand during a turn */
 export type GearId = 'teleport' | 'calm' | 'decoy' | 'mine'
 export type MapId = 'hills' | 'islands' | 'canyon' | 'plains' | 'peaks'
 /** A buried mine. Only its owner's side is told where it is. */
-export interface Mine { id: number; x: number; z: number; by: string }
+export interface Mine { id: number; x: number; z: number; by: string; /** false for a mine a Minelayer has just sown: it goes off under nobody until its layer's turn is over */ armed?: boolean }
+/** A Slow Fuse lying where it landed, for all to see. It goes off as its owner's next turn begins. */
+export interface Charge { id: number; x: number; z: number; r: number; by: string }
+/** The shells that come to rest without a blast of their own, and say so with a `drop` event. */
+export type DropKind = 'slowfuse' | 'sapper' | 'minelayer' | 'patch'
 export type ShellKind = WeaponId | 'frag'
-export type FieldKind = 'smoke' | 'magnet'
+export type FieldKind = 'smoke' | 'magnet' | 'bog'
 /** A building: a box standing on the ground that stops shells until it is knocked down. */
 export interface Struct { id: number; kind: 'tower' | 'wall'; x: number; z: number; /** height of its base */ y: number; w: number; d: number; h: number; hp: number; max: number }
 export type Weather = 'clear' | 'rain' | 'storm' | 'fog'
@@ -52,6 +57,8 @@ export interface Tank {
   shots?: number
   /** set on a dummy tank: the id of the player who put it there */
   decoy?: string
+  /** it has driven, jumped or been shoved since the round began */
+  moved?: boolean
 }
 
 export interface Player {
@@ -119,5 +126,11 @@ export type SimEvent =
   | { k: 'field'; t: number; kind: FieldKind; pos: Vec3; r: number }
   | { k: 'hit'; t: number; tank: string; dmg: number; hp: number; shield: number; by: string; /** the shell landed on the tank itself */ direct?: boolean; /** it went through a shield that was up, and left it as it was */ pierce?: boolean }
   | { k: 'fall'; t: number; tank: string; to: Vec3; chute: boolean }
+  /** a Shunt slid this tank along the ground to here; any fall from where it ends up comes after */
+  | { k: 'shove'; t: number; tank: string; to: Vec3 }
+  /** a shell that has no blast of its own came to rest: a Slow Fuse lying there, a Sapper Charge or a Patch Round going off, a Minelayer sowing. `heading` is the way a Minelayer was flying */
+  | { k: 'drop'; t: number; kind: DropKind; pos: Vec3; r: number; heading?: number }
+  /** a Patch Round put this much hull back */
+  | { k: 'mend'; t: number; tank: string; gain: number; hp: number }
   | { k: 'death'; t: number; tank: string; by: string }
   | { k: 'miss'; t: number }

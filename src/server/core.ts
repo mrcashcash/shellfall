@@ -10,7 +10,7 @@ import { RULES_VERSION, matchFingerprint, newRecording, packMatchReplay, record,
 import { MAX_PLAYERS, WATER_LEVEL } from '../shared/constants'
 import { queueOf } from '../shared/queue'
 import { warResult, type ClubWarResult } from '../shared/clubs'
-import type { Aim, Field, SimEvent, Struct, Tank } from '../shared/types'
+import type { Aim, Charge, Field, SimEvent, Struct, Tank } from '../shared/types'
 
 /** A room with no human connected for this long deletes itself. */
 export const EMPTY_ROOM_MS = 10 * 60 * 1000
@@ -75,13 +75,13 @@ export interface Transport {
 
 type Shot = Extract<Effect, { e: 'shot' }>
 /** What a replay needs of the match as it stood before a shot. */
-interface Before { tanks: Tank[]; structs: Struct[]; fires: number[][]; fields: Field[]; heights: Float32Array; wind: { x: number; y: number; z: number }; water: number }
+interface Before { tanks: Tank[]; structs: Struct[]; fires: number[][]; fields: Field[]; charges: Charge[]; heights: Float32Array; wind: { x: number; y: number; z: number }; water: number }
 
 function snapshot(m: Match): Before | null {
   const w = m.world
   if (!w || m.phase !== 'playing') return null
   return {
-    tanks: structuredClone(w.tanks), structs: structuredClone(w.structs ?? []), fires: m.fires.map(f => [...f.cells]), fields: structuredClone(m.fields ?? []),
+    tanks: structuredClone(w.tanks), structs: structuredClone(w.structs ?? []), fires: m.fires.map(f => [...f.cells]), fields: structuredClone(m.fields ?? []), charges: structuredClone(m.charges ?? []),
     heights: Float32Array.from(w.terrain.h), wind: { ...w.wind }, water: w.water ?? WATER_LEVEL,
   }
 }
@@ -93,7 +93,7 @@ function snapshot(m: Match): Before | null {
 export function buildReplay(m: Match, before: Before, shot: Shot, now: number): ReplayData {
   const alias = new Map(m.players.map((p, i) => [p.id, `p${i + 1}`]))
   const as = (id: string): string => (id.startsWith('decoy:') ? `decoy:${as(id.slice(6))}` : alias.get(id) ?? id)
-  const events = shot.events.map((e): SimEvent => (e.k === 'hit' || e.k === 'death' ? { ...e, tank: as(e.tank), by: as(e.by) } : e.k === 'fall' ? { ...e, tank: as(e.tank) } : e))
+  const events = shot.events.map((e): SimEvent => (e.k === 'hit' || e.k === 'death' ? { ...e, tank: as(e.tank), by: as(e.by) } : e.k === 'fall' || e.k === 'shove' || e.k === 'mend' ? { ...e, tank: as(e.tank) } : e))
   return {
     v: 1, at: now, round: m.round, rounds: m.config.rounds, teams: !!m.config.teams, map: m.config.map ?? 'hills',
     // the client picks the clear-weather sky from the room code and the round; the code itself stays private
@@ -101,7 +101,7 @@ export function buildReplay(m: Match, before: Before, shot: Shot, now: number): 
     weather: m.weather ?? 'clear', wind: before.wind, water: before.water,
     players: m.players.map(p => ({ id: as(p.id), name: publicName(p.name), color: p.color, body: p.body, bot: p.bot, ...(p.team !== undefined ? { team: p.team } : {}), ...(p.paint ? { paint: p.paint } : {}), ...(p.top ? { top: p.top } : {}), ...(p.gear ? { gear: p.gear } : {}) })),
     tanks: before.tanks.map(t => ({ ...t, id: as(t.id), ...(t.decoy ? { decoy: as(t.decoy) } : {}) })),
-    structs: before.structs, fires: before.fires, fields: before.fields,
+    structs: before.structs, fires: before.fires, fields: before.fields, ...(before.charges.length ? { charges: before.charges.map(c => ({ ...c, by: as(c.by) })) } : {}),
     terrain: Array.from(before.heights, h => Math.round(h * 100) / 100),
     shot: { shooter: as(shot.shooter), aim: shot.aim, events, duration: shot.duration },
   }

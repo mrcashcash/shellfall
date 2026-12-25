@@ -1,5 +1,5 @@
 import { apply, type Action, type Match } from './match'
-import type { Aim, Field, MapId, SimEvent, Struct, Tank, Vec3, Weather } from './types'
+import type { Aim, Charge, Field, MapId, SimEvent, Struct, Tank, Vec3, Weather } from './types'
 
 /** Replay codes: 8 characters, with no letters or digits that are easily mistaken for one another. */
 export const REPLAY_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
@@ -33,6 +33,8 @@ export interface ReplayData {
   structs: Struct[]
   fires: number[][]
   fields: Field[]
+  /** Slow Fuses that lay on the ground; left out when there were none */
+  charges?: Charge[]
   /** heights to 2 decimals, row by row */
   terrain: number[]
   shot: { shooter: string; aim: Aim; events: SimEvent[]; duration: number }
@@ -66,7 +68,7 @@ export function admitReplay(order: readonly string[], code: string, max = MAX_RE
  * ground, the weapons and their numbers, what a bot buys) makes older records play out differently. Raise this with every
  * such change: records made under another number are refused, never played wrongly. tests/matchReplay.test.ts trips when one is missed.
  */
-export const RULES_VERSION = 5
+export const RULES_VERSION = 6
 /** how many whole matches are kept; the oldest goes when a new one would make more */
 export const MAX_MATCH_REPLAYS = 200
 /** one whole match, as JSON text, may be no longer than this */

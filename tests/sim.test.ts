@@ -25,7 +25,7 @@ describe('weapon table', () => {
     expect(WEAPONS.slug.price).toBe(0)
     expect(WEAPONS.heavy).toMatchObject({ price: 500, pack: 3, blast: 12, dmg: 44 })
     expect(WEAPONS.sunfall).toMatchObject({ price: 2500, pack: 1, blast: 32, dmg: 95 })
-    expect(Object.keys(WEAPONS)).toHaveLength(22)
+    expect(Object.keys(WEAPONS)).toHaveLength(28)
     expect(ITEMS.shield.price).toBe(500)
     expect(ITEMS.chute).toMatchObject({ price: 200, pack: 2 })
   })
