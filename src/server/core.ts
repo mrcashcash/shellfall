@@ -280,9 +280,9 @@ export class RoomCore {
    * The host is about to start a match that banks are brought to: the people in it, whose money has to be set aside
    * first. Null for any other message.
    */
-  starting(id: string, raw: unknown): string[] | null {
+  starting(id: string, raw: unknown, clubs = false): string[] | null {
     const m = this.match
-    if (m.phase !== 'lobby' || m.hostId !== id || !bankOn(m.config)) return null
+    if (m.phase !== 'lobby' || m.hostId !== id || !(clubs ? m.config.clubMatch : bankOn(m.config))) return null
     // read exactly as `receive` will read it, so nothing that starts a match can pass here unseen
     const msg = parse(raw)
     if (msg?.t !== 'act' || (msg.action as { a?: unknown } | null)?.a !== 'start') return null

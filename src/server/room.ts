@@ -5,7 +5,7 @@ import { DurableObject } from 'cloudflare:workers'
 import { CASH_CHOICES, SYSTEM, apply, createMatch } from '../shared/match'
 import type { ServerMsg } from '../shared/protocol'
 import { packReplay, randomReplayCode } from '../shared/replay'
-import type { ClubWar } from '../shared/clubs'
+import { warSide, type ClubWar } from '../shared/clubs'
 import type { Admit } from './accountBook'
 import { RoomCore, type Saved } from './core'
 import type { Env } from './index'
@@ -273,6 +273,15 @@ export class Room extends DurableObject<Env> {
     const id = this.idOf(ws)
     if (id) {
       const sat = core.match.players.some(q => q.id === id)
+      // A club match is about to start: the books say once more which club each player is in, since someone may have left
+      // theirs after sitting down. Whoever is no longer of their side is put out; if the books do not answer, nothing starts
+      const war = core.match.config.clubMatch, sides = war ? core.starting(id, raw, true) : null
+      if (war && sides) {
+        const ranks = await this.env.RECORDS.get(this.env.RECORDS.idFromName('main')).fetch(`https://records/ranks?ids=${sides.join(',')}`)
+          .then(async r => ((await r.json()) as { ranks: Record<string, { club?: string } | undefined> }).ranks).catch(() => null)
+        if (!ranks) { try { ws.send(JSON.stringify({ t: 'error', why: 'the clubs could not be asked, try again' } satisfies ServerMsg)) } catch { /* socket is closing */ } return }
+        for (const p of sides) if (warSide(war, ranks[p]?.club) !== core.match.players.find(q => q.id === p)?.team) await this.putOut(p, 'removed')
+      }
       // Before a match that banks are brought to, the accounts say what each player has free and set it aside: what was
       // heard when they joined may since have gone into another room. It is also the moment anyone banned meanwhile is put out.
       const people = core.starting(id, raw)
