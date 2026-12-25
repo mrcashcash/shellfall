@@ -272,6 +272,26 @@ export class Puffs {
     }
   }
 
+  /**
+   * A push of air from a point: every puff within `r` of it is sent outward along the ground, about `far` from where
+   * it was, and thins away in well under a second. Something very large has just come down there.
+   */
+  gust(x: number, z: number, r: number, far: number): void {
+    const d = this.d, W = Puffs.W
+    for (let i = 0; i < this.max; i++) {
+      const o = i * W
+      if (d[o + 9] <= 0 || d[o + 8] < 0) continue
+      let dx = d[o] - x, dz = d[o + 2] - z
+      const m = Math.hypot(dx, dz)
+      if (m > r) continue
+      if (m < 0.3) { const a = Math.random() * 6.283; dx = Math.cos(a); dz = Math.sin(a) } else { dx /= m; dz /= m }
+      // a puff slows by its own drag, so one that drags more is thrown harder to get as far
+      const v = far * (0.7 + Math.random() * 0.6) * Math.max(0.6, d[o + 18])
+      d[o + 3] += dx * v; d[o + 5] += dz * v; d[o + 4] = Math.min(d[o + 4], 1)
+      d[o + 9] = Math.min(d[o + 9], d[o + 8] + 0.35 + Math.random() * 0.4)
+    }
+  }
+
   reset(): void {
     this.d.fill(0)
     this.free = Array.from({ length: this.max }, (_, i) => this.max - 1 - i)

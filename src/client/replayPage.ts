@@ -154,7 +154,7 @@ export async function startReplay(game: Game, ui: HTMLElement, code: string): Pr
     // a moment to take in the ground before the gun goes off
     await new Promise(done => setTimeout(done, 1400))
     if (mine !== run) return
-    try { await game.handle({ e: 'shot', shooter: data.shot.shooter, aim: data.shot.aim, events: data.shot.events, duration: data.shot.duration, final: true }) } catch (err) { console.error(err) }
+    try { await game.handle({ e: 'shot', shooter: data.shot.shooter, aim: data.shot.aim, events: data.shot.events, duration: data.shot.duration, final: true, ...(data.shot.finish ? { finish: data.shot.finish } : {}) }) } catch (err) { console.error(err) }
     if (mine === run) again.disabled = false
   }
   again.addEventListener('click', () => void play())

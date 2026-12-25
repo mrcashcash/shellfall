@@ -8,6 +8,7 @@ import { DECOY_RANGE, DRIVE_STEP, ELEV_MAX, ELEV_MIN, FLARE_RANGE, FOG_SIGHT, GR
 import { placeProblem } from '../shared/placing'
 import { directPaid } from '../shared/hudBits'
 import { PALETTE, PLACED, funOn, type Effect } from '../shared/match'
+import type { Finish } from '../shared/finish'
 import { makeRng } from '../shared/rng'
 import { SHOVE_SECS, aimDir, doused, driveCost, flightOf, fly, muzzle } from '../shared/sim'
 import { applyPatch, flatten, generateTerrain, heightAt, type Patch } from '../shared/terrain'
@@ -22,6 +23,7 @@ import { KILLCAM_TAIL, planKillCam, type KillCamPlan } from './killcam'
 import type { Link } from './net'
 import { createCameraRig } from './scene/camera'
 import { createEffects } from './scene/effects'
+import { createFinishers } from './scene/finishers'
 import { BODY_NAMES, buildShell, buildTank, SHELL_COLOR, type TankModel } from './scene/models'
 import { printHeading } from './scene/wear'
 import { createScenery } from './scene/scenery'
@@ -115,6 +117,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   attachTouchAim(canvas, { camera: stage.camera, canAct: () => game.canAct() && !game.picking, tank: () => store.myTank()?.pos ?? null, aim: () => game.aim, setAim: c => game.setAim(c) })
   const rig = createCameraRig(stage.camera, canvas, ground)
   const fx = createEffects(stage, ground)
+  const finishers = createFinishers({ scene: stage.scene, camera: stage.camera, ground, fx, rig, audio })
   const ribbons = createRibbons(stage.scene, stage.low), ghost = createGhost(stage.scene), lens = createLens(stage.scene, stage.camera)
   const calm = matchMedia('(prefers-reduced-motion: reduce)')
   /** the ground, or the top of a building where one stands */
@@ -156,11 +159,28 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   stage.scene.add(tracer)
   const units = new Map<string, Unit>()
   // what a tank may know of its surroundings: the ground it stands on, the wind, and whether it is dark
-  const tankWorld = { ground, low: stage.low, night: () => stage.night(), dim: () => stage.night() || stage.sunDir.y < 0.12, wind: () => store.view?.wind ?? { x: 2, z: 1 } }
+  const tankWorld = { ground, sea: () => seaShown, low: stage.low, night: () => stage.night(), dim: () => stage.night() || stage.sunDir.y < 0.12, wind: () => store.view?.wind ?? { x: 2, z: 1 } }
   /** where the last shell went off, so a tank that is hit is knocked away from it */
   let lastBlast = { x: 0, y: 0, z: 0 }
   let link: Link | null = null
   let play: Playback | null = null
+  /** the finisher the shot now playing will end with, if it earned one: its tank is wrecked whole, and the toast names it */
+  let pending: Finish | null = null
+  /** a finisher being watched: the seconds it has left, and what to call when it is over */
+  let gag: { left: number; done: () => void } | null = null
+  /** the tank a finisher is coming for or playing on: its wreck does not smoke until that is over */
+  let quiet: string | null = null
+  /** wrecks The Hand has flattened this round. Pictures only: the server knows nothing of it, so it lasts as long as this ground does */
+  const flatIds = new Set<string>()
+  function squash(id: string): void {
+    flatIds.add(id)
+    const u = units.get(id)
+    if (u?.wreck) u.model.setFlat(true)
+  }
+  /** What a finisher leaves behind when it is not shown, or is cut short. */
+  function endState(f: Finish): void {
+    if (f.kind === 'hand') squash(f.tank)
+  }
   let liveFires: number[][] = []
 
   // smoke clouds and magnets left on the ground by shells
@@ -508,6 +528,8 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         trees.clearAround(0, 0, 500)
         seat([])
         fx.clear()
+        finishers.clear()
+        flatIds.clear()
         stage.setMood(0); audio.mood(0)
         stage.setWater(WATER_Y)
         rig.spin = 0
@@ -518,8 +540,8 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     groundAt: (x, y) => { const p = groundUnder(x, y); return p ? { x: p.x, z: p.z } : null },
     patch: p => { land.sync(p); stage.shoreline(land.group) },
     yaw: () => rig.bearing(),
-    busy: () => !!play,
-    canAct: () => store.myTurn() && !fired && !play,
+    busy: () => !!play || !!gag,
+    canAct: () => store.myTurn() && !fired && !play && !gag,
     setAim(change) {
       if (!game.canAct()) return
       endSweep()
@@ -565,6 +587,9 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     },
     setRate(r) { rate = Number.isFinite(r) ? Math.max(0, Math.min(8, r)) : 1 },
     skip() {
+      // a finisher goes straight to how it would have ended, and takes its hand with it
+      finishers.finish()
+      if (gag) { skipped = true; endGag() }
       const p = play
       if (!p) return
       settle(p.events.slice(p.idx))
@@ -581,7 +606,11 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       if (!v) return
       // a Spotting Round stops the clock while it flies, and the turn it comes back to is the one it left
       if (e.e === 'shot' && e.spot) { store.hold(); spotBack = `${v.round}:${e.shooter}` }
-      if (instant && (e.e === 'shot' || e.e === 'burn')) return settle(e.events)
+      if (instant && (e.e === 'shot' || e.e === 'burn')) {
+        // nothing is shown, but what a finisher would have left is: the state that follows brings the wreck
+        if (e.e === 'shot' && e.finish) endState(e.finish)
+        return settle(e.events)
+      }
       if (e.e === 'aim') {
         const t = v.tanks.find(k => k.id === e.id)
         if (!t || e.id === store.you) return
@@ -631,7 +660,13 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         skipped = false
         const standing = v.tanks.filter(k => k.alive).map(k => ({ id: k.id, x: k.pos.x, z: k.pos.z, hidden: k.id !== store.you && (inSmoke(k.pos.x, k.pos.z) || lostInFog(k.pos.x, k.pos.z)) }))
         const plan = planShot({ events: e.events, shooter: e.shooter, tanks: standing, auto: shotCam.on(), calm: calm.matches, fog: v.weather === 'fog', final: !!e.final, nth: shotsSeen++ })
+        pending = e.finish ?? null
+        quiet = e.finish?.tank ?? null
         await run(e.events, e.pickups, !!e.final, plan)
+        pending = null
+        // the finisher belongs to this first showing only: the second showings below stop at the knock-out, as they always have
+        if (e.finish) await showFinish(e.finish)
+        quiet = null
         // by now the server may be a turn ahead; whatever it sent waits its turn behind this, so the match itself is untouched
         const cam = planKillCam({ effect: e, you: store.you, phase: store.view?.phase, tanks: store.view?.tanks ?? [], skipped, hidden: document.hidden, reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches })
         // one second showing at most: the player it knocked out gets the kill cam in place of the round's replay
@@ -639,6 +674,36 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         else if (e.final && !skipped && !document.hidden) await replay(e.events)
       }
     },
+  }
+
+  /**
+   * Plays the finisher a shot earned on the wreck it left, and waits for it. Where the wreck cannot be seen, the
+   * shot was skipped or nothing is being drawn, only its end state is applied.
+   */
+  function showFinish(f: Finish): Promise<void> {
+    const u = units.get(f.tank), p = u?.model.group.position
+    const seen = !!u && !!p && !!u.wreck && u.model.group.visible && (f.tank === store.you || !(inSmoke(p.x, p.z) || lostInFog(p.x, p.z)))
+    if (!u || !p || !seen || skipped || document.hidden) { endState(f); return Promise.resolve() }
+    if (!calm.matches) {
+      rig.follow(null)
+      // from well above: a wreck often lies in the crater that finished it, and the hand goes down there after it
+      rig.target(p.x, p.y + 2, p.z)
+      rig.frame(36, 0.92)
+    }
+    const secs = finishers.play(f.kind, { wreck: u.model.group, flat: () => squash(f.tank) }, { calm: calm.matches, low: stage.low })
+    if (secs <= 0) return Promise.resolve()
+    // marked on the page like the round's replay and the kill cam are, for the time it is on
+    document.body.classList.add('finisher')
+    return new Promise(done => { gag = { left: secs, done }; store.emit() })
+  }
+  /** The finisher being watched is over, or is cut short: it is left as it would have ended, and the shot goes on. */
+  function endGag(): void {
+    const g = gag
+    if (!g) return
+    gag = null
+    document.body.classList.remove('finisher')
+    finishers.finish()
+    g.done()
   }
 
   /** Applies what events did to the ground without showing them; the state that follows corrects the rest. */
@@ -776,6 +841,8 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     for (const t of store.view?.tanks ?? []) {
       const u = units.get(t.id)
       if (u && !t.alive && !t.decoy && !u.wreck) { u.model.setWreck(true); u.wreck = true }
+      // and one the hand had flattened is flat again
+      if (u?.wreck && flatIds.has(t.id)) u.model.setFlat(true)
     }
   }
   let skipped = false
@@ -968,15 +1035,16 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         break
       }
       case 'death': {
-        const t = tankOf(e.tank), u = units.get(e.tank)
+        const t = tankOf(e.tank), u = units.get(e.tank), fin = pending?.tank === e.tank ? pending : null
         if (t) t.alive = false
         if (u) {
           const p = u.model.group.position
-          fx.debris({ x: p.x, y: p.y, z: p.z }, u.model.color)
-          fx.blast({ x: p.x, y: p.y + 1, z: p.z }, 9, 'heavy')
-          // a real tank leaves a burning wreck; a decoy just goes
+          // one with a finisher coming goes up less: it stays in one piece, and is not lost in its own smoke before the finisher arrives
+          if (!fin) fx.debris({ x: p.x, y: p.y, z: p.z }, u.model.color)
+          fx.blast({ x: p.x, y: p.y + 1, z: p.z }, fin ? 5 : 9, 'heavy')
+          // a real tank leaves a burning wreck; a decoy just goes. One with a finisher coming keeps its turret on for it
           if (t?.decoy) u.model.group.visible = false
-          else { u.model.setWreck(true, true); u.wreck = true }
+          else { u.model.setWreck(true, !fin, !!fin); u.wreck = true }
           if (!play?.replay && !t?.decoy) holdLeft = Math.max(holdLeft, beatFor({ kill: true, direct: false, dmg: 0, last: !!play?.final }, calm.matches).hold)
           if (play?.final) {
             slowLeft = 1.9
@@ -988,7 +1056,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         if (t?.decoy) game.toast(say('game.decoy'))
         audio.blast(14, u ? heardFrom(u.model.group.position.x, u.model.group.position.y, u.model.group.position.z) : 0)
         const dead = store.player(e.tank), by = store.player(e.by)
-        if (dead) game.toast(e.by === e.tank || !by ? say('game.out', { name: nm(dead.name) }) : say('game.kill', { by: nm(by.name), name: nm(dead.name) }))
+        if (dead) game.toast(e.by === e.tank || !by ? say('game.out', { name: nm(dead.name) }) : say(fin ? `game.finish.${fin.kind}` : 'game.kill', { by: nm(by.name), name: nm(dead.name) }))
         store.emit()
         break
       }
@@ -1114,6 +1182,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         g.visible = s.alive || s.wreck
         u.model.setWreck(s.wreck)
         u.wreck = s.wreck
+        u.model.setFlat(s.wreck && flatIds.has(s.id))
         u.model.setShield(s.alive && s.shield > 0)
         u.model.setDamage(1 - s.hp / 100)
       }
@@ -1149,6 +1218,9 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         trees.populate(terrain, land.shore())
         for (const t of v.tanks) trees.clearAround(t.pos.x, t.pos.z, 15)
         fx.clear()
+        // new ground: every tank stands at its full height again
+        finishers.clear()
+        flatIds.clear()
         liveFires = []
         ghost.keep(null)
         ribbons.clear()
@@ -1277,6 +1349,8 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         trees.populate(demo)
         trees.clearAround(0, 0, 30)
         fx.clear()
+        finishers.clear()
+        flatIds.clear()
         fx.setFires([], null)
         fx.setWind({ x: 0, y: 0, z: 0 })
         turnKey = ''
@@ -1337,6 +1411,9 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     if (play) play.real += real
     ribbons.update(dt, store.view?.wind ?? { x: 0, z: 0 })
     stepPlayback(dt)
+    // a finisher runs at the pace the match is being watched at, and never in slow motion
+    finishers.update(real * rate)
+    if (gag && (gag.left -= real * rate) <= 0) endGag()
     const shell = play?.flying[0]?.obj
     tracer.intensity = shell ? (stage.night() ? 420 : 90) : 0
     if (shell) { tracer.position.copy(shell.position); tracer.color.set(SHELL_COLOR[play!.flying[0].ev.kind]) }
@@ -1364,7 +1441,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       const fume = u.model.exhaust(dt)
       if (fume) fx.exhaust(fume.x, fume.y, fume.z, fume.hard)
       const puff = u.model.smoke(dt)
-      if (puff) fx.smoulder(puff.x, puff.y, puff.z, puff.flame)
+      if (puff && id !== quiet) fx.smoulder(puff.x, puff.y, puff.z, puff.flame)
       if (u.slide) {
         // shoved by a Shunt: quick at first and slowing, on the ground all the way unless the ground falls from under it
         const sl = u.slide

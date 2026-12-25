@@ -8,6 +8,7 @@
  *   fire, music) ────────────────────────────────┘
  */
 
+import type { Cue } from './finisher'
 import { crateCue, type Crates, CUES, TRACKS, boltCue, cupCue, prizeCue, trackForMood, type CueId, type CupState, type Note, type PrizeState, type TrackId } from './soundPlan'
 
 // ───────────────────────────────────────── settings ─────────────────────────────────────────
@@ -703,6 +704,47 @@ export const audio = {
       if (!v) return
       osc(v, 'triangle', 300, 90, 0, 0.4, 0.22, 0.006)
       hiss(v, 'lowpass', 900, 150, 0.3, 0.18, 0.25, 0.7, 0.01) // landing
+    })
+  },
+
+  /**
+   * One beat of a finisher, heard from `dist` away. Each is short and starts when its beat does, so a finisher that
+   * is cut short has nothing still waiting to sound. Beats with no sound of their own are silent.
+   */
+  cue(name: Cue, dist = 0): void {
+    safe(() => {
+      if (name === 'shadow') {
+        // something very large is on its way: a low swell of air
+        const v = voice(NORMAL, 0.8, dist, 0.2)
+        if (!v) return
+        hiss(v, 'lowpass', 140, 420, 0, 0.75, 0.3, 0.8, 0.5)
+        osc(v, 'sine', 70, 48, 0.1, 0.6, 0.18, 0.3)
+      } else if (name === 'hand') {
+        // the falling whistle: it drops a long way in pitch in the third of a second it has
+        const v = voice(HIGH, 0.45, dist, 0.1)
+        if (!v) return
+        osc(v, 'sine', 1900, 420, 0, 0.36, 0.2, 0.05)
+        osc(v, 'triangle', 2850, 640, 0, 0.36, 0.05, 0.05)
+        hiss(v, 'bandpass', 2600, 700, 0, 0.36, 0.32, 5, 0.12)
+      } else if (name === 'slam') {
+        // the thud, with the wreck giving way under it
+        const v = voice(HIGH, 1.1, dist, 0.3)
+        if (!v) return
+        osc(v, 'sine', 120, 30, 0, 0.5, 1, 0.002)
+        osc(v, 'triangle', 62, 24, 0, 0.8, 0.6, 0.004, v.wet)
+        hiss(v, 'lowpass', 1400, 90, 0, 0.45, 0.8, 0.7, 0.002)
+        hiss(v, 'bandpass', 2300, 500, 0.01, 0.14, 0.45, 1.4, 0.002) // plate folding
+        osc(v, 'triangle', 233, 140, 0.03, 0.2, 0.22, 0.002)
+        osc(v, 'sine', 371, 250, 0.03, 0.16, 0.14, 0.002)
+      } else if (name === 'lift') {
+        // the hand comes away from what it flattened with a small squeak
+        const v = voice(NORMAL, 0.5, dist, 0.08)
+        if (!v) return
+        osc(v, 'sine', 780, 1650, 0, 0.11, 0.16, 0.01)
+        osc(v, 'triangle', 1560, 3300, 0, 0.11, 0.04, 0.01)
+        osc(v, 'sine', 1250, 2100, 0.16, 0.07, 0.1, 0.008)
+        hiss(v, 'lowpass', 500, 160, 0.05, 0.4, 0.12, 0.7, 0.15)
+      }
     })
   },
 

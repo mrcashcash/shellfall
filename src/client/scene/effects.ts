@@ -40,6 +40,8 @@ export interface Effects {
   bubble(anchor: THREE.Object3D, text: string): void
   setFires(cells: number[][], t: Terrain | null): void
   setWind(w: Vec3): void
+  /** a push of air from a point: smoke and dust within `r` of it are blown outward and thin away. Pictures only */
+  gust(pos: Vec3, r: number): void
   shakeFrom(pos: Vec3, r: number, camera: THREE.Camera): number
   update(dt: number): void
   clear(): void
@@ -306,6 +308,7 @@ export function createEffects(stage: Stage, ground: (x: number, z: number) => nu
       marks.fires(fires)
     },
     setWind(w) { wind = w; puffs.wind.x = w.x * 1.6; puffs.wind.z = w.z * 1.6; embers.wind.x = w.x * 1.2; embers.wind.z = w.z * 1.2 },
+    gust(pos, r) { puffs.gust(pos.x, pos.z, r, r * 0.9) },
     shakeFrom(pos, r, camera) {
       if (still.matches) return 0
       const d = camera.position.distanceTo(new THREE.Vector3(pos.x, pos.y, pos.z))

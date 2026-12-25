@@ -15,6 +15,8 @@ const SCALE = 1.35
 /** What a tank may know of the world around it. All of it is optional: without it the tank stands on a flat floor by day. */
 export interface TankWorld {
   ground?: (x: number, z: number) => number
+  /** height of the sea: a flattened wreck floats on it where its crater has filled */
+  sea?: () => number
   /** phones: plain paint, no beams, fewer sparks */
   low?: boolean
   /** lamps on */
@@ -48,8 +50,10 @@ export interface TankModel {
   hit(from: { x: number; y: number; z: number }, dmg: number, shielded: boolean): void
   /** 0 = fresh, 1 = nearly destroyed; scorches the paint, then smokes, then sparks and lists */
   setDamage(level: number): void
-  /** burnt out: blackened, slumped, no label. `blown` throws the turret off now; without it, it already lies there */
-  setWreck(on: boolean, blown?: boolean): void
+  /** burnt out: blackened, slumped, no label. `blown` throws the turret off now; without it, it already lies there. `whole` leaves the turret on the hull, for a wreck that something is about to land on */
+  setWreck(on: boolean, blown?: boolean, whole?: boolean): void
+  /** squashed nearly flat, and a little wider, by something heavy: a wreck stays so until the tank stands again. A turret that lay beside it is back on top, as flat as the rest */
+  setFlat(on: boolean): void
   /** where the engine is breathing out just now, or null; call it once a frame. `hard` while it is driving */
   exhaust(dt: number): { x: number; y: number; z: number; hard: boolean } | null
   /** a place that is smoking just now, or null; call it once a frame */
@@ -612,7 +616,7 @@ export function buildTank(body: number, color: number, paintScheme = 0, world: T
   shift.add(label.sprite)
 
   const seed = (color % 97) / 10
-  let wreck = false, hidden = false, active = false, shieldOn = false, damage = 0
+  let wreck = false, flat = false, hidden = false, active = false, shieldOn = false, damage = 0
   // aim: what is asked for, and where the turret has got to
   let wantHead = 0, wantElev = 45, head = 0, elev = 45, aimed = false
   // the hull's own direction, which follows the way it drives
@@ -697,9 +701,11 @@ export function buildTank(body: number, color: number, paintScheme = 0, world: T
       dials.uWear.value = Math.max(dials.uWear.value, (scheme === 5 ? 0.1 : 0.45) + damage * 0.5)
       if (low) paint.color.setScalar(1).lerp(b3Color, damage * 0.7)
     },
-    setWreck(on, blown = false) {
+    setWreck(on, blown = false, whole = false) {
       if (on === wreck) return
       wreck = on
+      // a tank that stands again stands at its full height
+      if (!on) model.setFlat(false)
       label.sprite.visible = !on && !hidden
       shield.visible = false
       shieldOn = false
@@ -712,13 +718,19 @@ export function buildTank(body: number, color: number, paintScheme = 0, world: T
         dials.uHeat.value = blown ? 1 : 0.2
         paint.color.setHex(low ? 0x1c1714 : 0xb8aea6); duct.color.copy(paint.color)
         wreckAge = blown ? 0 : 99
-        toss = blown ? 0 : 99
         pivot.rotation.z = -0.1
-        turret.rotation.set(0, 0, 0)
-        turret.position.set(0, -MID, 0)
-        loose.add(turret)
-        shift.add(loose)
-        placeLoose()
+        if (whole) {
+          // the turret stays where it is, and nothing is thrown
+          toss = -1
+          pit.visible = false
+        } else {
+          toss = blown ? 0 : 99
+          turret.rotation.set(0, 0, 0)
+          turret.position.set(0, -MID, 0)
+          loose.add(turret)
+          shift.add(loose)
+          placeLoose()
+        }
         // hatches and springs: whatever is left of the ammunition goes up through the hole
         if (blown) sparks.emit(b3.set(0, 2.6, 0), UP, 56, 13)
       } else {
@@ -731,6 +743,19 @@ export function buildTank(body: number, color: number, paintScheme = 0, world: T
         rx = rz = vrx = vrz = 0
         damage = 0
       }
+    },
+    setFlat(on) {
+      if (on === flat) return
+      flat = on
+      if (on && turret.parent === loose) {
+        // whatever flattened the hull flattened the turret with it
+        toss = -1
+        turret.position.set(0, 0, 0)
+        rock.add(turret)
+        shift.remove(loose)
+        pit.visible = false
+      }
+      frame.scale.set(SCALE * (on ? FLAT_WIDE : 1), SCALE * (on ? FLAT_HIGH : 1), SCALE * (on ? FLAT_WIDE : 1))
     },
     setGhost(amount) {
       if (amount > 0.01 && !ghosts.length) {
@@ -807,15 +832,18 @@ export function buildTank(body: number, color: number, paintScheme = 0, world: T
       const FAN = 4.3, low2 = which === 2 && !aloft, fan = low2 ? rise(-c * FAN, -s * FAN) : 0
       if (low2) along = Math.min(along, THREE.MathUtils.clamp((f - fan) / (L + FAN), -0.75, 0.75))
       a3.set(-c * along + s * across, 1, -s * along - c * across).normalize()
-      const list = live && damageStage(damage) === 3 ? 0.085 : wreck ? 0.11 : 0
+      const list = live && damageStage(damage) === 3 ? 0.085 : wreck && !flat ? 0.11 : 0
       goal.setFromUnitVectors(UP, a3).multiply(q.setFromAxisAngle(UP, -nose)).multiply(q.setFromAxisAngle(b3.set(1, 0, 0), list))
-      if (wreck) goal.multiply(q.setFromAxisAngle(b3.set(0, 0, 1), 0.06))
+      if (wreck && !flat) goal.multiply(q.setFromAxisAngle(b3.set(0, 0, 1), 0.06))
       if (groundAge > 8) tilt.copy(goal); else tilt.slerp(goal, 1 - Math.exp(-dt * 9))
       frame.quaternion.copy(tilt)
       const sit = aloft ? 0 : THREE.MathUtils.clamp((f + b + r + l) / 4 - mid, -0.5, 0.5)
       // and rides a little higher where even that leaves the fans in the bank (their underside is 0.63 above the hull's foot)
       const clear = low2 && !wreck ? THREE.MathUtils.clamp(fan + 0.1 - (sit - along * FAN + 0.63), 0, 0.9) : 0
-      const y = sit + clear - (wreck ? (kind === 3 ? 0.85 : kind === 2 ? 0.45 : 0.22) : 0)
+      // a wreck sinks onto its belly; a flattened one has next to no height left to sink by, or it would go under the grass
+      const sink = wreck ? (kind === 3 ? 0.85 : kind === 2 ? 0.45 : 0.22) * (flat ? FLAT_HIGH : 1) : 0
+      let y = sit + clear - sink
+      if (flat && world.sea) y = Math.max(y, world.sea() + 0.15 - group.position.y)
       frame.position.y += (y - frame.position.y) * (groundAge > 8 ? 1 : 1 - Math.exp(-dt * 9))
 
       // ---- springs: recoil, knocks, engine
@@ -959,6 +987,8 @@ export function buildTank(body: number, color: number, paintScheme = 0, world: T
   return model
 }
 const b3Color = new THREE.Color(0x1c1814)
+/** what is left of a flattened wreck's height, and how much wider it has spread */
+const FLAT_HIGH = 0.12, FLAT_WIDE = 1.12
 
 export const SHELL_COLOR: Record<ShellKind, number> = {
   slug: 0xffc857, heavy: 0xff9a4a, scatter: 0xffe08a, frag: 0xffe08a, burrower: 0xc9a27a, mud: 0xa9855a, skipper: 0x7df0c4,

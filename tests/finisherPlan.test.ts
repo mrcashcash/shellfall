@@ -81,3 +81,20 @@ describe('finisher timelines', () => {
     expect(finisherPlan('hand', full).length).toBe(5)
   })
 })
+
+describe('the toast for a finisher', () => {
+  it('has a line for every finisher that names who did it and to whom', async () => {
+    const { en } = await import('../src/client/lang/en')
+    const { format } = await import('../src/client/i18n')
+    const words = en as Record<string, string>
+    for (const k of FINISHERS) {
+      const line = words[`game.finish.${k}`]
+      expect(line, k).toBeTruthy()
+      const said = format(line, { by: 'Ana', name: 'Ben' })
+      expect(said, k).toContain('Ana')
+      expect(said, k).toContain('Ben')
+      expect(said, k).not.toMatch(/[{}]/)
+    }
+    expect(format(words['game.finish.hand'], { by: 'Ana', name: 'Ben' })).toBe('Ana flattened Ben')
+  })
+})
