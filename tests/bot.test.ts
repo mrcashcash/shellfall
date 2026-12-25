@@ -110,12 +110,15 @@ describe('bots', () => {
     expect(seen.has('smoke')).toBe(true)
     expect(seen.has('magnet')).toBe(true)
   })
-  it('buys a quake and every kind of upgrade somewhere along a long match', () => {
+  it('buys a quake and every kind of upgrade but the mine detector somewhere along a long match', () => {
     const { m, bot } = duel()
     m.config.mode = 'hill'
     const seen = new Set<string>()
     for (let round = 1; round <= 14; round++) { m.round = round; bot.money = 9000; bot.upgrades = {}; for (const id of botShop(m, bot.id)) seen.add(id) }
-    for (const id of ['quake', 'mud', ...UPGRADE_IDS]) expect(seen.has(id), id).toBe(true)
+    for (const id of ['quake', 'mud', ...UPGRADE_IDS.filter(k => k !== 'detector')]) expect(seen.has(id), id).toBe(true)
+    // a bot is told nothing of mines it did not lay, and ranges in by its own shots
+    expect(seen.has('detector')).toBe(false)
+    expect(seen.has('spotting')).toBe(false)
   })
   it('does not always fire its dearest shell at a healthy target', () => {
     const { m, bot } = duel()

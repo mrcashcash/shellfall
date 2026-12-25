@@ -4,7 +4,7 @@ import {
 import type { Rng } from './rng'
 import { crater, heightAt, inBounds, mound, normalAt } from './terrain'
 import type { Aim, DropKind, FieldKind, ShellKind, Struct, SimEvent, Tank, Terrain, Vec3 } from './types'
-import { DIRECT_DAMAGE, FIRE_CELLS, FIRE_DAMAGE, FURROW_CUTS, PATCH_POINTS, SHUNT_SLIDE, SOWN_MINES, SOWN_RING, WEAPONS, type WeaponDef } from './weapons'
+import { DIRECT_DAMAGE, FIRE_CELLS, FIRE_DAMAGE, FURROW_CUTS, PATCH_POINTS, SHUNT_SLIDE, SOWN_MINES, SOWN_RING, UPGRADES, WEAPONS, type WeaponDef } from './weapons'
 
 export interface World { /** which side each player is on, in a team match */ sides?: Record<string, number>; /** how much of a blast a team-mate takes: 1 unless the rules say less */ friendly?: number; terrain: Terrain; tanks: Tank[]; wind: Vec3; /** height of the sea, once it has started to rise */ water?: number; /** pull on shells, when the host has changed it */ gravity?: number; /** magnets in the ground, which pull at shells */ magnets?: { x: number; y: number; z: number }[]; /** rain: slopes are harder to climb */ wet?: boolean; structs?: Struct[]; /** bogs on the ground: nothing drives while it stands in one */ bogs?: { x: number; z: number; r: number }[] }
 
@@ -57,6 +57,9 @@ function damage(tank: Tank, amount: number, by: string, t: number, out: SimEvent
     out.push({ k: 'death', t, tank: tank.id, by })
   }
 }
+
+/** What fire does to this tank, wherever fire hurts: less for each level of heat lining, and never less than nothing. */
+export const fireDamage = (tank: Tank): number => Math.max(0, FIRE_DAMAGE - UPGRADES.lining.step * (tank.lining ?? 0))
 
 /** Damages one tank outside a shot (fire at the start of a turn) and returns the events. */
 export function hurt(tank: Tank, amount: number, by: string, t: number): SimEvent[] {
@@ -404,7 +407,7 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
       }
     }
     out.push({ k: 'fire', t, cells, dur: 2 })
-    for (const tank of w.tanks) if (tank.alive && seen.has(cellOf(tr, tank.pos.x, tank.pos.z))) damage(tank, FIRE_DAMAGE, shooterId, t, out)
+    for (const tank of w.tanks) if (tank.alive && seen.has(cellOf(tr, tank.pos.x, tank.pos.z))) damage(tank, fireDamage(tank), shooterId, t, out)
   }
 
   /** A line of fire along the way the shell was going, starting just behind where it hit. */
@@ -416,7 +419,7 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
       if (inBounds(x, z)) seen.add(cellOf(tr, x, z))
     }
     out.push({ k: 'fire', t, cells: [...seen], dur: 2 })
-    for (const tank of w.tanks) if (tank.alive && seen.has(cellOf(tr, tank.pos.x, tank.pos.z))) damage(tank, FIRE_DAMAGE, shooterId, t, out)
+    for (const tank of w.tanks) if (tank.alive && seen.has(cellOf(tr, tank.pos.x, tank.pos.z))) damage(tank, fireDamage(tank), shooterId, t, out)
   }
 
   /**
@@ -629,6 +632,41 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
 }
 
 const r2Time = (t: number) => Math.round(t * 1e6) / 1e6
+
+/**
+ * A Spotting Round: one harmless shell on this aim, flying as the chosen shell does until the first thing it meets (the
+ * ground, a building or a tank), where it does nothing at all. A shell that would split, bounce, roll or steer is shown
+ * only as far as that first touch. Changes nothing in the world, and rolls no dice.
+ */
+export function spotShot(w: World, shooterId: string, aim: Aim): SimEvent[] {
+  const shooter = w.tanks.find(k => k.id === shooterId)
+  if (!shooter || !shooter.alive) return [{ k: 'miss', t: 0 }]
+  const f = flightOf(aim.weapon), G = w.gravity ?? GRAVITY
+  const p = muzzle({ ...shooter, heading: aim.heading, elevation: aim.elevation }), d = aimDir(aim.heading, aim.elevation)
+  const sp = (aim.power / 100) * MAX_SPEED * (shooter.barrel ?? 1) * f.speed
+  const v = { x: d.x * sp, y: d.y * sp, z: d.z * sp }
+  const pts = [r2(p.x), r2(p.y), r2(p.z)]
+  const path = (): SimEvent => ({ k: 'path', t: 0, id: 0, kind: 'spotting', dt: SIM_DT * PATH_EVERY, pts })
+  let t = 0
+  for (let i = 1; i <= MAX_SIM_TIME / SIM_DT; i++) {
+    t = r2Time(i * SIM_DT)
+    fly(f, p, v, G, w.wind, w.magnets)
+    if (!inBounds(p.x, p.z)) {
+      if (p.y < -5 || Math.abs(p.x) > HALF + 40 || Math.abs(p.z) > HALF + 40) break
+    } else {
+      const ground = heightAt(w.terrain, p.x, p.z)
+      const onTank = w.tanks.some(k => k.alive && !(k.id === shooterId && i * SIM_DT < SHOOTER_SAFE_TIME) && Math.hypot(k.pos.x - p.x, k.pos.y + 1 - p.y, k.pos.z - p.z) < TANK_RADIUS)
+      if (onTank || p.y <= ground || (w.structs ?? []).some(b => inStruct(b, p))) {
+        const pos = { x: r2(p.x), y: r2(Math.max(p.y, ground)), z: r2(p.z) }
+        pts.push(pos.x, pos.y, pos.z)
+        return [path(), { k: 'spot', t, pos }]
+      }
+    }
+    if (i % PATH_EVERY === 0) pts.push(r2(p.x), r2(p.y), r2(p.z))
+  }
+  pts.push(r2(p.x), r2(p.y), r2(p.z))
+  return [path(), { k: 'miss', t }]
+}
 
 /** Where a plain shell would land for this aim, ignoring tanks. Used by bots and the aim guide. */
 export function predictLanding(w: World, from: Tank, aim: Aim): Vec3 | null {

@@ -76,6 +76,11 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   calm: { id: 'calm', name: 'Still Air', price: 250, pack: 2, desc: 'No wind at all for the rest of your turn.' },
   decoy: { id: 'decoy', name: 'Decoy', price: 450, pack: 1, desc: 'A dummy of your tank, set up nearby to draw fire.' },
   mine: { id: 'mine', name: 'Mine', price: 350, pack: 2, desc: 'Buried where you stand. Goes off under the next enemy to come close.' },
+  flare: { id: 'flare', name: 'Supply Flare', price: 450, pack: 1, desc: 'Calls a crate down near you. Anyone can shoot it open.' },
+  discharger: { id: 'discharger', name: 'Smoke Discharger', price: 250, pack: 1, desc: 'Smoke on your own position. Does not end your turn.' },
+  cell: { id: 'cell', name: 'Shield Cell', price: 450, pack: 1, desc: 'Raises a fresh 40-point shield on your turn. Does not end it.' },
+  spotting: { id: 'spotting', name: 'Spotting Round', price: 200, pack: 2, desc: 'One harmless shell to see where it lands. Does not end your turn.' },
+  insurance: { id: 'insurance', name: 'Insurance', price: 300, pack: 1, desc: 'Pays $600 if you are knocked out this round. Lapses either way.' },
   repair: { id: 'repair', name: 'Repair Kit', price: 400, pack: 1, desc: 'Restores 40 hull at the start of your turn once you are badly hurt.' },
 }
 
@@ -84,6 +89,10 @@ export const ITEM_IDS = Object.keys(ITEMS) as ItemId[]
 export const SHIELD_POINTS = 60
 export const FUEL_UNITS = 30
 export const REPAIR_POINTS = 40
+/** the shield a Shield Cell raises, if the tank's own was less */
+export const CELL_POINTS = 40
+/** what Insurance pays its holder for being knocked out by someone else */
+export const INSURANCE_PAYOUT = 600
 export const FIRE_DAMAGE = 18
 /** the most ground one ember pot can set alight */
 export const FIRE_CELLS = 60
@@ -106,6 +115,8 @@ export const UPGRADES: Record<UpgradeId, UpgradeDef> = {
   loader: { id: 'loader', name: 'Loader', desc: 'One free Heavy Slug every round, per level.', prices: [350, 600, 900], step: 1 },
   ward: { id: 'ward', name: 'Shield capacitor', desc: 'Every shield you raise absorbs 20 more damage, per level.', prices: [300, 500, 800], step: 20 },
   mender: { id: 'mender', name: 'Field repairs', desc: 'Mends 4 hull at the start of each of your turns, per level.', prices: [450, 800, 1200], step: 4 },
+  lining: { id: 'lining', name: 'Heat lining', desc: 'Fire does 5 less to you, per level.', prices: [300, 500, 800], step: 5 },
+  detector: { id: 'detector', name: 'Mine detector', desc: 'Shows enemy mines within 30 units of your tank, per level.', prices: [350, 600], step: 30 },
   sight: { id: 'sight', name: 'Rangefinder', desc: 'Shows more of the arc your shell will fly, per level.', prices: [300, 550, 850], step: 0.1 },
 }
 export const UPGRADE_IDS = Object.keys(UPGRADES) as UpgradeId[]

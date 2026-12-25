@@ -4,7 +4,7 @@ import { WEAPONS, WEAPON_IDS } from '../src/shared/weapons'
 import type { ShellKind } from '../src/shared/types'
 
 const KINDS: ShellKind[] = [...WEAPON_IDS, 'frag']
-const radius = (k: ShellKind) => (k === 'frag' ? 6 : WEAPONS[k].blast)
+const radius = (k: ShellKind) => (k === 'frag' || k === 'spotting' ? 6 : WEAPONS[k].blast)
 const make = (k: ShellKind, low = false, wet = false): Recipe => recipeFor(k, radius(k), wet, low)
 const puffs = (c: Recipe) => c.fire + c.crown * c.crownLinks + c.skirt + c.spout * 4 + c.mist
 

@@ -5,7 +5,7 @@ import { matchRecord } from './progress'
 import * as THREE from 'three'
 import { GRAVITY_MULT } from '../shared/match'
 import { DRIVE_STEP, ELEV_MAX, ELEV_MIN, FOG_SIGHT, GRAVITY, HALF, MAX_SPEED, POWER_MAX, POWER_MIN, SIM_DT } from '../shared/constants'
-import { PALETTE, type Effect } from '../shared/match'
+import { PALETTE, PLACED, type Effect } from '../shared/match'
 import { makeRng } from '../shared/rng'
 import { SHOVE_SECS, aimDir, doused, driveCost, flightOf, fly, muzzle } from '../shared/sim'
 import { applyPatch, flatten, generateTerrain, heightAt, type Patch } from '../shared/terrain'
@@ -342,6 +342,9 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   // your own side's mines: a plate in the dirt with a slow red blink
   const mineGeo = new THREE.CylinderGeometry(0.85, 1.0, 0.22, 14), mineMat = new THREE.MeshStandardMaterial({ color: 0x2a2d2f, roughness: 0.5, metalness: 0.7 })
   const blinkMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 0.4, 0.3) })
+  // the other side's, found by a mine detector: an amber light and a ring round it, so it is not taken for one's own
+  const foeBlinkMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 2.6, 0.2) })
+  const foeRingGeo = new THREE.RingGeometry(1.5, 1.8, 28).rotateX(-Math.PI / 2), foeRingMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 1.7, 0.2), transparent: true, opacity: 0.85, depthTest: false, fog: false })
   const blinkGeo = new THREE.SphereGeometry(0.16, 8, 6)
   const mines = new Map<number, THREE.Group>()
   function syncMines(): void {
@@ -352,20 +355,28 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       let obj = mines.get(k.id)
       if (!obj) {
         obj = new THREE.Group()
-        const lampDot = new THREE.Mesh(blinkGeo, blinkMat)
+        const lampDot = new THREE.Mesh(blinkGeo, k.foe ? foeBlinkMat : blinkMat)
         lampDot.position.y = 0.2
         obj.add(new THREE.Mesh(mineGeo, mineMat), lampDot)
+        if (k.foe) { const ring = new THREE.Mesh(foeRingGeo, foeRingMat); ring.position.y = 0.3; ring.renderOrder = 5; obj.add(ring) }
         obj.userData.dot = lampDot
         mines.set(k.id, obj)
         stage.scene.add(obj)
       }
-      // one that a Minelayer has just sown shows no light until it is armed
-      obj.userData.armed = k.armed !== false
+      // one that a Minelayer has just sown shows no light until it is armed; one a detector found always shows
+      obj.userData.armed = k.armed !== false || !!k.foe
       obj.position.set(k.x, ground(k.x, k.z) + 0.1, k.z)
     }
   }
 
-  // choosing a spot on the ground for a teleport or a decoy
+  // where the last Spotting Round of the turn in play came down
+  const spotMark = new THREE.Mesh(new THREE.RingGeometry(1.1, 1.6, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(SHELL_COLOR.spotting).multiplyScalar(1.6), transparent: true, opacity: 0.9, depthTest: false, fog: false }))
+  spotMark.visible = false
+  spotMark.renderOrder = 5
+  stage.scene.add(spotMark)
+  let spotFor: string | null = null
+
+  // choosing a spot on the ground for a teleport, a decoy or a supply flare
   const pickRing = new THREE.Mesh(new THREE.RingGeometry(2.2, 2.8, 36).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.6, 2.4, 2.2), transparent: true, opacity: 0.85, depthTest: false, fog: false }))
   pickRing.visible = false
   stage.scene.add(pickRing)
@@ -434,9 +445,18 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     picking: null,
     useGear(item) {
       if (!game.canAct()) return
-      if (item === 'calm' || item === 'mine') { link?.act({ a: 'use', item }); return }
+      if (item === 'spotting') {
+        // it flies on the gun as the server has it, so the server is told where the gun points first; and nothing more
+        // is done with the turn until the round is down and the server hands the turn back
+        if (!link?.act({ a: 'aim', aim: { ...game.aim } }) || !link.act({ a: 'use', item })) return game.toast(say('game.notConnected'))
+        dirty = false
+        fired = true
+        store.emit()
+        return
+      }
+      if (!PLACED.includes(item)) { link?.act({ a: 'use', item }); return }
       game.picking = game.picking === item ? null : item
-      if (game.picking) game.toast(say(item === 'teleport' ? 'game.pick.teleport' : 'game.pick.decoy'))
+      if (game.picking) game.toast(say(item === 'teleport' ? 'game.pick.teleport' : item === 'flare' ? 'game.pick.flare' : 'game.pick.decoy'))
       store.emit()
     },
     unlock: () => { fired = false; store.emit() },
@@ -551,12 +571,14 @@ export function createGame(canvas: HTMLCanvasElement): Game {
           fx.muzzle(muzzle(t), aimDir(e.aim.heading, e.aim.elevation))
           units.get(e.shooter)?.model.recoil()
         }
-        audio.fire(e.aim.weapon, t ? heardFrom(t.pos.x, t.pos.y, t.pos.z) : 0)
+        audio.fire(e.spot ? 'slug' : e.aim.weapon, t ? heardFrom(t.pos.x, t.pos.y, t.pos.z) : 0)
         if (e.shooter === store.you) buzz('fire')
         const who = store.player(e.shooter)
-        if (e.shooter !== store.you && who) game.toast(say('game.fires', { name: nm(who.name), weapon: say(`weapon.${e.aim.weapon}.name`) }))
+        if (e.shooter !== store.you && who) game.toast(say('game.fires', { name: nm(who.name), weapon: e.spot ? say('item.spotting.name') : say(`weapon.${e.aim.weapon}.name`) }))
         const me = store.me()
-        if (e.shooter === store.you && me && e.aim.weapon !== 'slug') me.ammo[e.aim.weapon] = Math.max(0, me.ammo[e.aim.weapon] - 1)
+        // a Spotting Round takes nothing from the kit, and the turn is not the player's again until the server says so
+        if (e.spot && e.shooter === store.you) fired = true
+        if (!e.spot && e.shooter === store.you && me && e.aim.weapon !== 'slug') me.ammo[e.aim.weapon] = Math.max(0, me.ammo[e.aim.weapon] - 1)
         if (e.shooter === store.you) keepTrace(e.events)
         skipped = false
         const standing = v.tanks.filter(k => k.alive).map(k => ({ id: k.id, x: k.pos.x, z: k.pos.z, hidden: k.id !== store.you && (inSmoke(k.pos.x, k.pos.z) || lostInFog(k.pos.x, k.pos.z)) }))
@@ -921,6 +943,18 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         store.emit()
         break
       }
+      case 'spot':
+        // a Spotting Round is down: a flash, a ring, and a mark that stays for the rest of the turn
+        lastBlast = e.pos
+        fx.pop({ x: e.pos.x, y: e.pos.y + 1, z: e.pos.z }, SHELL_COLOR.spotting)
+        pulse(e.pos, 6, SHELL_COLOR.spotting)
+        audio.hit(heardFrom(e.pos.x, e.pos.y, e.pos.z))
+        rig.target(e.pos.x, e.pos.y, e.pos.z)
+        spotMark.position.set(e.pos.x, ground(e.pos.x, e.pos.z) + 0.5, e.pos.z)
+        spotMark.visible = true
+        spotFor = store.view?.turn ?? null
+        if (spotFor === store.you) game.toast(say('game.spot'))
+        break
       case 'miss':
         game.toast(say('game.miss'))
         break
@@ -1073,6 +1107,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         embers = []
         seaShown = WATER_Y
         game.picking = null
+        spotMark.visible = false
         stage.setMood(moodIndex); audio.mood(moodIndex)
         const note = weather === 'clear' ? td(`sky.${moodIndex}`) : say(`weather.${weather}`)
         game.toast(say('game.round', { round: v.round + 1, rounds: v.config.rounds, note }))
@@ -1087,6 +1122,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       syncMines()
       syncFields()
       syncCharges()
+      if (spotMark.visible && !play && (v.turn !== spotFor || (v.phase !== 'playing' && v.phase !== 'resolving'))) spotMark.visible = false
       if (!play) structures.sync(mode === 'match' ? v.structs ?? [] : [])
       hillMark.visible = hillBeam.visible = mode === 'match' && !!v.hill
       if (v.hill) {

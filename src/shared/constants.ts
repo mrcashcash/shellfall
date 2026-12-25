@@ -75,6 +75,9 @@ export const MINE_DAMAGE = 45
 export const DECOY_HP = 40
 /** a decoy has to be set up this close to its owner */
 export const DECOY_RANGE = 40
+/** a Supply Flare has to be thrown this close to the tank that throws it, and no nearer than `FLARE_CLEAR` to a crate already lying there */
+export const FLARE_RANGE = 40
+export const FLARE_CLEAR = 4
 
 /** the turn length for a player who has let the clock run out twice running */
 /** how hard a magnet pulls a shell right beside it, and how many times round the table fields last */

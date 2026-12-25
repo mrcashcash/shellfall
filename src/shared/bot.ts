@@ -1,5 +1,5 @@
-import { FOG_SIGHT, FUEL_PER_UNIT, DECOY_RANGE, ELEV_MAX, ELEV_MIN, GRAVITY, HALF, MAX_SPEED, POWER_MAX, POWER_MIN, TANK_RADIUS, WATER_LEVEL } from './constants'
-import { priced, type Action, type Match } from './match'
+import { FOG_SIGHT, FUEL_PER_UNIT, DECOY_RANGE, FLARE_CLEAR, FLARE_RANGE, ELEV_MAX, ELEV_MIN, GRAVITY, HALF, MAX_SPEED, POWER_MAX, POWER_MIN, TANK_RADIUS, WATER_LEVEL } from './constants'
+import { crateCap, priced, rulesOf, type Action, type Match } from './match'
 import type { Rng } from './rng'
 import { bogged, canDrive, cellOf, driveCost, flightOf, predictLanding, type World } from './sim'
 import { heightAt } from './terrain'
@@ -235,12 +235,13 @@ export function botAim(m: Match, botId: string, rng: Rng): Aim {
 
 /**
  * A piece of gear worth using before this shot, if the bot holds one: still a strong wind, jump clear when
- * nearly dead or about to drown, set up a decoy once hurt, and mine the ground when an enemy is close.
+ * nearly dead or about to drown, raise a shield or smoke once hurt, set up a decoy, call a crate down when none is
+ * near, and mine the ground when an enemy is close. Never a Spotting Round: a bot ranges in by its own shots.
  */
 export function botGear(m: Match, botId: string, rng: Rng): Extract<Action, { a: 'use' }> | null {
   const w = m.world, p = m.players.find(k => k.id === botId), me = w?.tanks.find(t => t.id === botId)
   if (!w || !p || !me || !me.alive) return null
-  const has = (id: 'teleport' | 'calm' | 'decoy' | 'mine') => (p.items[id] ?? 0) > 0
+  const has = (id: 'teleport' | 'calm' | 'decoy' | 'mine' | 'flare' | 'discharger' | 'cell') => (p.items[id] ?? 0) > 0
   const side = (id: string) => (m.config.teams ? m.players.find(k => k.id === id)?.team : id)
   const foes = w.tanks.filter(t => t.alive && !t.decoy && side(t.id) !== side(botId))
   const water = w.water ?? WATER_LEVEL
@@ -260,12 +261,22 @@ export function botGear(m: Match, botId: string, rng: Rng): Extract<Action, { a:
     }
     if (best && nearest(best.x, best.z) > 60) return { a: 'use', item: 'teleport', x: Math.round(best.x), z: Math.round(best.z) }
   }
+  if (has('cell') && me.shield <= 0 && me.hp < 60) return { a: 'use', item: 'cell' }
+  if (has('discharger') && me.hp < 50 && !(m.fields ?? []).some(f => f.kind === 'smoke' && Math.hypot(f.x - me.pos.x, f.z - me.pos.z) < f.r)) return { a: 'use', item: 'discharger' }
   if (has('calm') && Math.hypot(w.wind.x, w.wind.z) > 5) return { a: 'use', item: 'calm' }
   if (has('decoy') && me.hp < 60 && !w.tanks.some(t => t.alive && t.decoy === botId)) {
     for (let i = 0; i < 12; i++) {
       const a = rng.range(0, Math.PI * 2), r = rng.range(10, DECOY_RANGE - 10)
       const x = me.pos.x + Math.cos(a) * r, z = me.pos.z + Math.sin(a) * r
       if (open(x, z)) return { a: 'use', item: 'decoy', x: Math.round(x), z: Math.round(z) }
+    }
+  }
+  if (has('flare') && (m.crates?.length ?? 0) < crateCap(m.config) && !(m.crates ?? []).some(c => Math.hypot(c.x - me.pos.x, c.z - me.pos.z) < 60)) {
+    // somewhere it can be shot at without the blast reaching home
+    for (let i = 0; i < 12; i++) {
+      const a = rng.range(0, Math.PI * 2), r = rng.range(18, FLARE_RANGE - 6)
+      const x = Math.round(me.pos.x + Math.cos(a) * r), z = Math.round(me.pos.z + Math.sin(a) * r)
+      if (open(x, z) && !(w.structs ?? []).some(b => Math.abs(x - b.x) <= b.w / 2 + 2 && Math.abs(z - b.z) <= b.d / 2 + 2) && !(m.crates ?? []).some(c => Math.hypot(c.x - x, c.z - z) < FLARE_CLEAR)) return { a: 'use', item: 'flare', x, z }
     }
   }
   if (has('mine') && nearest(me.pos.x, me.pos.z) < 40 && !(m.mines ?? []).some(k => Math.hypot(k.x - me.pos.x, k.z - me.pos.z) < 3)) return { a: 'use', item: 'mine' }
@@ -350,12 +361,21 @@ export function botShop(m: Match, botId: string): (WeaponId | ItemId | UpgradeId
   // one upgrade a round when there is money to spare: each bot favours a different one
   if (p.bot >= 2 && money > 1800) {
     // tracks are for the modes with driving in them, and a capacitor for those who carry a shield
-    const useful = UPGRADE_IDS.filter(id => (id !== 'loader' || !(m.config.rules?.banned ?? []).includes('heavy')) && (id !== 'tracks' || m.config.mode === 'hill' || m.config.mode === 'flag') && (levels[id] ?? 0) < UPGRADES[id].prices.length)
+    // a mine detector is no use to a bot, which is told nothing of mines it did not lay
+    const useful = UPGRADE_IDS.filter(id => id !== 'detector' && (id !== 'loader' || !(m.config.rules?.banned ?? []).includes('heavy')) && (id !== 'tracks' || m.config.mode === 'hill' || m.config.mode === 'flag') && (levels[id] ?? 0) < UPGRADES[id].prices.length)
     if (useful.length) buy(useful[(m.round + botId.charCodeAt(botId.length - 1)) % useful.length])
   }
   // a little fuel now and then, for getting clear of the rising sea
   if (p.bot >= 2 && money > 1200 && (p.items.fuel ?? 0) === 0 && quirk % 2 === 0) buy('fuel')
   if (p.bot >= 2 && money > 1500) buy((['mine', 'decoy', 'calm', 'teleport'] as const)[quirk])
+  // and one of the newer pieces, turn about: a flare only where crates fall, a discharger only where smoke is allowed
+  if (p.bot >= 2 && money > 1500) {
+    const extra = (['cell', 'discharger', 'flare'] as const)[(m.round + botId.charCodeAt(botId.length - 1)) % 3]
+    const barred = (extra === 'flare' && crateCap(m.config) === 0) || (extra === 'discharger' && rulesOf(m.config).banned.includes('smoke'))
+    if (!barred && (p.items[extra] ?? 0) === 0) buy(extra)
+  }
+  // whoever is last on the table is the likeliest to be knocked out, and insures against it
+  if (p.bot >= 2 && money > 900 && (p.items.insurance ?? 0) === 0 && m.players.length > 1 && m.players.every(k => k === p || k.score >= p.score) && m.players.some(k => k.score > p.score)) buy('insurance')
   if (p.bot === 3 && money > 2600 && (p.items.teleport ?? 0) === 0) buy('teleport')
   // something to hide behind, every other round or so
   if (p.bot >= 2 && money > 1500 && quirk % 2 === 1) {

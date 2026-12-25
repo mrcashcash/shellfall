@@ -7,18 +7,19 @@ export type WeaponId =
   | 'ember' | 'roller' | 'airburst' | 'lance' | 'quake' | 'sunfall' | 'seeker' | 'trident' | 'napalm' | 'mole' | 'smoke' | 'magnet'
   | 'breaker' | 'piercer' | 'dropshot' | 'furrow'
   | 'shunt' | 'slowfuse' | 'sapper' | 'minelayer' | 'mire' | 'patch'
-export type UpgradeId = 'armour' | 'barrel' | 'tracks' | 'loader' | 'ward' | 'mender' | 'sight'
-export type ItemId = 'shield' | 'chute' | 'fuel' | 'repair' | 'teleport' | 'calm' | 'decoy' | 'mine'
+export type UpgradeId = 'armour' | 'barrel' | 'tracks' | 'loader' | 'ward' | 'mender' | 'sight' | 'lining' | 'detector'
+export type ItemId = 'shield' | 'chute' | 'fuel' | 'repair' | 'teleport' | 'calm' | 'decoy' | 'mine' | 'flare' | 'discharger' | 'cell' | 'insurance' | 'spotting'
 /** gear that is used by hand during a turn */
-export type GearId = 'teleport' | 'calm' | 'decoy' | 'mine'
+export type GearId = 'teleport' | 'calm' | 'decoy' | 'mine' | 'flare' | 'discharger' | 'cell' | 'spotting'
 export type MapId = 'hills' | 'islands' | 'canyon' | 'plains' | 'peaks'
 /** A buried mine. Only its owner's side is told where it is. */
-export interface Mine { id: number; x: number; z: number; by: string; /** false for a mine a Minelayer has just sown: it goes off under nobody until its layer's turn is over */ armed?: boolean }
+export interface Mine { id: number; x: number; z: number; by: string; /** false for a mine a Minelayer has just sown: it goes off under nobody until its layer's turn is over */ armed?: boolean; /** set on what one viewer is told: the other side's mine, found by that viewer's mine detector */ foe?: true }
 /** A Slow Fuse lying where it landed, for all to see. It goes off as its owner's next turn begins. */
 export interface Charge { id: number; x: number; z: number; r: number; by: string }
 /** The shells that come to rest without a blast of their own, and say so with a `drop` event. */
 export type DropKind = 'slowfuse' | 'sapper' | 'minelayer' | 'patch'
-export type ShellKind = WeaponId | 'frag'
+/** `frag` is a piece of a shell that split; `spotting` is the harmless shell of a Spotting Round */
+export type ShellKind = WeaponId | 'frag' | 'spotting'
 export type FieldKind = 'smoke' | 'magnet' | 'bog'
 /** A building: a box standing on the ground that stops shells until it is knocked down. */
 export interface Struct { id: number; kind: 'tower' | 'wall'; x: number; z: number; /** height of its base */ y: number; w: number; d: number; h: number; hp: number; max: number }
@@ -41,6 +42,8 @@ export interface Tank {
   barrel?: number
   /** level of its tracks; 0 when absent */
   tracks?: number
+  /** level of its heat lining; 0 when absent */
+  lining?: number
   shield: number
   chutes: number
   fuel: number
@@ -90,6 +93,9 @@ export interface Player {
   roundDmg?: number
   roundKills?: number
   roundEarned?: number
+  /** this round: who knocked them out, when it was someone else; and what their insurance paid for it (set when the round ends) */
+  outBy?: string
+  roundPaid?: number
   /** turns in a row that ended on the clock with nothing done */
   idle?: number
   /** whole-match totals, for the results screen */
@@ -133,4 +139,6 @@ export type SimEvent =
   /** a Patch Round put this much hull back */
   | { k: 'mend'; t: number; tank: string; gain: number; hp: number }
   | { k: 'death'; t: number; tank: string; by: string }
+  /** a Spotting Round came down here, and did nothing */
+  | { k: 'spot'; t: number; pos: Vec3 }
   | { k: 'miss'; t: number }

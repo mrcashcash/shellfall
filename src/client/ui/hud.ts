@@ -332,6 +332,8 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
         kit.replaceChildren(
           chip(t('kit.chutes'), String(tank.chutes), tank.chutes > 0),
           chip(t('kit.repair'), String(me.items.repair), me.items.repair > 0),
+          // held, not used: it is shown only while there is one
+          ...((me.items.insurance ?? 0) > 0 ? [chip(t('kit.insurance'), String(me.items.insurance), true)] : []),
           ...UPGRADE_IDS.filter(id => (me.upgrades?.[id] ?? 0) > 0).map(id => chip(t(`upgrade.${id}.name`), String(me.upgrades![id]), true)),
         )
       }

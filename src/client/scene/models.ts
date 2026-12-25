@@ -958,6 +958,7 @@ export const SHELL_COLOR: Record<ShellKind, number> = {
   slug: 0xffc857, heavy: 0xff9a4a, scatter: 0xffe08a, frag: 0xffe08a, burrower: 0xc9a27a, mud: 0xa9855a, skipper: 0x7df0c4,
   ember: 0xff5a2a, roller: 0x9ad0ff, airburst: 0xd9b3ff, lance: 0x9dfff0, quake: 0xb98cff, sunfall: 0xfff1c2, seeker: 0xff6ad5, trident: 0x8fd3ff, napalm: 0xff7a1a, mole: 0x8a6a4a, smoke: 0xd8dde2, magnet: 0xff3355,
   breaker: 0xffb347, piercer: 0xc9a0ff, dropshot: 0x9fd8ff, furrow: 0xd9a441,
+  spotting: 0xf4f1e6,
   shunt: 0x7fb8ff, slowfuse: 0xff4a3a, sapper: 0xf2e85a, minelayer: 0xb7c46a, mire: 0x9a7b4f, patch: 0x8dffb0,
 }
 
@@ -1002,6 +1003,8 @@ export function buildShell(kind: ShellKind): THREE.Object3D {
     case 'heavy': size = 1.5
     // falls through
     case 'slug':
+    // a Spotting Round is a plain shell with a pale light
+    case 'spotting':
       b.add(shellBody(0.3, 1.5), 'paint')
       b.add(torus(0.3, 0.035, 'x'), 'lamp', -0.5, 0, 0)
       b.add(torus(0.29, 0.025, 'x'), 'beacon', 0.05, 0, 0)

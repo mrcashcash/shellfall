@@ -54,7 +54,7 @@ export function shopScreen(link: Link): HTMLElement {
         h('th', { scope: 'row' }, h('span', { class: 'dot', style: `background:${css(p.color)}` }), h('bdi', null, p.name), p.id === v.lastSurvivor ? t('shop.survived') : ''),
         h('td', null, String(p.roundDmg ?? 0)),
         h('td', null, String(p.roundKills ?? 0)),
-        h('td', null, `$${p.roundEarned ?? 0}`),
+        h('td', null, `$${p.roundEarned ?? 0}`, p.roundPaid ? h('small', { class: 'insured' }, ' ', t('shop.insured', { n: p.roundPaid })) : null),
         h('td', null, String(p.score)),
         h('td', { class: 'state' }, p.bot || v.ready.includes(p.id) ? t('shop.state.ready') : p.connected ? t('shop.state.shopping') : t('shop.state.away')),
       ))),
@@ -88,7 +88,7 @@ export function shopScreen(link: Link): HTMLElement {
         )
       })),
     ],
-    gear: () => [h('ul', { class: 'goods' }, ITEM_IDS.map(id => {
+    gear: () => [h('ul', { class: 'goods' }, ITEM_IDS.filter(id => id !== 'discharger' || !banned.includes('smoke')).map(id => {
       const it = ITEMS[id]
       return card(id, t(`item.${id}.name`), t(`item.${id}.desc`), cost(it.price), buy(cost(it.price), it.pack, id === 'fuel'), me!.items[id] ?? 0)
     }))],

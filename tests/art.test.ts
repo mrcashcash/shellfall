@@ -18,10 +18,10 @@ describe('the pictures', () => {
       ...UPGRADE_IDS.map(id => art('up', id)), ...[...TILES.solo, ...TILES.more].map(id => art('menu', id)),
       KEY_ART, ...MEDALS.map(k => art('medal', k.id)),
     ]
-    expect(all.length).toBe(69)
+    expect(all.length).toBe(76)
     for (const url of all) expect(have.has(url), url).toBe(true)
   })
   it('has no picture that nothing shows', () => {
-    expect(have.size).toBe(69)
+    expect(have.size).toBe(76)
   })
 })

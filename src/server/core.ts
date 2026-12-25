@@ -519,7 +519,14 @@ export class RoomCore {
         if (any || this.toldMines) for (const p of this.match.players) if (!p.bot && p.connected) this.io.send(p.id, { t: 'mines', mines: minesFor(this.match, p.id) })
         this.toldMines = any
       }
-      else this.io.broadcast({ t: 'fx', effect: e, ...(this.replay?.shot === e ? { replay: this.replay.code } : {}) })
+      else {
+        this.io.broadcast({ t: 'fx', effect: e, ...(this.replay?.shot === e ? { replay: this.replay.code } : {}) })
+        // a tank that drives carries its mine detector with it: its player is told afresh what it can find from there
+        if (e.e === 'moved' && this.match.mines?.length) {
+          const p = this.match.players.find(k => k.id === e.id)
+          if (p && !p.bot && p.connected && (p.upgrades?.detector ?? 0) > 0) this.io.send(p.id, { t: 'mines', mines: minesFor(this.match, p.id) })
+        }
+      }
     }
   }
 

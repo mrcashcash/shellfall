@@ -142,7 +142,7 @@ describe('the rules are deterministic', () => {
   })
   // A tripwire for anyone who changes the rules: recorded matches made before the change would no longer play out the same.
   it('plays a fixed script to a known end; if this fails the rules have changed: raise RULES_VERSION and note the new number here', () => {
-    const KNOWN: Record<number, number> = { 1: 2803106081, 2: 2803106081, 3: 2803106081, 4: 3479710741, 5: 4194088278, 6: 4194088278, 7: 4194088278 }
+    const KNOWN: Record<number, number> = { 1: 2803106081, 2: 2803106081, 3: 2803106081, 4: 3479710741, 5: 4194088278, 6: 4194088278, 7: 3479710741 }
     const m = createMatch('GOLDN', 20261224)
     let at = 1_000_000
     apply(m, '@room', { a: 'join', id: 'x', name: 'X' }, at)

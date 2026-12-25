@@ -41,7 +41,7 @@ const REFUSALS = [
   'not allowed', 'match already started', 'room is full', 'that room is a daily challenge', 'not now', 'colour not available', 'no such tank', 'no such side',
   'only the host can do that', 'no such skill', 'cannot kick that seat', 'that is not a map', 'only the host can start', 'the range is for one player',
   'need at least two players', 'both sides need a tank', 'not your turn', 'bad aim', 'cannot drive there', 'stuck in a bog', 'no such gear', 'you have none of those',
-  'cannot land there', 'too far away, or not open ground', 'there is a mine here already', 'the shop is closed', 'cannot buy that', 'unknown action', 'bad message',
+  'cannot land there', 'too far away, or not open ground', 'there is a mine here already', 'no crates in this match', 'as many crates are out as there can be', 'your shield is at least that strong already', 'one spotting round a turn', 'the shop is closed', 'cannot buy that', 'unknown action', 'bad message',
 ] as const
 
 /** What bots say in chat (`src/shared/bot.ts`), looked up the same way. */
@@ -247,6 +247,7 @@ export const en = {
   'shop.col.last': 'Last round',
   'shop.col.earned': 'Earned',
   'shop.survived': ' (survived)',
+  'shop.insured': '(${n} insurance)',
   'shop.state.ready': 'Ready',
   'shop.state.shopping': 'Shopping',
   'shop.state.away': 'Away',
@@ -363,6 +364,7 @@ export const en = {
   'kit.shield': 'Shield',
   'kit.chutes': 'Chutes',
   'kit.repair': 'Repair',
+  'kit.insurance': 'Insured',
   'kit.cash': 'Cash',
   'banner.air': 'Shot in the air',
   'banner.yours': 'Your turn',
@@ -408,6 +410,8 @@ export const en = {
   // ---------- in a match: what happens on the ground ----------
   'game.pick.teleport': 'Click the ground where you want to land. Esc cancels.',
   'game.pick.decoy': 'Click the ground near you to set up the decoy. Esc cancels.',
+  'game.pick.flare': 'Click the ground near you where the crate should land. Esc cancels.',
+  'game.spot': 'The spotting round is down. Your turn goes on',
   'game.notConnected': 'Not connected. Try again in a moment.',
   'game.fires': '{name} fires {weapon}',
   'game.decoy': 'That was a decoy',
