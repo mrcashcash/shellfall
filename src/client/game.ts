@@ -186,8 +186,9 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     return geo
   }
   // a bog: wet, dark ground with a paler edge
-  const bogMat = new THREE.MeshStandardMaterial({ color: 0x1d1610, roughness: 0.35, metalness: 0.1, transparent: true, opacity: 0.86, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })
-  const bogEdgeMat = new THREE.MeshBasicMaterial({ color: 0x6b5a3a, transparent: true, opacity: 0.75, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 })
+  // unlit, so that it stays dark mud under any sky and never shines like water
+  const bogMat = new THREE.MeshBasicMaterial({ color: 0x1f160d, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })
+  const bogEdgeMat = new THREE.MeshBasicMaterial({ color: 0x4a3a22, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 })
   const inBog = (x: number, z: number) => liveFields.some(f => f.kind === 'bog' && Math.hypot(f.x - x, f.z - z) < f.r)
 
   // Slow Fuses lying on the ground: the ring its blast will reach, and a lamp at the middle. Both beat, and beat fast once its owner is next to move
@@ -244,7 +245,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       const y = ground(f.x, f.z)
       if (f.kind === 'bog') {
         // drawn where it lies, not hung on the group: every point of it sits on the ground under it
-        const mud = draped(f.x, f.z, 0, f.r - 0.5, 40, 8, 0.12), edge = draped(f.x, f.z, f.r - 0.5, f.r, 40, 1, 0.14)
+        const mud = draped(f.x, f.z, 0, f.r - 0.5, 40, 8, 0.3), edge = draped(f.x, f.z, f.r - 0.5, f.r, 40, 1, 0.32)
         g.add(new THREE.Mesh(mud, bogMat), new THREE.Mesh(edge, bogEdgeMat))
         g.userData.own = [mud, edge]
         fieldObjs.push(g)
