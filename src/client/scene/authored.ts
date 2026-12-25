@@ -29,7 +29,7 @@ async function one(name: string): Promise<void> {
   const parts: Authored['parts'] = []
   gltf.scene.updateMatrixWorld(true)
   gltf.scene.traverse(o => {
-    const mesh = o as THREE.Mesh, [group, mat] = o.name.split('.')
+    const mesh = o as THREE.Mesh, [group, mat] = (typeof o.userData.name === 'string' ? o.userData.name : o.name).split('.') // the loader takes the dot out of a name, and keeps the name as it was written beside it
     if (!mesh.isMesh || !(group === 'hull' || group === 'turret' || group === 'gun') || !MATS.includes(mat)) return
     const src = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone()
     src.applyMatrix4(mesh.matrixWorld)
