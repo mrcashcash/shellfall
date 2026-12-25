@@ -6,6 +6,7 @@ import * as THREE from 'three'
 import { GRAVITY_MULT } from '../shared/match'
 import { DECOY_RANGE, DRIVE_STEP, ELEV_MAX, ELEV_MIN, FLARE_RANGE, FOG_SIGHT, GRAVITY, HALF, MAX_SPEED, MINE_TRIGGER, POWER_MAX, POWER_MIN, SIM_DT } from '../shared/constants'
 import { placeProblem } from '../shared/placing'
+import { directPaid } from '../shared/hudBits'
 import { PALETTE, PLACED, type Effect } from '../shared/match'
 import { makeRng } from '../shared/rng'
 import { SHOVE_SECS, aimDir, doused, driveCost, flightOf, fly, muzzle } from '../shared/sim'
@@ -927,7 +928,8 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         if (u) {
           const p = u.model.group.position
           fx.number({ x: p.x, y: p.y, z: p.z }, `-${e.dmg}`, e.tank === store.you ? '#ff6b4a' : '#ffc857')
-          if (e.direct) fx.number({ x: p.x, y: p.y + 3, z: p.z }, say('hud.direct', { cash: DIRECT_CASH }), '#fff3d6')
+          // the bonus is named only where the rules paid it: not for a shell on the gunner's own tank, their side's, or a dummy
+          if (e.direct && directPaid(t ?? { id: e.tank }, e.by, store.view?.players ?? [], !!store.view?.config.teams)) fx.number({ x: p.x, y: p.y + 3, z: p.z }, say('hud.direct', { cash: DIRECT_CASH }), '#fff3d6')
           u.model.setShield(e.shield > 0)
           u.model.setDamage(1 - e.hp / (t?.max ?? 100))
           u.model.hit(lastBlast, e.dmg, e.shield > 0 && !e.pierce)

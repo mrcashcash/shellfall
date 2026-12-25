@@ -25,6 +25,8 @@ export const SYSTEM = '@room'
 export const DROP_GRACE_MS = 12000
 export const PALETTE = [0xff4d6d, 0x4dd2ff, 0xffd24d, 0x7dff6b, 0xc77dff, 0xff944d, 0x4dffd0, 0xf2f2f2]
 export const SHOP_SECS = 45
+/** how long the supply stop before the first round lasts when nobody there may buy: time to pick a tank, in a match that began without a wait in its room */
+export const PICK_SECS = 15
 const BOT_NAMES = ['Brick', 'Pylon', 'Ratchet', 'Gasket', 'Flint', 'Cobalt', 'Mortar', 'Dynamo']
 
 export const MAPS: MapId[] = ['hills', 'islands', 'canyon', 'plains', 'peaks']
@@ -93,6 +95,12 @@ export const bankOn = (c: Config): boolean => c.bank !== false && !c.daily && c.
  * shop or where money buys nothing, and never a day's challenge or a campaign level, which are played on the kit they set.
  */
 export const armOn = (c: Config): boolean => c.arm !== false && c.mode !== 'bare' && c.mode !== 'range' && !c.daily && c.campaign == null
+/**
+ * True when a match with these settings begins without its players having had a room to wait in: a tournament duel starts
+ * the moment its second player arrives. (An open game keeps everyone in its room for at least ten seconds, with the tank
+ * page there, and a hosted room waits for its host.) Such a match opens in the supply stop even when nobody there may buy.
+ */
+export const noLobby = (c: Config): boolean => !!c.tournament
 /** True while a match stands in the supply stop before its first round: nothing has been fired, and there is no ground yet. */
 export const preMatch = (m: Match): boolean => m.phase === 'shop' && m.round === 0 && !m.world
 /** The same, told from what a player is shown: a supply stop with no round played. */
@@ -750,11 +758,13 @@ function startRound(m: Match, now: number, fx: Effect[]): void {
     flatten(terrain, x, z, 5)
     const p = playerOf(m, id)!
     const up = p.upgrades ?? {}
-    const bought = p.items.shield > 0 ? SHIELD_POINTS + UPGRADES.ward.step * (up.ward ?? 0) : 0
+    const bought = p.items.shield > 0 ? SHIELD_POINTS : 0
     if (bought) p.items.shield--
     if (!rulesOf(m.config).banned.includes('heavy')) p.ammo.heavy += UPGRADES.loader.step * (up.loader ?? 0)
     p.bought = []
-    const body = BODIES[p.body] ?? BODIES[0], shield = bought + body.shield
+    const body = BODIES[p.body] ?? BODIES[0], raised = bought + body.shield
+    // the capacitor adds to the shield a tank goes into the round with, once: one bought, the one its body raises, or both together
+    const shield = raised > 0 ? raised + UPGRADES.ward.step * (up.ward ?? 0) : 0
     const hp = body.hp + UPGRADES.armour.step * (up.armour ?? 0)
     return {
       id, pos: { x, y: heightAt(terrain, x, z), z }, hp, max: hp, ...(up.barrel ? { barrel: 1 + UPGRADES.barrel.step * up.barrel } : {}), ...(up.tracks ? { tracks: up.tracks } : {}), ...(up.lining ? { lining: up.lining } : {}), shield, chutes: p.items.chute + body.chutes, fuel: p.items.fuel + body.fuel + TRACK_FUEL * (up.tracks ?? 0) + (m.config.mode === 'hill' || m.config.mode === 'flag' ? HILL_FUEL : 0), alive: true,
@@ -934,6 +944,8 @@ function openShop(m: Match, now: number, fx: Effect[]): void {
 /**
  * The supply stop before the first round, for a match that has one. Buying there is for players with an account: a guest
  * is counted as ready from the start, so nobody waits for someone who has nothing to do but choose a tank.
+ * In a match that began without a wait in its room the stop is also where the tank is chosen, so there a guest is not
+ * counted as ready: they say so themselves, and with nobody there who may buy the clock is a short one.
  */
 function openFirstShop(m: Match, now: number, fx: Effect[]): void {
   for (const p of m.players) {
@@ -944,8 +956,9 @@ function openFirstShop(m: Match, now: number, fx: Effect[]): void {
   }
   m.lastSurvivor = null
   m.lastTeam = null
-  m.ready = m.players.filter(p => !p.bot && !p.member).map(p => p.id)
+  m.ready = noLobby(m.config) ? [] : m.players.filter(p => !p.bot && !p.member).map(p => p.id)
   openShop(m, now, fx)
+  if (!humansOn(m).some(p => p.member)) m.turnEndsAt = now + PICK_SECS * 1000
 }
 
 /** Moves to the next player who can act, applying start-of-turn effects; ends the round if nobody can. */
@@ -1454,8 +1467,9 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
         p.stake = p.money
       }
       m.round = 0
-      // with someone there who may buy, the match opens in the supply stop; with only guests and bots it begins at once
-      if (armOn(m.config) && humansOn(m).some(p => p.member)) openFirstShop(m, now, fx)
+      // with someone there who may buy, the match opens in the supply stop; with only guests and bots it begins at once,
+      // unless it had no room to pick a tank in
+      if (armOn(m.config) && (noLobby(m.config) || humansOn(m).some(p => p.member))) openFirstShop(m, now, fx)
       else startRound(m, now, fx)
       return null
     }
@@ -1593,7 +1607,8 @@ function run(m: Match, by: string, action: Action, now: number, fx: Effect[]): s
       let end = 0
       for (const e of events) {
         end = Math.max(end, e.k === 'path' ? e.t + (e.pts.length / 3 - 1) * e.dt : e.t)
-        if (e.k === 'fire') m.fires.push({ cells: e.cells, turnsLeft: Math.max(1, living(m).length - (m.world!.wet ? 1 : 0)), by })
+        // a fire burns until the turn has come round to everyone, as many times as its kind does
+        if (e.k === 'fire') m.fires.push({ cells: e.cells, turnsLeft: Math.max(1, living(m).length * e.dur - (m.world!.wet ? 1 : 0)), by })
         // the turn change that follows the shot takes one off straight away
         if (e.k === 'field') setFields(m, [...(m.fields ?? []), { kind: e.kind, ...e.pos, r: e.r, turnsLeft: (e.kind === 'magnet' ? MAGNET_ROUNDS : e.kind === 'bog' ? BOG_ROUNDS : SMOKE_ROUNDS) * living(m).length + 1 }])
         if (e.k === 'drop' && e.kind === 'slowfuse') m.charges = [...(m.charges ?? []), { id: m.nextCharge = (m.nextCharge ?? 0) + 1, x: e.pos.x, z: e.pos.z, r: e.r, by }]

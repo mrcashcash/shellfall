@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SHOP_SECS, SYSTEM, apply, armOn, createMatch, preMatch, publicView, type Config, type Match } from '../src/shared/match'
+import { PICK_SECS, SHOP_SECS, SYSTEM, apply, armOn, createMatch, noLobby, preMatch, publicView, type Config, type Match } from '../src/shared/match'
 import { BODIES, UPGRADES, WEAPONS } from '../src/shared/weapons'
 import { matchFingerprint } from '../src/shared/replay'
 
@@ -205,5 +205,67 @@ describe('the supply stop before the first round', () => {
     ok(m, 'a', { a: 'start' })
     expect(player(m, 'a').ammo.heavy).toBe(0)
     expect(rejects(m, 'a', { a: 'buy', item: 'heavy' })).toBe('cannot buy that')
+  })
+})
+
+describe('the supply stop of a match that began without a wait in its room', () => {
+  /** A tournament duel as the server sets it up: it starts the moment the second of its two players arrives. */
+  const duel = (members: string[] = []): Match => {
+    const m = createMatch('ABCDE', 7)
+    ok(m, SYSTEM, { a: 'seed', allow: ['a', 'b'], tournament: { code: 'CUPPA', round: 0, slot: 0 } })
+    ok(m, SYSTEM, { a: 'join', id: 'a', name: 'Ann' })
+    ok(m, SYSTEM, { a: 'join', id: 'b', name: 'Bob' })
+    for (const id of members) ok(m, SYSTEM, { a: 'bank', id, money: 0 })
+    ok(m, SYSTEM, { a: 'start' })
+    return m
+  }
+  it('is told from the settings: a tournament duel, not a hosted room or an open game', () => {
+    const base: Config = { rounds: 3, turnSecs: 40, teams: false, map: 'hills' }
+    expect(noLobby({ ...base, tournament: { code: 'ABCDE', round: 0, slot: 0 } })).toBe(true)
+    expect(noLobby(base)).toBe(false)
+    expect(noLobby({ ...base, queue: 'duel' })).toBe(false)
+  })
+  it('opens for two guests, on a short clock, with nobody counted as ready', () => {
+    const m = duel()
+    expect(preMatch(m)).toBe(true)
+    expect(m.ready).toEqual([])
+    expect(m.turnEndsAt).toBe(T0 + PICK_SECS * 1000)
+    expect(PICK_SECS).toBeLessThan(SHOP_SECS)
+  })
+  it('lets a guest pick a tank there and still sells them nothing', () => {
+    const m = duel()
+    ok(m, 'b', { a: 'setup', body: 4 })
+    expect(player(m, 'b').body).toBe(4)
+    expect(rejects(m, 'b', { a: 'buy', item: 'heavy' })).toBe('log in to buy before the first round')
+    ok(m, 'a', { a: 'ready' })
+    ok(m, 'b', { a: 'ready' })
+    expect(m.world!.tanks.find(t => t.id === 'b')!.shield).toBe(BODIES[4].shield)
+  })
+  it('ends as soon as both guests say they are ready', () => {
+    const m = duel()
+    ok(m, 'a', { a: 'ready' }, T0 + 2000)
+    expect(m.phase).toBe('shop')
+    ok(m, 'b', { a: 'ready' }, T0 + 3000)
+    expect([m.phase, m.round]).toEqual(['playing', 0])
+  })
+  it('ends on its clock whether or not anyone said so', () => {
+    const m = duel()
+    ok(m, SYSTEM, { a: 'timeout' }, T0 + PICK_SECS * 1000)
+    expect([m.phase, m.round]).toEqual(['playing', 0])
+  })
+  it('keeps the usual clock when one of the two may buy, and waits for the guest to say they are ready too', () => {
+    const m = duel(['a'])
+    expect(m.turnEndsAt).toBe(T0 + SHOP_SECS * 1000)
+    expect(m.ready).toEqual([])
+    ok(m, 'a', { a: 'buy', item: 'heavy' })
+    ok(m, 'a', { a: 'ready' })
+    expect(m.phase).toBe('shop')
+    ok(m, 'b', { a: 'ready' })
+    expect(m.phase).toBe('playing')
+  })
+  it('still does not open for the guests and bots of a hosted room', () => {
+    const m = lobby({}, { annGuest: true })
+    ok(m, 'a', { a: 'start' })
+    expect(m.phase).toBe('playing')
   })
 })

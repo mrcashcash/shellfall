@@ -4,7 +4,7 @@ import type { Rng } from './rng'
 import { bogged, canDrive, cellOf, driveCost, flightOf, inStruct, predictLanding, type World } from './sim'
 import { heightAt } from './terrain'
 import type { Aim, ItemId, Player, SimEvent, Tank, UpgradeId, WeaponId } from './types'
-import { BODIES, ITEMS, UPGRADES, UPGRADE_IDS, WEAPONS, WEAPON_IDS } from './weapons'
+import { BODIES, ITEMS, TRIDENT_FAN, UPGRADES, UPGRADE_IDS, WEAPONS, WEAPON_IDS } from './weapons'
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v)
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
@@ -15,6 +15,16 @@ const FLOOR = [0, 0.04, 0.01, 0.004]
 const SAFE_BLASTS = 1.5
 /** when the best aim a bot can find still lands this far from its target, something is in the way */
 const BLOCKED = 8
+
+/** True when a spot stands above the ground a few steps round it: fire poured on it runs off downhill. */
+export function onRise(w: World, at: { x: number; z: number }): boolean {
+  const here = heightAt(w.terrain, at.x, at.z)
+  const round = [[6, 0], [-6, 0], [0, 6], [0, -6]].map(([dx, dz]) => heightAt(w.terrain, at.x + dx, at.z + dz))
+  return here - round.reduce((a, b) => a + b, 0) / round.length > 1
+}
+
+/** True when a target is near enough that a Trident's three shells, which part as they fly, all still come down on it. */
+export const rowHolds = (range: number): boolean => range * TRIDENT_FAN < WEAPONS.trident.blast
 
 /** Finds the aim that lands nearest a point, by dry-running the ballistics and correcting. */
 function solve(w: World, me: Tank, at: { x: number; z: number }, weapon: WeaponId, elevations: number[]): { aim: Aim; miss: number } {
@@ -230,6 +240,10 @@ export function botAim(m: Match, botId: string, rng: Rng): Aim {
     const modest = owned.filter(id => WEAPONS[id].price < 1000)
     weapon = skill >= 2 && toughness > 60 && rng.next() < 0.5 ? pricey : modest.length ? modest[rng.int(0, modest.length - 1)] : 'slug'
   }
+  // of the two fires, the pool is for a foe in a hollow or on the flat, and the strip for one on a rise, where a pool would run away from them
+  if (!settled && skill >= 2 && (weapon === 'ember' || weapon === 'napalm') && owned.includes('ember') && owned.includes('napalm')) weapon = onRise(w, target.pos) ? 'napalm' : 'ember'
+  // of the two that spread, the row is for a foe near enough to take all three of its shells, and the column for one further off, where the range is the harder thing to judge
+  if (!settled && skill >= 2 && (weapon === 'scatter' || weapon === 'trident') && owned.includes('scatter') && owned.includes('trident')) weapon = rowHolds(range) ? 'trident' : 'scatter'
 
   found ??= solve(w, me, target.pos, weapon, elevations)
   if (!settled && found.miss > BLOCKED) {

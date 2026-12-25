@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { FORFEIT_MS, forfeits, joinCup, newCup, resultCup, startCup, viewCup, type Cup } from '../src/shared/tournament'
-import { SYSTEM, apply, createMatch } from '../src/shared/match'
+import { PICK_SECS, SYSTEM, apply, createMatch } from '../src/shared/match'
 import { makeRng } from '../src/shared/rng'
 import { RoomCore } from '../src/server/core'
 
@@ -113,6 +113,10 @@ describe('a tournament room', () => {
     core.hello('a', 'Ann', now)
     expect(m.phase).toBe('lobby')
     core.hello('b', 'Bob', now)
+    // neither had a room to choose a tank in together, so the match opens in a short stop where they can
+    expect(m.phase).toBe('shop')
+    now += PICK_SECS * 1000
+    core.alarm(now)
     expect(m.phase).toBe('playing')
     m.round = m.config.rounds
     for (let i = 0; i < 60 && m.phase !== 'over'; i++) {

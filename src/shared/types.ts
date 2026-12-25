@@ -127,6 +127,7 @@ export type SimEvent =
   | { k: 'blast'; t: number; pos: Vec3; r: number; kind: ShellKind }
   /** new heights for a w x d patch of the grid starting at (x0,z0) */
   | { k: 'terrain'; t: number; x0: number; z0: number; w: number; d: number; h: number[] }
+  /** dur: how many times round the table it burns */
   | { k: 'fire'; t: number; cells: number[]; dur: number }
   | { k: 'bolt'; t: number; pos: Vec3 }
   | { k: 'struct'; t: number; id: number; hp: number }
