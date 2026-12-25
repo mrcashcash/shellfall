@@ -119,6 +119,7 @@ interface Shell {
   id: number
   kind: ShellKind
   def: WeaponDef
+  flight: Flight
   pos: Vec3
   vel: Vec3
   t0: number
@@ -145,6 +146,39 @@ export function pull(pos: Vec3, vel: Vec3, mag: { x: number; y: number; z: numbe
   vel.x += dx * a; vel.y += dy * a; vel.z += dz * a
 }
 
+/** How a shell flies, where it differs from a plain one. */
+export interface Flight {
+  /** how many times faster than a plain shell it leaves the barrel */
+  speed: number
+  /** how much of the pull of the ground it feels */
+  gravity: number
+  /** whether the wind pushes it */
+  wind: boolean
+}
+const PLAIN: Flight = { speed: 1, gravity: 1, wind: true }
+/**
+ * The shells that do not fly like a plain one, and how. Everything that flies a shell reads this through `flightOf`
+ * and `fly`: the shot itself, the predicted landing, the bots' aiming and the player's aim guide. A new way of flying
+ * goes here and into `fly`, and nowhere else.
+ */
+const FLIGHT: Partial<Record<ShellKind, Partial<Flight>>> = {
+  lance: { speed: 2.2, gravity: 0.25, wind: false },
+}
+export const flightOf = (kind: ShellKind): Flight => ({ ...PLAIN, ...FLIGHT[kind] })
+
+/** One step of a shell through the air: magnets, the pull of the ground and the wind change its speed, then it moves. */
+export function fly(f: Flight, pos: Vec3, vel: Vec3, gravity: number, wind: { x: number; z: number }, magnets: readonly { x: number; y: number; z: number }[] = []): void {
+  for (const mag of magnets) pull(pos, vel, mag)
+  vel.y -= gravity * f.gravity * SIM_DT
+  if (f.wind) {
+    vel.x += wind.x * SIM_DT
+    vel.z += wind.z * SIM_DT
+  }
+  pos.x += vel.x * SIM_DT
+  pos.y += vel.y * SIM_DT
+  pos.z += vel.z * SIM_DT
+}
+
 /**
  * Plays out one shot to the end and returns what happened, in time order.
  * Mutates the world (terrain, tank positions, health). All shells in the air
@@ -161,9 +195,8 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
 
   const G = w.gravity ?? GRAVITY
   const def = WEAPONS[aim.weapon]
-  const lance = aim.weapon === 'lance'
   const dir = aimDir(aim.heading, aim.elevation)
-  const speed = (aim.power / 100) * MAX_SPEED * (shooter.barrel ?? 1) * (lance ? 2.2 : 1)
+  const speed = (aim.power / 100) * MAX_SPEED * (shooter.barrel ?? 1) * flightOf(aim.weapon).speed
   let nextId = 0
   let t = 0
   let landed = false
@@ -171,7 +204,7 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
   const spawned: Shell[] = []
 
   const spawn = (kind: ShellKind, d: WeaponDef, pos: Vec3, vel: Vec3) => {
-    spawned.push({ id: nextId++, kind, def: d, pos: { ...pos }, vel: { ...vel }, t0: t, age: 0, steps: 0, pts: [r2(pos.x), r2(pos.y), r2(pos.z)], bounces: 0, rolling: false, rollTime: 0 })
+    spawned.push({ id: nextId++, kind, def: d, flight: flightOf(kind), pos: { ...pos }, vel: { ...vel }, t0: t, age: 0, steps: 0, pts: [r2(pos.x), r2(pos.y), r2(pos.z)], bounces: 0, rolling: false, rollTime: 0 })
   }
   const finish = (s: Shell) => {
     s.pts.push(r2(s.pos.x), r2(s.pos.y), r2(s.pos.z))
@@ -291,7 +324,6 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
     }
 
     const wasRising = s.vel.y > 0
-    const isLance = s.kind === 'lance'
     if (s.kind === 'seeker' && s.vel.y < 0) {
       // on the way down it leans toward the nearest tank that is not its own
       let near: Tank | null = null, best = 45
@@ -310,15 +342,7 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
         s.vel.z += az * k
       }
     }
-    for (const mag of w.magnets ?? []) pull(s.pos, s.vel, mag)
-    s.vel.y -= G * (isLance ? 0.25 : 1) * SIM_DT
-    if (!isLance) {
-      s.vel.x += w.wind.x * SIM_DT
-      s.vel.z += w.wind.z * SIM_DT
-    }
-    s.pos.x += s.vel.x * SIM_DT
-    s.pos.y += s.vel.y * SIM_DT
-    s.pos.z += s.vel.z * SIM_DT
+    fly(s.flight, s.pos, s.vel, G, w.wind, w.magnets)
 
     if (!inBounds(s.pos.x, s.pos.z)) {
       // Off the map there is no ground: keep flying in case wind brings it back.
@@ -425,19 +449,16 @@ const r2Time = (t: number) => Math.round(t * 1e6) / 1e6
 
 /** Where a plain shell would land for this aim, ignoring tanks. Used by bots and the aim guide. */
 export function predictLanding(w: World, from: Tank, aim: Aim): Vec3 | null {
-  const lance = aim.weapon === 'lance'
+  const f = flightOf(aim.weapon), G = w.gravity ?? GRAVITY
   const saved = { heading: from.heading, elevation: from.elevation }
   from.heading = aim.heading; from.elevation = aim.elevation
   const p = muzzle(from)
   from.heading = saved.heading; from.elevation = saved.elevation
   const d = aimDir(aim.heading, aim.elevation)
-  const sp = (aim.power / 100) * MAX_SPEED * (from.barrel ?? 1) * (lance ? 2.2 : 1)
+  const sp = (aim.power / 100) * MAX_SPEED * (from.barrel ?? 1) * f.speed
   const v = { x: d.x * sp, y: d.y * sp, z: d.z * sp }
   for (let i = 0; i < MAX_SIM_TIME / SIM_DT; i++) {
-    for (const mag of w.magnets ?? []) pull(p, v, mag)
-    v.y -= (w.gravity ?? GRAVITY) * (lance ? 0.25 : 1) * SIM_DT
-    if (!lance) { v.x += w.wind.x * SIM_DT; v.z += w.wind.z * SIM_DT }
-    p.x += v.x * SIM_DT; p.y += v.y * SIM_DT; p.z += v.z * SIM_DT
+    fly(f, p, v, G, w.wind, w.magnets)
     if (!inBounds(p.x, p.z)) {
       if (p.y < -5 || Math.abs(p.x) > HALF + 40 || Math.abs(p.z) > HALF + 40) return null
       continue

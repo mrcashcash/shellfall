@@ -1,7 +1,7 @@
 import { FOG_SIGHT, FUEL_PER_UNIT, MAX_SLOPE_DRIVE, DECOY_RANGE, ELEV_MAX, ELEV_MIN, GRAVITY, HALF, MAX_SPEED, POWER_MAX, POWER_MIN, TANK_RADIUS, WATER_LEVEL } from './constants'
 import { priced, type Action, type Match } from './match'
 import type { Rng } from './rng'
-import { inStruct, predictLanding, type World } from './sim'
+import { flightOf, inStruct, predictLanding, type World } from './sim'
 import { heightAt } from './terrain'
 import type { Aim, ItemId, SimEvent, Tank, UpgradeId, WeaponId } from './types'
 import { ITEMS, UPGRADES, UPGRADE_IDS, WEAPONS, WEAPON_IDS } from './weapons'
@@ -15,8 +15,8 @@ const FLOOR = [0, 0.04, 0.01, 0.004]
 /** Finds the aim that lands nearest a point, by dry-running the ballistics and correcting. */
 function solve(w: World, me: Tank, at: { x: number; z: number }, weapon: WeaponId, elevations: number[]): { aim: Aim; miss: number } {
   const range = Math.hypot(at.x - me.pos.x, at.z - me.pos.z)
-  const lance = weapon === 'lance'
-  const topSpeed = MAX_SPEED * (me.barrel ?? 1) * (lance ? 2.2 : 1), g = (w.gravity ?? GRAVITY) * (lance ? 0.25 : 1)
+  const f = flightOf(weapon)
+  const topSpeed = MAX_SPEED * (me.barrel ?? 1) * f.speed, g = (w.gravity ?? GRAVITY) * f.gravity
   const wanted = Math.atan2(at.z - me.pos.z, at.x - me.pos.x)
   let best: Aim = { heading: me.heading, elevation: 45, power: 50, weapon: 'slug' }, bestMiss = Infinity
   for (const elevation of elevations) {

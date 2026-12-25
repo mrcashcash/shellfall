@@ -7,7 +7,7 @@ import { GRAVITY_MULT } from '../shared/match'
 import { ELEV_MAX, ELEV_MIN, FOG_SIGHT, GRAVITY, MAX_SPEED, POWER_MAX, POWER_MIN, SIM_DT } from '../shared/constants'
 import { PALETTE, type Effect } from '../shared/match'
 import { makeRng } from '../shared/rng'
-import { aimDir, muzzle, pull } from '../shared/sim'
+import { aimDir, flightOf, fly, muzzle } from '../shared/sim'
 import { applyPatch, flatten, generateTerrain, heightAt, type Patch } from '../shared/terrain'
 import type { Aim, Field, GearId, Pickup, SimEvent, Tank, Terrain, WeaponId } from '../shared/types'
 import { DIRECT_CASH, WEAPONS, arcShare } from '../shared/weapons'
@@ -1039,23 +1039,21 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     guide.visible = !!me && game.canAct()
     ghost.show(guide.visible, stage.time())
     if (!guide.visible || !me) return
-    const a = game.aim, lance = a.weapon === 'lance'
+    const a = game.aim, f = flightOf(a.weapon)
     const start = muzzle({ ...me, heading: a.heading, elevation: a.elevation })
     const d = aimDir(a.heading, a.elevation)
-    const sp = (a.power / 100) * MAX_SPEED * (me.barrel ?? 1) * (lance ? 2.2 : 1), g = GRAVITY * GRAVITY_MULT[store.view?.config.rules?.gravity ?? 'normal'] * (lance ? 0.25 : 1)
+    const sp = (a.power / 100) * MAX_SPEED * (me.barrel ?? 1) * f.speed, g = GRAVITY * GRAVITY_MULT[store.view?.config.rules?.gravity ?? 'normal']
     const wind = store.view?.wind ?? { x: 0, y: 0, z: 0 }
     // only the first stretch of the arc is drawn: enough to read the angle, not enough to aim for you
     // a player who has never finished a match sees more of it on their first few shots
     const fired = store.me()?.stats?.shots ?? 0
-    const span = arcShare(store.me()?.upgrades?.sight, fired < 3 && matchRecord().played === 0 ? fired : undefined) * ((2 * Math.max(4, d.y * sp)) / g) + 0.2
+    const span = arcShare(store.me()?.upgrades?.sight, fired < 3 && matchRecord().played === 0 ? fired : undefined) * ((2 * Math.max(4, d.y * sp)) / (g * f.gravity)) + 0.2
     const v = { x: d.x * sp, y: d.y * sp, z: d.z * sp }, p = { ...start }
     const steps = Math.max(1, Math.round(span / SIM_DT / guide.count))
+    const magnets = liveFields.filter(k => k.kind === 'magnet')
     for (let i = 0; i < guide.count; i++) {
       for (let s = 0; s < steps; s++) {
-        for (const f of liveFields) if (f.kind === 'magnet') pull(p, v, f)
-        v.y -= g * SIM_DT
-        if (!lance) { v.x += wind.x * SIM_DT; v.z += wind.z * SIM_DT }
-        p.x += v.x * SIM_DT; p.y += v.y * SIM_DT; p.z += v.z * SIM_DT
+        fly(f, p, v, g, wind, magnets)
       }
       m4.makeTranslation(p.x, p.y, p.z)
       guide.setMatrixAt(i, m4)
