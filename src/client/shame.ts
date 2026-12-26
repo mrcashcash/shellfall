@@ -11,11 +11,13 @@ export const MILES_OFF = 54
  * The shame a shot earned: `'own'` for hurting your own tank, `'miles'` for landing nowhere near anyone, or `null`.
  * `tanks` is every tank on the field, decoys and range targets included; `fun` is false in Serious mode.
  * Never on a shot that earned a finisher, on a Spotting Round, or with a shell that is not meant to hit.
+ * In `fog` a shell that came down is never called miles off: that would tell the shooter whether a tank they cannot see is near.
  */
 export function shameOf(
   shot: { shooter: string; aim: Aim; events: readonly SimEvent[]; finish?: Finish; spot?: unknown },
   tanks: readonly { id: string; pos: Vec3; alive: boolean; decoy?: string; target?: boolean }[],
   fun: boolean,
+  fog = false,
 ): 'own' | 'miles' | null {
   if (!fun || shot.finish) return null
   // a stored shot may have lost its `spot` mark; its shell still says what it was
@@ -39,7 +41,7 @@ export function shameOf(
   const others = tanks.filter(t => t.alive && t.id !== me)
   if (!others.length) return null
   if (missed) return 'miles'
-  if (!blasts.length) return null
+  if (fog || !blasts.length) return null
   const near = blasts.some(b => others.some(t => Math.hypot(b.x - t.pos.x, b.z - t.pos.z) <= MILES_OFF))
   return near ? null : 'miles'
 }

@@ -169,7 +169,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   /** the finisher the shot now playing will end with, if it earned one: its tank is wrecked whole, and the toast names it */
   let pending: Finish | null = null
   /** a finisher being watched: the seconds it has left, and what to call when it is over */
-  let gag: { left: number; done: () => void; /** how the player's view was framed before it */ view: readonly [dist: number, pitch: number] } | null = null
+  let gag: { left: number; /** real seconds since it began */ real: number; done: () => void; /** how the player's view was framed before it */ view: readonly [dist: number, pitch: number] } | null = null
   /** the tank a finisher is coming for or playing on: its wreck does not smoke until that is over */
   let quiet: string | null = null
   /** seconds left of a shame moment: the camera stays on it, and only then goes to the player whose turn has begun meanwhile (`owed`) */
@@ -670,7 +670,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         pending = e.finish ?? null
         quiet = e.finish?.tank ?? null
         // worked out from the field as it stood when the gun went off
-        const shame = shameOf(e, v.tanks, funOn(v.config)), rev = store.terrainRev
+        const shame = shameOf(e, v.tanks, funOn(v.config), v.weather === 'fog'), rev = store.terrainRev
         await run(e.events, e.pickups, !!e.final, plan, shame ? { kind: shame, shooter: e.shooter } : undefined)
         pending = null
         // the finisher belongs to this first showing only: the second showings below stop at the knock-out, as they always have
@@ -694,7 +694,9 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     const u = units.get(f.tank), p = u?.model.group.position
     const seen = !!u && !!p && !!u.wreck && u.model.group.visible && (f.tank === store.you || !(inSmoke(p.x, p.z) || lostInFog(p.x, p.z)))
     if (!u || !p || !seen || skipped || document.hidden) { endState(f); return Promise.resolve() }
-    const view = rig.framing
+    const view = rig.framing, at = tankOf(f.tank)?.pos
+    // still falling or sliding when the shot's time was up: it is put where it ends, or the finisher would land in the air above it
+    if (at && (u.fall || u.slide)) { p.set(at.x, at.y, at.z); u.fall = u.slide = null; u.model.setChute(false) }
     if (!calm.matches) {
       rig.follow(null)
       const [up, far, pitch] = finisherView(f.kind, upright())
@@ -709,7 +711,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     document.body.classList.remove('finale')
     // marked on the page like the round's replay and the kill cam are, for the time it is on
     document.body.classList.add('finisher')
-    return new Promise(done => { gag = { left: secs, done, view }; store.emit() })
+    return new Promise(done => { gag = { left: secs, real: 0, done, view }; store.emit() })
   }
   /** The finisher being watched is over, or is cut short: it is left as it would have ended, and the shot goes on. */
   function endGag(): void {
@@ -718,8 +720,9 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     gag = null
     document.body.classList.remove('finisher')
     finishers.finish()
-    // the next turn only moves what is looked at, so the view goes back to standing as far off as it did
-    rig.frame(...g.view)
+    // the next turn only moves what is looked at, so the view goes back to standing as far off as it did,
+    // unless the player turned or zoomed it meanwhile and so has chosen their own
+    if (rig.idle() >= g.real) rig.frame(...g.view)
     g.done()
   }
 
@@ -1224,7 +1227,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         stage.scene.add(u.model.group)
       }
       const g = u.model.group
-      if (!play) {
+      if (!play && !gag) {
         g.position.set(s.x, s.y, s.z)
         u.fall = null
         u.slide = null
@@ -1290,12 +1293,13 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         // a new round opens with a look round the island; touching the aim or the view ends it at once
         if (store.you && v.phase === 'playing' && !play && !calm.matches && !document.hidden && v.tanks.every(t => !t.shots)) { sweep = sweepTake({ x: 0, y: 12, z: 0 }, 1.9, 3.8); rig.film(sweep) }
       }
-      if (!play) { liveFires = v.fires; liveFields = v.fields ?? []; liveCharges = v.charges ?? []; syncCrates(v.crates ?? []); for (const c of v.fires) light(c) }
+      // while a finisher plays, the last state is still the one from before its shot: what the shot did stays as it was shown
+      if (!play && !gag) { liveFires = v.fires; liveFields = v.fields ?? []; liveCharges = v.charges ?? []; syncCrates(v.crates ?? []); for (const c of v.fires) light(c) }
       syncMines()
       syncFields()
       syncCharges()
       if (spotMark.visible && !play && (v.turn !== spotFor || (v.phase !== 'playing' && v.phase !== 'resolving'))) spotMark.visible = false
-      if (!play) structures.sync(mode === 'match' ? v.structs ?? [] : [])
+      if (!play && !gag) structures.sync(mode === 'match' ? v.structs ?? [] : [])
       hillMark.visible = hillBeam.visible = mode === 'match' && !!v.hill
       if (v.hill) {
         const y = ground(v.hill.x, v.hill.z)
@@ -1466,7 +1470,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     stepPlayback(dt)
     // a finisher runs at the pace the match is being watched at, and never in slow motion
     finishers.update(real * rate)
-    if (gag && (gag.left -= real * rate) <= 0) endGag()
+    if (gag) { gag.real += real; if ((gag.left -= real * rate) <= 0) endGag() }
     if (gaze.left > 0 && (gaze.left -= real * rate) <= 0) endGaze()
     const shell = play?.flying[0]?.obj
     tracer.intensity = shell ? (stage.night() ? 420 : 90) : 0

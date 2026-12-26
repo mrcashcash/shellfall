@@ -55,6 +55,12 @@ describe('shame moments', () => {
     expect(shameOf(shot([blast(100 - MILES_OFF - 0.01)]), two(), true)).toBe('miles')
   })
 
+  it('in fog never says how far off a tank was, only that the shell left the map', () => {
+    expect(shameOf(shot([blast(30)]), two(), true, true)).toBe(null)
+    expect(shameOf(shot([miss]), two(), true, true)).toBe('miles')
+    expect(shameOf(shot([blast(2), hit('a', 'a')]), two(), true, true)).toBe('own')
+  })
+
   it('measures along the ground, not up and down', () => {
     expect(shameOf(shot([blast(60, 0, 500)]), two(), true)).toBe(null)
   })
