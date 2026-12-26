@@ -169,7 +169,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
   /** the finisher the shot now playing will end with, if it earned one: its tank is wrecked whole, and the toast names it */
   let pending: Finish | null = null
   /** a finisher being watched: the seconds it has left, and what to call when it is over */
-  let gag: { left: number; done: () => void } | null = null
+  let gag: { left: number; done: () => void; /** how the player's view was framed before it */ view: readonly [dist: number, pitch: number] } | null = null
   /** the tank a finisher is coming for or playing on: its wreck does not smoke until that is over */
   let quiet: string | null = null
   /** seconds left of a shame moment: the camera stays on it, and only then goes to the player whose turn has begun meanwhile (`owed`) */
@@ -560,10 +560,11 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       if (change.heading !== undefined) rig.behind(a.heading)
       store.emit()
     },
-    armed: loadArmed(localStorage),
+    // the browser may refuse even to hand the storage over, so it is reached for only inside the guarded read and write
+    armed: loadArmed({ getItem: k => localStorage.getItem(k) }),
     setArmed(a) {
       game.armed = a
-      saveArmed(localStorage, a)
+      saveArmed({ setItem: (k, v) => localStorage.setItem(k, v) }, a)
       store.emit()
     },
     fire() {
@@ -669,11 +670,12 @@ export function createGame(canvas: HTMLCanvasElement): Game {
         pending = e.finish ?? null
         quiet = e.finish?.tank ?? null
         // worked out from the field as it stood when the gun went off
-        const shame = shameOf(e, v.tanks, funOn(v.config))
+        const shame = shameOf(e, v.tanks, funOn(v.config)), rev = store.terrainRev
         await run(e.events, e.pickups, !!e.final, plan, shame ? { kind: shame, shooter: e.shooter } : undefined)
         pending = null
         // the finisher belongs to this first showing only: the second showings below stop at the knock-out, as they always have
-        if (e.finish) await showFinish(e.finish)
+        // and only to the ground it was fired on: a replay that jumped elsewhere meanwhile is already showing another round
+        if (e.finish && store.terrainRev === rev) await showFinish(e.finish)
         quiet = null
         // by now the server may be a turn ahead; whatever it sent waits its turn behind this, so the match itself is untouched
         const cam = planKillCam({ effect: e, you: store.you, phase: store.view?.phase, tanks: store.view?.tanks ?? [], skipped, hidden: document.hidden, reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches })
@@ -692,6 +694,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     const u = units.get(f.tank), p = u?.model.group.position
     const seen = !!u && !!p && !!u.wreck && u.model.group.visible && (f.tank === store.you || !(inSmoke(p.x, p.z) || lostInFog(p.x, p.z)))
     if (!u || !p || !seen || skipped || document.hidden) { endState(f); return Promise.resolve() }
+    const view = rig.framing
     if (!calm.matches) {
       rig.follow(null)
       const [up, far, pitch] = finisherView(f.kind, upright())
@@ -706,7 +709,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     document.body.classList.remove('finale')
     // marked on the page like the round's replay and the kill cam are, for the time it is on
     document.body.classList.add('finisher')
-    return new Promise(done => { gag = { left: secs, done }; store.emit() })
+    return new Promise(done => { gag = { left: secs, done, view }; store.emit() })
   }
   /** The finisher being watched is over, or is cut short: it is left as it would have ended, and the shot goes on. */
   function endGag(): void {
@@ -715,6 +718,8 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     gag = null
     document.body.classList.remove('finisher')
     finishers.finish()
+    // the next turn only moves what is looked at, so the view goes back to standing as far off as it did
+    rig.frame(...g.view)
     g.done()
   }
 

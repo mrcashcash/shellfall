@@ -12,6 +12,8 @@ export interface CameraRig {
   /** Ease round to sit behind a heading. */
   behind(heading: number): void
   frame(dist: number, pitch: number): void
+  /** how far off and how steeply the player's own view stands, as `frame` takes them */
+  readonly framing: readonly [dist: number, pitch: number]
   addShake(amount: number): void
   /** a brief jump of the lens toward what is in view, 0 to 1 */
   punch(amount: number): void
@@ -110,6 +112,7 @@ export function createCameraRig(camera: THREE.PerspectiveCamera, dom: HTMLElemen
     // while a finger or the mouse is steering, the view is already where the player put it
     behind: heading => { if (pointers.size === 0) wantYaw = wrap(heading + Math.PI) },
     frame: (d, p) => { wantDist = d; pitch = p },
+    get framing() { return [wantDist, pitch] as const },
     addShake: amount => { shake = Math.min(3, shake + amount) },
     punch: amount => { if (!calm.matches) kick = Math.min(1, Math.max(kick, amount)) },
     film: t => { if (!t) return letGo(take?.away ?? 1); base = weight > 0 ? still(view) : null; take = t; weight = t.glide <= 0 ? 1 : 0 },
