@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { finisherPlan, planEnd, type FinisherStep } from '../src/client/finisher'
+import { LEAN_MAX, finisherPlan, finisherView, leanOf, planEnd, type FinisherStep } from '../src/client/finisher'
 import { FINISHERS, FINISH_SECS } from '../src/shared/finish'
 
 const full = { calm: false, low: false }
@@ -96,5 +96,36 @@ describe('the toast for a finisher', () => {
       expect(said, k).not.toMatch(/[{}]/)
     }
     expect(format(words['game.finish.hand'], { by: 'Ana', name: 'Ben' })).toBe('Ana flattened Ben')
+  })
+})
+
+describe('how a hand lies on a slope', () => {
+  it('follows a gentle slope and flat ground as they are', () => {
+    expect(leanOf(0, 0)).toEqual([0, 0])
+    expect(leanOf(0.1, -0.2)).toEqual([0.1, -0.2])
+  })
+  it('leans no further than its limit on a crater wall, and the same way as the wall', () => {
+    const [x, z] = leanOf(1.2, -0.9)
+    expect(Math.hypot(x, z)).toBeCloseTo(LEAN_MAX)
+    expect(x / z).toBeCloseTo(1.2 / -0.9)
+  })
+})
+
+describe('how a finisher is framed', () => {
+  /** how far down the picture, 0 at the top and 1 at the bottom, a thing this high above the wreck is drawn; `raise` is how much an upright phone lifts the picture */
+  const down = (view: readonly [number, number, number], high: number, raise = 0): number => {
+    const [up, far, pitch] = view, dy = high - up
+    return 0.5 - (dy * Math.cos(pitch)) / (far - dy * Math.sin(pitch)) / (2 * Math.tan((25 * Math.PI) / 180)) - raise
+  }
+  // an upright phone leaves the strip between the turn banner and the aiming panel
+  it.each([...FINISHERS, 'sink'] as const)('keeps the wreck between the banner and the panels of an upright phone: %s', k => {
+    const at = down(finisherView(k, true), 0, 0.2)
+    expect(at).toBeGreaterThan(0.33)
+    expect(at).toBeLessThan(0.46)
+  })
+  it('has the plane in the picture as well as the wreck', () => {
+    expect(down(finisherView('strike', true), 27, 0.2)).toBeGreaterThan(0.21)
+    expect(down(finisherView('strike', false), 27)).toBeGreaterThan(0.22)
+    expect(down(finisherView('strike', false), 0)).toBeLessThan(0.63)
   })
 })

@@ -5,7 +5,7 @@
 // The tumbleweed of a shot that landed miles from anyone is here too: it needs the same things and is cleared away with them.
 import * as THREE from 'three'
 import type { FinisherId } from '../../shared/finish'
-import { finisherPlan, planEnd, type Cue, type FinisherStep } from '../finisher'
+import { finisherPlan, finisherView, leanOf, planEnd, type Cue, type FinisherStep } from '../finisher'
 import { Builder, box, rbox, rod, slab, torus, type Mat } from './build'
 
 export interface FinisherDeps {
@@ -26,6 +26,8 @@ export interface FinisherDeps {
 
 /** What a finisher is played on. */
 export interface FinishAt {
+  /** an upright phone, which needs its own framing */
+  upright: boolean
   wreck: THREE.Object3D
   /** leaves the wreck squashed; called when the hand lands */
   flat(): void
@@ -588,13 +590,15 @@ export function createFinishers(deps: FinisherDeps): Finishers {
         })
         break
       }
-      case 'sink':
+      case 'sink': {
         r.sink = makeSink(r, s.at, s.secs ?? 0.6)
         if (r.flight) r.sink.from.copy(along(r, (s.at - r.flight.at) / r.flight.secs, v3)).setY(r.flight.y - 1.4)
         // the picture goes in after it
-        deps.rig.target(r.top.x, r.top.y, r.top.z)
-        deps.rig.frame(34, 0.8)
+        const [up, far, pitch] = finisherView('sink', r.at.upright)
+        deps.rig.target(r.top.x, r.top.y + up, r.top.z)
+        deps.rig.frame(far, pitch)
         break
+      }
       case 'anvil': {
         const a = r.anvil = makeAnvil(r, s.at)
         a.obj.quaternion.copy(a.rest)
@@ -762,7 +766,7 @@ export function createFinishers(deps: FinisherDeps): Finishers {
       this.finish()
       const steps = finisherPlan(kind, o), end = planEnd(steps)
       const pos = at.wreck.getWorldPosition(new THREE.Vector3())
-      const e = 6, n = new THREE.Vector3(ground(pos.x - e, pos.z) - ground(pos.x + e, pos.z), e * 2, ground(pos.x, pos.z - e) - ground(pos.x, pos.z + e)).normalize()
+      const e = 6, [nx, nz] = leanOf((ground(pos.x - e, pos.z) - ground(pos.x + e, pos.z)) / (e * 2), (ground(pos.x, pos.z - e) - ground(pos.x, pos.z + e)) / (e * 2)), n = new THREE.Vector3(nx, 1, nz).normalize()
       run = {
         steps, idx: 0, time: 0, end, at, kind, low: o.low, pos, falls: [], bits: [], dusty: { at: 0, from: 0, to: 0 },
         face: new THREE.Quaternion().setFromAxisAngle(UP, -deps.rig.yaw), top: kind === 'hand' || !steps.length ? pos.clone() : topOf(at.wreck),

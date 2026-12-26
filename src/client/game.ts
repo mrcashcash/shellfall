@@ -16,6 +16,7 @@ import type { Aim, Charge, Field, GearId, Pickup, SimEvent, Tank, Terrain, Weapo
 import { DIRECT_CASH, WEAPONS, arcShare, driveOf } from '../shared/weapons'
 import { audio } from './audio'
 import { loadArmed, saveArmed, type Armed } from './armed'
+import { finisherView } from './finisher'
 // many things here are called `t` (a tank), so the dictionary lookup goes by another name
 import { crateText, nm, t as say, td } from './i18n'
 import { h } from './dom'
@@ -693,14 +694,16 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     if (!u || !p || !seen || skipped || document.hidden) { endState(f); return Promise.resolve() }
     if (!calm.matches) {
       rig.follow(null)
-      // from well above: a wreck often lies in the crater that finished it, and the hand goes down there after it.
-      // The air strike is seen from further off, to have the plane in the picture, and the anvil from lower, to see it coming
-      const [up, far, pitch] = f.kind === 'strike' ? [11, 52, 0.74] : f.kind === 'piano' ? [5, 32, 0.7] : [2, 36, 0.92]
+      const [up, far, pitch] = finisherView(f.kind, upright())
       rig.target(p.x, p.y + up, p.z)
-      rig.frame(far, pitch)
+      // a replay's bar lifts the picture, and the plane with it: a little further off, it is still in it
+      rig.frame(f.kind === 'strike' && overBar() > 0.1 ? far * 1.2 : far, pitch)
     }
-    const secs = finishers.play(f.kind, { wreck: u.model.group, flat: () => squash(f.tank), down: () => !!units.get(f.tank)?.wreck }, { calm: calm.matches, low: stage.low })
+    const secs = finishers.play(f.kind, { upright: upright(), wreck: u.model.group, flat: () => squash(f.tank), down: () => !!units.get(f.tank)?.wreck }, { calm: calm.matches, low: stage.low })
     if (secs <= 0) return Promise.resolve()
+    // a match watched at speed gets here with the slow motion of the last shot still on
+    slowLeft = 0
+    document.body.classList.remove('finale')
     // marked on the page like the round's replay and the kill cam are, for the time it is on
     document.body.classList.add('finisher')
     return new Promise(done => { gag = { left: secs, done }; store.emit() })
@@ -735,7 +738,8 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     if (shooter !== store.you && (inSmoke(p.x, p.z) || lostInFog(p.x, p.z))) return
     // a cut, not a glide: it was a long way off, and the gliding would take as long as the joke
     rig.cut()
-    rig.target(p.x, p.y + 2, p.z, true)
+    // on an upright phone the tank sits lower than usual, or the tumbleweed would go by behind the turn banner
+    rig.target(p.x, p.y + (upright() ? 8 : 2), p.z, true)
     gaze = { left: finishers.tumble(p, stage.low), owed: false }
   }
   /** The shame moment is over: the camera goes where the turn that began meanwhile would have sent it. */
@@ -1529,6 +1533,14 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     dress(real)
   })
 
+  /** An upright phone: the panels take the lower half of its picture. */
+  function upright(): boolean { return window.innerWidth < 700 && window.innerHeight > window.innerWidth }
+  /** How far the picture is lifted, as a part of its height, to keep a wreck clear of the bar a replay is watched with. */
+  function overBar(): number {
+    const bar = document.querySelector('.replay-bar')
+    return bar ? THREE.MathUtils.clamp(0.76 - bar.getBoundingClientRect().top / window.innerHeight, 0, 0.25) : 0
+  }
+
   /** What the lens does besides pointing: soft backgrounds, names and framing, for the pictures that are only looked at. */
   function dress(dt: number): void {
     const shown = document.body.classList, second = shown.contains('replay') || shown.contains('killcam')
@@ -1547,7 +1559,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     const next = Math.abs(want - aside) < 0.0005 ? want : aside + (want - aside) * (1 - Math.exp(-dt * 3))
     // an upright phone in a match: the aiming and shell panels fill the lower half, so the picture sits in what is left above them
     const phase = store.view?.phase
-    const high = !menu && !portrait && window.innerWidth < 700 && window.innerHeight > window.innerWidth && (phase === 'playing' || phase === 'resolving') ? 0.2 : 0
+    const high = !menu && !portrait && upright() && (phase === 'playing' || phase === 'resolving') ? 0.2 : gag ? overBar() : 0
     const up = Math.abs(high - lift) < 0.0005 ? high : lift + (high - lift) * (1 - Math.exp(-dt * 3))
     if (next === aside && up === lift) return
     aside = next; lift = up

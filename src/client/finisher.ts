@@ -60,6 +60,33 @@ export function finisherPlan(kind: FinisherId, o: { calm: boolean; low: boolean 
   return steps.sort((a, b) => a.at - b.at)
 }
 
+/**
+ * How a finisher is framed: how far above the wreck the camera looks, how far off it stands and how steeply it looks down.
+ * `sink` is the closer look the air strike ends with. All of it is from well above, because a wreck often lies in the
+ * crater that finished it. The air strike is seen from further off, to have the plane in the picture, and the anvil from
+ * lower, to see it coming. An `upright` phone has only a strip between its banner and its panels to show it in, so there
+ * everything is further off and lower in the picture.
+ */
+export function finisherView(what: FinisherId | 'sink', upright: boolean): readonly [up: number, far: number, pitch: number] {
+  switch (what) {
+    case 'hand': return upright ? [8, 56, 0.92] : [2, 36, 0.92]
+    case 'strike': return upright ? [20, 80, 0.95] : [11, 60, 0.8]
+    case 'piano': return upright ? [8, 52, 0.75] : [5, 32, 0.7]
+    case 'sink': return upright ? [6, 50, 0.8] : [0, 34, 0.8]
+  }
+}
+
+/** the steepest a hand lies over with the ground, as a slope: about 17 degrees */
+export const LEAN_MAX = 0.3
+/**
+ * The slope a hand lies along, from the slope of the ground under the wreck. A wreck on the wall of a crater can lie very
+ * steeply; a hand that leaned as far would bring its arm down between the wreck and whoever is watching.
+ */
+export function leanOf(x: number, z: number): [x: number, z: number] {
+  const k = Math.min(1, LEAN_MAX / Math.max(1e-9, Math.hypot(x, z)))
+  return [x * k, z * k]
+}
+
 /** When the last beat is over, in seconds from the start. 0 for an empty plan. */
 export function planEnd(steps: FinisherStep[]): number {
   let end = 0
