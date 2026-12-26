@@ -180,6 +180,18 @@ describe('finisher sounds', () => {
     audio.cue('keys', 0)
     for (const hz of [131, 185, 196]) expect(freqs()).toContain(hz)
   })
+  it("silences the hand's own sounds too when it is cut short", () => {
+    const closed: number[] = []
+    const real = FakeContext.prototype.createGain
+    FakeContext.prototype.createGain = function (this: FakeContext) { const n = real.call(this); n.gain.setTargetAtTime = (v?: number) => { closed.push(v ?? -1) }; return n } as typeof real
+    try {
+      audio.hush(true)
+      closed.length = 0
+      for (const c of ['shadow', 'hand', 'slam', 'lift'] as const) audio.cue(c, 40)
+      audio.hush(true)
+      expect(closed).toEqual([0, 0, 0, 0])
+    } finally { FakeContext.prototype.createGain = real }
+  })
   it('silences everything when a finisher is cut short, and only the engine when it ends by itself', () => {
     const closed: number[] = []
     const real = FakeContext.prototype.createGain

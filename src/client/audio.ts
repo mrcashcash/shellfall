@@ -817,20 +817,20 @@ export const audio = {
         for (let i = 0; i < 11; i++) { const hz = 1300 + Math.random() * 1500; osc(v, 'triangle', hz, hz * 0.9, 0.35 + Math.random() * 0.6, 0.035, 0.1, 0.001) } // keys on the ground
       } else if (name === 'shadow') {
         // something very large is on its way: a low swell of air
-        const v = voice(NORMAL, 0.8, dist, 0.2)
+        const v = gated(voice(NORMAL, 0.8, dist, 0.2), 0.8)
         if (!v) return
         hiss(v, 'lowpass', 140, 420, 0, 0.75, 0.3, 0.8, 0.5)
         osc(v, 'sine', 70, 48, 0.1, 0.6, 0.18, 0.3)
       } else if (name === 'hand') {
         // the falling whistle: it drops a long way in pitch in the third of a second it has
-        const v = voice(HIGH, 0.45, dist, 0.1)
+        const v = gated(voice(HIGH, 0.45, dist, 0.1), 0.45)
         if (!v) return
         osc(v, 'sine', 1900, 420, 0, 0.36, 0.2, 0.05)
         osc(v, 'triangle', 2850, 640, 0, 0.36, 0.05, 0.05)
         hiss(v, 'bandpass', 2600, 700, 0, 0.36, 0.32, 5, 0.12)
       } else if (name === 'slam') {
         // the thud, with the wreck giving way under it
-        const v = voice(HIGH, 1.1, dist, 0.3)
+        const v = gated(voice(HIGH, 1.1, dist, 0.3), 1.1)
         if (!v) return
         osc(v, 'sine', 120, 30, 0, 0.5, 1, 0.002)
         osc(v, 'triangle', 62, 24, 0, 0.8, 0.6, 0.004, v.wet)
@@ -840,7 +840,7 @@ export const audio = {
         osc(v, 'sine', 371, 250, 0.03, 0.16, 0.14, 0.002)
       } else if (name === 'lift') {
         // the hand comes away from what it flattened with a small squeak
-        const v = voice(NORMAL, 0.5, dist, 0.08)
+        const v = gated(voice(NORMAL, 0.5, dist, 0.08), 0.5)
         if (!v) return
         osc(v, 'sine', 780, 1650, 0, 0.11, 0.16, 0.01)
         osc(v, 'triangle', 1560, 3300, 0, 0.11, 0.04, 0.01)
