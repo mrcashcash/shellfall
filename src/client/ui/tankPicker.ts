@@ -1,3 +1,4 @@
+import { tankDescription, type Balance } from '../../shared/balance'
 import { PALETTE } from '../../shared/match'
 import type { Player } from '../../shared/types'
 import { css, h } from '../dom'
@@ -16,7 +17,7 @@ export const group = (label: string, cls: string, kids: unknown, note?: string |
  * A player's own tank: its colour, its body, and the looks they have earned. Shown in the room before a match, and again
  * in the supply stop before the first round, which is the last moment any of it can be changed.
  */
-export function tankPicker(link: Link, me: Player, players: readonly Player[]): HTMLElement[] {
+export function tankPicker(link: Link, me: Player, players: readonly Player[], balance?: Balance): HTMLElement[] {
   const taken = new Set(players.filter(p => p.id !== me.id).map(p => p.color))
   const counters = readCounters(), paintOpen = unlocked(counters), nextPaint = paintOpen.indexOf(false)
   return [
@@ -31,7 +32,7 @@ export function tankPicker(link: Link, me: Player, players: readonly Player[]): 
         type: 'button', class: me.body === i ? 'on' : '', 'aria-pressed': String(me.body === i), onclick: () => link.act({ a: 'setup', body: i }),
       }, src && h('img', { src, alt: '', width: 288, height: 192 }), h('span', null, t(`body.${i}.name`)))
     })),
-    h('p', { class: 'perk' }, h('strong', null, td(`body.${me.body}.name`)), ' ', td(`body.${me.body}.desc`)),
+    h('p', { class: 'perk' }, h('strong', null, td(`body.${me.body}.name`)), ' ', balance?.tanks ? tankDescription(me.body, balance) : td(`body.${me.body}.desc`)),
     group(t('lobby.look.paint'), 'chips', PAINTS.map((_, i) => {
       const on = (me.paint ?? 0) === i, locked = !paintOpen[i] && !on
       return h('button', {

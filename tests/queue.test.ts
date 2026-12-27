@@ -345,6 +345,16 @@ describe('open games: more kinds', () => {
     expect(m.config.mode).not.toBe(modeOfDay(dayOf(T0)))
     expect(kind('skirmish').config.mode).toBe('classic')
   })
+  it('uses the mode presets at open tables and changes them when the daily rotation changes', () => {
+    const m = createMatch('ABCDE', 5)
+    const today = modeOfDay(dayOf(T0)), tomorrow = modeOfDay(dayOf(T0 + 86_400_000))
+    m.config.balance = { modes: { [today]: { rounds: 7, cash: 900 }, [tomorrow]: { turnSecs: 65, cash: 2400 } } }
+    apply(m, SYSTEM, { a: 'queue', id: 'day' }, T0)
+    expect(m.config).toMatchObject({ mode: today, rounds: 7, turnSecs: 40, cash: 900 })
+    apply(m, SYSTEM, { a: 'join', id: 'a', name: 'A' }, T0 + 86_400_000)
+    expect(m.config).toMatchObject({ mode: tomorrow, rounds: 3, turnSecs: 65, cash: 2400 })
+    expect(m.players[0].money).toBe(2400)
+  })
   it('seats a team kind in two sides, and needs all four for 2 v 2', () => {
     const m = kind('pairs', 'a', 'b', 'c')
     expect(m.config.teams).toBe(true)

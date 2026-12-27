@@ -1,3 +1,5 @@
+import type { Balance } from './balance'
+
 /** What the client, the Worker and the account book all have to agree on. */
 
 /** A username: 3 to 20 letters, digits, dots, dashes or underscores. Upper and lower case are the same name. */
@@ -54,6 +56,7 @@ export interface Settings {
   /** the money a new room starts everyone on */ cash: number
   /** the most an account's bank can hold */ bankCap: number
   /** what the shop charges in a new room, as a percentage of the listed prices */ prices: number
+  balance?: Balance
 }
 /** the least and the most the shop's prices can be set to, in percent */
 export const PRICE_PCT = { min: 25, max: 400 }

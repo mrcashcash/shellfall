@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ELEV_MAX, ELEV_MIN, HALF, POWER_MAX, POWER_MIN } from '../src/shared/constants'
-import { botAim, botDrive, botShop } from '../src/shared/bot'
+import { botAim, botDrive, botGear, botShop } from '../src/shared/bot'
 import { SYSTEM, apply, createMatch, currentPlayerId } from '../src/shared/match'
 import { makeRng } from '../src/shared/rng'
 import { predictLanding } from '../src/shared/sim'
@@ -26,6 +26,49 @@ function duel(windX = 0) {
 }
 
 describe('bots', () => {
+  it('uses the selected difficulty’s configured spread and attack shell preferences', () => {
+    const { m, bot } = duel()
+    m.weather = 'clear'
+    bot.ammo.heavy = 3
+    m.config.balance = { bots: { sharp: {
+      initialError: 0, minError: 0, shellChance: 100, shellHull: 0, premiumChance: 100, premiumHull: 0,
+    } } }
+    const first = botAim(m, bot.id, makeRng(1))
+    expect(first.weapon).toBe('heavy')
+    expect(botAim(m, bot.id, makeRng(2))).toEqual(first)
+    m.config.balance.bots!.sharp!.shellChance = 0
+    expect(botAim(m, bot.id, makeRng(1)).weapon).toBe('slug')
+    m.config.campaign = 0
+    expect(botAim(m, bot.id, makeRng(1))).not.toEqual(botAim(m, bot.id, makeRng(2)))
+  })
+
+  it('limits shopping to the configured share of its cash and skips disabled shell purchases', () => {
+    const { m, bot } = duel()
+    bot.money = 4000
+    bot.items.chute = 0
+    m.config.balance = { bots: { sharp: { budget: 10, buyShells: 0, repairCash: -1, upgradeCash: -1, gearCash: -1 } } }
+    const items = botShop(m, bot.id)
+    expect(items).toContain('chute')
+    expect(items.every(id => Object.hasOwn(ITEMS, id))).toBe(true)
+    const cost = items.reduce((sum, id) => sum + ITEMS[id as keyof typeof ITEMS].price, 0)
+    expect(cost).toBeLessThanOrEqual(400)
+    m.config.balance.bots!.sharp!.budget = 0
+    expect(botShop(m, bot.id)).toEqual([])
+  })
+
+  it('checks the configured hull and wind thresholds before using gear', () => {
+    const { m, bot, me } = duel(4)
+    bot.items.calm = 1
+    bot.items.cell = 1
+    me.hp = 65
+    m.config.balance = { bots: { sharp: { calmWind: 3.5, cellHull: 70 } } }
+    expect(botGear(m, bot.id, makeRng(1))).toEqual({ a: 'use', item: 'cell' })
+    m.config.balance.bots!.sharp!.cellHull = 0
+    expect(botGear(m, bot.id, makeRng(1))).toEqual({ a: 'use', item: 'calm' })
+    m.config.balance.bots!.sharp!.calmWind = -1
+    expect(botGear(m, bot.id, makeRng(1))).toBeNull()
+  })
+
   it('lands a shot close to a target 100 units away', () => {
     const { m, bot, me, foe } = duel()
     const aim = botAim(m, bot.id, makeRng(1))

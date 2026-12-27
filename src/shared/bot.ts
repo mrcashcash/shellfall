@@ -1,16 +1,15 @@
-import { FOG_SIGHT, FUEL_PER_UNIT, DECOY_RANGE, FLARE_CLEAR, FLARE_RANGE, ELEV_MAX, ELEV_MIN, GRAVITY, HALF, MAX_SPEED, POWER_MAX, POWER_MIN, TANK_RADIUS, WATER_LEVEL } from './constants'
-import { crateCap, priced, rulesOf, type Action, type Match } from './match'
+import { botProfile } from './botProfiles'
+import { gearDef, gearEffect, gearInRange, tankDef, upgradeDef, weaponDef, type Balance } from './balance'
+import { FOG_SIGHT, FUEL_PER_UNIT, FLARE_CLEAR, ELEV_MAX, ELEV_MIN, GRAVITY, HALF, MAX_SPEED, POWER_MAX, POWER_MIN, TANK_RADIUS, WATER_LEVEL } from './constants'
+import { balanceOf, crateCap, priced, rulesOf, type Action, type Match } from './match'
 import type { Rng } from './rng'
 import { bogged, canDrive, cellOf, driveCost, flightOf, inStruct, predictLanding, type World } from './sim'
 import { heightAt } from './terrain'
 import type { Aim, ItemId, Player, SimEvent, Tank, UpgradeId, WeaponId } from './types'
-import { BODIES, ITEMS, TRIDENT_FAN, UPGRADES, UPGRADE_IDS, WEAPONS, WEAPON_IDS } from './weapons'
+import { TRIDENT_FAN, UPGRADES, UPGRADE_IDS, WEAPONS, WEAPON_IDS } from './weapons'
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v)
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
-/** relative aiming error by skill: where a bot starts, and how tight it gets as it ranges in shot by shot */
-const START = [0, 0.16, 0.065, 0.035]
-const FLOOR = [0, 0.04, 0.01, 0.004]
 /** a bot fires no shell at anything nearer than this many of the shell's blast radii */
 const SAFE_BLASTS = 1.5
 /** when the best aim a bot can find still lands this far from its target, something is in the way */
@@ -24,7 +23,7 @@ export function onRise(w: World, at: { x: number; z: number }): boolean {
 }
 
 /** True when a target is near enough that a Trident's three shells, which part as they fly, all still come down on it. */
-export const rowHolds = (range: number): boolean => range * TRIDENT_FAN < WEAPONS.trident.blast
+export const rowHolds = (range: number, balance?: Balance): boolean => range * TRIDENT_FAN < weaponDef('trident', balance).blast
 
 /** Finds the aim that lands nearest a point, by dry-running the ballistics and correcting. */
 function solve(w: World, me: Tank, at: { x: number; z: number }, weapon: WeaponId, elevations: number[]): { aim: Aim; miss: number } {
@@ -53,15 +52,15 @@ function solve(w: World, me: Tank, at: { x: number; z: number }, weapon: WeaponI
 }
 
 /** Spends the turn on cover when that is worth more than a shot: smoke over itself, or a magnet beside it to drag shells away. */
-function cover(m: Match, w: World, me: Tank, smoke: boolean, magnet: boolean, rng: Rng): Aim | null {
+function cover(m: Match, w: World, me: Tank, smoke: boolean, magnet: boolean, profile: ReturnType<typeof botProfile>, rng: Rng): Aim | null {
   const near = (kind: 'smoke' | 'magnet') => (m.fields ?? []).some(f => f.kind === kind && Math.hypot(f.x - me.pos.x, f.z - me.pos.z) < f.r)
   const drop = (weapon: 'smoke' | 'magnet', far: number, slack: number): Aim | null => {
     const a = rng.range(0, Math.PI * 2)
     const { aim, miss } = solve(w, me, { x: me.pos.x + Math.cos(a) * far, z: me.pos.z + Math.sin(a) * far }, weapon, [75, 60, 45])
     return miss < slack ? aim : null
   }
-  if (smoke && me.hp < 45 && !near('smoke') && rng.next() < 0.5) return drop('smoke', 5, 4)
-  if (magnet && me.hp < 75 && !near('magnet') && rng.next() < 0.3) return drop('magnet', 16, 6)
+  if (smoke && me.hp < profile.smokeHull && !near('smoke') && rng.next() < 0.5) return drop('smoke', 5, 4)
+  if (magnet && me.hp < profile.magnetHull && !near('magnet') && rng.next() < 0.3) return drop('magnet', 16, 6)
   return null
 }
 
@@ -105,7 +104,7 @@ function trick(m: Match, w: World, p: Player, me: Tank, foes: Tank[], rng: Rng):
     const stuck = me.fuel < FUEL_PER_UNIT * 2 || bogged(w, me)
     const cell = cellOf(w.terrain, me.pos.x, me.pos.z)
     // a Sapper Charge sets off its own side's mines like any others: it is not dropped where it would reach one
-    const mined = (at: { x: number; z: number }) => (m.mines ?? []).some(k => side(k.by) === side(me.id) && gap(k, at) < WEAPONS.sapper.blast)
+    const mined = (at: { x: number; z: number }) => (m.mines ?? []).some(k => side(k.by) === side(me.id) && gap(k, at) < weaponDef('sapper', w.balance).blast)
     const feet = { x: me.pos.x + 3, z: me.pos.z }
     if (stuck && m.fires.some(f => f.cells.includes(cell)) && !mined(feet)) return { weapon: 'sapper', at: feet, placed: true, slack: 8 }
     const fuse = (m.charges ?? []).find(c => gap(c, me.pos) < c.r)
@@ -115,7 +114,7 @@ function trick(m: Match, w: World, p: Player, me: Tank, foes: Tank[], rng: Rng):
     if (magnet) return { weapon: 'sapper', at: magnet, placed: true, slack: 8 }
   }
   if (has('patch') && !real.some(t => t.hp < 30)) {
-    const reach = WEAPONS.patch.blast
+    const reach = weaponDef('patch', w.balance).blast
     // an ally who needs it, with no enemy near enough to share in it
     const hurt = m.config.teams ? w.tanks.find(t => t.alive && !t.decoy && t.id !== me.id && side(t.id) === side(me.id) && t.hp < 50 && !real.some(f => gap(f.pos, t.pos) < reach * 1.5)) : undefined
     if (hurt) return { weapon: 'patch', at: hurt.pos, placed: true, slack: reach * 0.6 }
@@ -125,7 +124,7 @@ function trick(m: Match, w: World, p: Player, me: Tank, foes: Tank[], rng: Rng):
     }
   }
   if (has('shunt')) {
-    const far = (t: Tank) => gap(t.pos, me.pos) >= WEAPONS.shunt.blast * SAFE_BLASTS
+    const far = (t: Tank) => gap(t.pos, me.pos) >= weaponDef('shunt', w.balance).blast * SAFE_BLASTS
     // off the hill, away from home with the prize, or over an edge: the blast goes on the side they are to leave from
     const scorer = real.find(t => far(t) && (onHill(t) || t === carrier))
     if (scorer && rng.next() < 0.7) {
@@ -141,7 +140,7 @@ function trick(m: Match, w: World, p: Player, me: Tank, foes: Tank[], rng: Rng):
   if (has('mire')) {
     // whoever is carrying the prize home, or is about to drive onto the hill
     const beside = m.hill ? real.find(t => !onHill(t) && gap(t.pos, m.hill!) <= m.hill!.r + 25 && t.fuel >= FUEL_PER_UNIT * 2) : undefined
-    const clear = (t: Tank) => !bogged(w, t) && gap(t.pos, me.pos) > WEAPONS.mire.blast + 3
+    const clear = (t: Tank) => !bogged(w, t) && gap(t.pos, me.pos) > weaponDef('mire', w.balance).blast + 3
     const held = [carrier, beside].find(t => t && clear(t))
     if (held && rng.next() < 0.6) return { weapon: 'mire', at: held.pos, placed: false, slack: 0, foe: held }
     // or, in any kind of match, someone who has been driving about and has the fuel to go on doing it
@@ -159,7 +158,7 @@ function trick(m: Match, w: World, p: Player, me: Tank, foes: Tank[], rng: Rng):
   }
   if (has('slowfuse')) {
     // under someone who has stayed where they started, and is not so nearly finished that a plain shell would do
-    const still = real.filter(t => !t.moved && t.hp + t.shield > 30 && gap(t.pos, me.pos) >= WEAPONS.slowfuse.blast * SAFE_BLASTS)
+    const still = real.filter(t => !t.moved && t.hp + t.shield > 30 && gap(t.pos, me.pos) >= weaponDef('slowfuse', w.balance).blast * SAFE_BLASTS)
     if (still.length && rng.next() < 0.4) {
       const t = still.reduce((a, b) => (gap(b.pos, me.pos) < gap(a.pos, me.pos) ? b : a))
       return { weapon: 'slowfuse', at: t.pos, placed: false, slack: 0, foe: t }
@@ -174,6 +173,7 @@ export function botAim(m: Match, botId: string, rng: Rng): Aim {
   const p = m.players.find(k => k.id === botId)!
   const me = w.tanks.find(t => t.id === botId)!
   const skill = p.bot || 3
+  const profile = botProfile(skill, balanceOf(m.config)?.bots)
   const side = (id: string) => (m.config.teams ? m.players.find(k => k.id === id)?.team : id)
   // never its own side, nor a dummy that its own side set up
   const foes = w.tanks.filter(t => t.alive && (t.decoy ?? t.id) !== botId && side(t.decoy ?? t.id) !== side(botId))
@@ -198,12 +198,13 @@ export function botAim(m: Match, botId: string, rng: Rng): Aim {
   const holds = (id: WeaponId) => p.ammo[id] > 0 && !banned.includes(id)
 
   // cover first, unless someone is close to finished
-  if (skill >= 2 && (holds('smoke') || holds('magnet')) && !foes.some(t => !t.decoy && t.hp + t.shield <= 30)) {
-    const hide = cover(m, w, me, holds('smoke'), holds('magnet'), rng)
+  const canDefend = !foes.some(t => !t.decoy && t.hp + t.shield <= 30)
+  if (canDefend && (holds('smoke') || holds('magnet'))) {
+    const hide = cover(m, w, me, holds('smoke'), holds('magnet'), profile, rng)
     if (hide) return hide
   }
   // or a wall of mud thrown up on the way to whoever is nearest, when hurt and they are not close to finished
-  if (skill >= 2 && holds('mud') && me.hp < 50 && !foes.some(t => !t.decoy && t.hp + t.shield <= 30) && rng.next() < 0.35) {
+  if (canDefend && holds('mud') && me.hp < profile.mudHull && rng.next() < 0.35) {
     const near = foes.reduce((a, b) => (dist(b) < dist(a) ? b : a)), gap = dist(near)
     if (gap > 30) {
       const far = 15, at = { x: me.pos.x + ((near.pos.x - me.pos.x) / gap) * far, z: me.pos.z + ((near.pos.z - me.pos.z) / gap) * far }
@@ -216,7 +217,7 @@ export function botAim(m: Match, botId: string, rng: Rng): Aim {
   let weapon: WeaponId = 'slug'
   let found: { aim: Aim; miss: number } | null = null
   // one of the shells that are for a purpose, when the moment suits it
-  const plan = skill >= 2 ? trick(m, w, p, me, foes, rng) : null
+  const plan = profile.tactics ? trick(m, w, p, me, foes, rng) : null
   if (plan) {
     const got = solve(w, me, plan.at, plan.weapon, plan.placed ? [75, 60, 45, 30] : elevations)
     // a shell that is placed is fired as it was worked out; one meant for a foe is a shot like any other
@@ -229,27 +230,27 @@ export function botAim(m: Match, botId: string, rng: Rng): Aim {
   }
 
   // the shells that do no harm, or are for something else, are never fired at anyone for the damage; and nothing is fired so near that its own blast would reach home
-  const owned = WEAPON_IDS.filter(id => !KEPT.has(id) && holds(id) && range >= WEAPONS[id].blast * SAFE_BLASTS)
+  const owned = WEAPON_IDS.filter(id => !KEPT.has(id) && holds(id) && range >= weaponDef(id, w.balance).blast * SAFE_BLASTS)
   const toughness = target.hp + target.shield
   const settled = found !== null
   // a shield worth going through is gone through
-  if (!settled && skill >= 2 && target.shield >= 20 && owned.includes('piercer')) weapon = 'piercer'
-  else if (!settled && owned.length > 0 && toughness > 30 && rng.next() < (skill === 1 ? 0.3 : 0.6)) {
+  if (!settled && profile.piercerShield >= 0 && target.shield >= profile.piercerShield && owned.includes('piercer')) weapon = 'piercer'
+  else if (!settled && owned.length > 0 && toughness > profile.shellHull && rng.next() < profile.shellChance / 100) {
     // the big shells are kept for targets that can take them
-    const pricey = owned.reduce((a, b) => (WEAPONS[b].price > WEAPONS[a].price ? b : a))
-    const modest = owned.filter(id => WEAPONS[id].price < 1000)
-    weapon = skill >= 2 && toughness > 60 && rng.next() < 0.5 ? pricey : modest.length ? modest[rng.int(0, modest.length - 1)] : 'slug'
+    const pricey = owned.reduce((a, b) => (weaponDef(b, w.balance).price > weaponDef(a, w.balance).price ? b : a))
+    const modest = owned.filter(id => weaponDef(id, w.balance).price < 1000)
+    weapon = profile.premiumChance > 0 && toughness > profile.premiumHull && rng.next() < profile.premiumChance / 100 ? pricey : modest.length ? modest[rng.int(0, modest.length - 1)] : 'slug'
   }
   // of the two fires, the pool is for a foe in a hollow or on the flat, and the strip for one on a rise, where a pool would run away from them
   if (!settled && skill >= 2 && (weapon === 'ember' || weapon === 'napalm') && owned.includes('ember') && owned.includes('napalm')) weapon = onRise(w, target.pos) ? 'napalm' : 'ember'
   // of the two that spread, the row is for a foe near enough to take all three of its shells, and the column for one further off, where the range is the harder thing to judge
-  if (!settled && skill >= 2 && (weapon === 'scatter' || weapon === 'trident') && owned.includes('scatter') && owned.includes('trident')) weapon = rowHolds(range) ? 'trident' : 'scatter'
+  if (!settled && skill >= 2 && (weapon === 'scatter' || weapon === 'trident') && owned.includes('scatter') && owned.includes('trident')) weapon = rowHolds(range, w.balance) ? 'trident' : 'scatter'
 
   found ??= solve(w, me, target.pos, weapon, elevations)
   if (!settled && found.miss > BLOCKED) {
     // nothing gets there, so there is ground in the way: a Furrow cuts into it. Failing that, a shell that drops
     // is not thrown away on a place it cannot reach
-    const instead: WeaponId | null = skill >= 2 && weapon !== 'furrow' && owned.includes('furrow') ? 'furrow' : flightOf(weapon).drop ? 'slug' : null
+    const instead: WeaponId | null = profile.tactics && weapon !== 'furrow' && owned.includes('furrow') ? 'furrow' : flightOf(weapon).drop ? 'slug' : null
     if (instead) { weapon = instead; found = solve(w, me, target.pos, weapon, elevations) }
   }
   const best = found.aim
@@ -257,7 +258,9 @@ export function botAim(m: Match, botId: string, rng: Rng): Aim {
   const murky = m.weather === 'fog' && dist(target) > FOG_SIGHT
   // a target in smoke is a guess
   const hidden = (m.fields ?? []).some(f => f.kind === 'smoke' && Math.hypot(f.x - target.pos.x, f.z - target.pos.z) < f.r)
-  const e = Math.max(FLOOR[skill], START[skill] * 0.65 ** (me.shots ?? 0)) * (hidden ? 3 : 1) * (murky ? 1.8 : 1) + (hidden ? 0.03 : 0) + (murky ? 0.01 : 0)
+  const remaining = 1 - profile.improvement / 100
+  const spread = Math.max(profile.minError, profile.initialError * remaining ** (me.shots ?? 0)) / 100
+  const e = spread * (hidden ? 3 : 1) * (murky ? 1.8 : 1) + (hidden ? 0.03 : 0) + (murky ? 0.01 : 0)
   return {
     weapon,
     elevation: clamp(best.elevation, ELEV_MIN, ELEV_MAX),
@@ -278,6 +281,8 @@ export function botGear(m: Match, botId: string, rng: Rng): Extract<Action, { a:
   const side = (id: string) => (m.config.teams ? m.players.find(k => k.id === id)?.team : id)
   const foes = w.tanks.filter(t => t.alive && !t.decoy && side(t.id) !== side(botId))
   const water = w.water ?? WATER_LEVEL
+  const balance = balanceOf(m.config)
+  const profile = botProfile(p.bot || 3, balance?.bots)
   const open = (x: number, z: number) =>
     Math.abs(x) < HALF - 8 && Math.abs(z) < HALF - 8 && heightAt(w.terrain, x, z) > water + 2 &&
     // the rules put nothing down in a building, or right against one
@@ -285,36 +290,38 @@ export function botGear(m: Match, botId: string, rng: Rng): Extract<Action, { a:
     !w.tanks.some(t => t.alive && t.id !== botId && Math.hypot(t.pos.x - x, t.pos.z - z) < TANK_RADIUS * 3)
   const nearest = (x: number, z: number) => foes.reduce((d, t) => Math.min(d, Math.hypot(t.pos.x - x, t.pos.z - z)), Infinity)
 
-  if (has('teleport') && (me.hp < 35 || me.pos.y < water + 1.2)) {
+  if (has('teleport') && profile.teleportHull > 0 && (me.hp < profile.teleportHull || me.pos.y < water + 1.2)) {
     // the best of a handful of tries: dry, high and far from everyone who is shooting
     let best: { x: number; z: number; s: number } | null = null
     for (let i = 0; i < 24; i++) {
       const x = rng.range(-HALF + 14, HALF - 14), z = rng.range(-HALF + 14, HALF - 14)
-      if (!open(x, z)) continue
+      if (!open(x, z) || !gearInRange('teleport', me.pos, Math.round(x), Math.round(z), balance)) continue
       const s = Math.min(nearest(x, z), 140) + heightAt(w.terrain, x, z) * 0.5
       if (!best || s > best.s) best = { x, z, s }
     }
     if (best && nearest(best.x, best.z) > 60) return { a: 'use', item: 'teleport', x: Math.round(best.x), z: Math.round(best.z) }
   }
-  if (has('cell') && me.shield <= 0 && me.hp < 60) return { a: 'use', item: 'cell' }
-  if (has('discharger') && me.hp < 50 && !(m.fields ?? []).some(f => f.kind === 'smoke' && Math.hypot(f.x - me.pos.x, f.z - me.pos.z) < f.r)) return { a: 'use', item: 'discharger' }
-  if (has('calm') && Math.hypot(w.wind.x, w.wind.z) > 5) return { a: 'use', item: 'calm' }
-  if (has('decoy') && me.hp < 60 && !w.tanks.some(t => t.alive && t.decoy === botId)) {
+  if (has('cell') && me.shield <= 0 && me.hp < profile.cellHull) return { a: 'use', item: 'cell' }
+  if (has('discharger') && me.hp < profile.smokeGearHull && !(m.fields ?? []).some(f => f.kind === 'smoke' && Math.hypot(f.x - me.pos.x, f.z - me.pos.z) < f.r)) return { a: 'use', item: 'discharger' }
+  if (has('calm') && profile.calmWind >= 0 && Math.hypot(w.wind.x, w.wind.z) > profile.calmWind) return { a: 'use', item: 'calm' }
+  if (has('decoy') && me.hp < profile.decoyHull && !w.tanks.some(t => t.alive && t.decoy === botId)) {
+    const range = gearEffect('decoy', 'range', balance)
     for (let i = 0; i < 12; i++) {
-      const a = rng.range(0, Math.PI * 2), r = rng.range(10, DECOY_RANGE - 10)
+      const a = rng.range(0, Math.PI * 2), r = rng.range(Math.min(10, range / 2), Math.max(range / 2, range - 10))
       const x = me.pos.x + Math.cos(a) * r, z = me.pos.z + Math.sin(a) * r
       if (open(x, z)) return { a: 'use', item: 'decoy', x: Math.round(x), z: Math.round(z) }
     }
   }
-  if (has('flare') && (m.crates?.length ?? 0) < crateCap(m.config) && !(m.crates ?? []).some(c => Math.hypot(c.x - me.pos.x, c.z - me.pos.z) < 60)) {
+  if (has('flare') && profile.flareDistance >= 0 && (m.crates?.length ?? 0) < crateCap(m.config) && !(m.crates ?? []).some(c => Math.hypot(c.x - me.pos.x, c.z - me.pos.z) < profile.flareDistance)) {
     // somewhere it can be shot at without the blast reaching home
+    const range = gearEffect('flare', 'range', balance)
     for (let i = 0; i < 12; i++) {
-      const a = rng.range(0, Math.PI * 2), r = rng.range(18, FLARE_RANGE - 6)
+      const a = rng.range(0, Math.PI * 2), r = rng.range(Math.min(18, range / 2), Math.max(range / 2, range - 6))
       const x = Math.round(me.pos.x + Math.cos(a) * r), z = Math.round(me.pos.z + Math.sin(a) * r)
       if (open(x, z) && !(m.crates ?? []).some(c => Math.hypot(c.x - x, c.z - z) < FLARE_CLEAR)) return { a: 'use', item: 'flare', x, z }
     }
   }
-  if (has('mine') && nearest(me.pos.x, me.pos.z) < 40 && !(m.mines ?? []).some(k => Math.hypot(k.x - me.pos.x, k.z - me.pos.z) < 3)) return { a: 'use', item: 'mine' }
+  if (has('mine') && nearest(me.pos.x, me.pos.z) < profile.mineDistance && !(m.mines ?? []).some(k => Math.hypot(k.x - me.pos.x, k.z - me.pos.z) < 3)) return { a: 'use', item: 'mine' }
   return null
 }
 
@@ -322,7 +329,7 @@ export function botGear(m: Match, botId: string, rng: Rng): Extract<Action, { a:
 export function botDrive(m: Match, botId: string): Extract<Action, { a: 'drive' }> | null {
   const w = m.world, me = w?.tanks.find(t => t.id === botId)
   // nothing drives out of a bog, so it is not tried
-  if (!w || !me || !me.alive || me.fuel < driveCost(2, me.tracks) || bogged(w, me)) return null
+  if (!w || !me || !me.alive || me.fuel < driveCost(2, me.tracks, w.balance) || bogged(w, me)) return null
   const ringed = (x: number, z: number) => (m.charges ?? []).find(c => Math.hypot(c.x - x, c.z - z) < c.r + 1)
   // only the better bots know to get off a Slow Fuse, so only they keep off one
   const wary = (m.players.find(k => k.id === botId)?.bot ?? 0) >= 2
@@ -378,30 +385,35 @@ export function botDrive(m: Match, botId: string): Extract<Action, { a: 'drive' 
 /** What a bot buys between rounds: protection first, then firepower while the money lasts. */
 export function botShop(m: Match, botId: string): (WeaponId | ItemId | UpgradeId)[] {
   const p = m.players.find(k => k.id === botId)
-  if (!p) return []
+  if (!p?.bot) return []
   let money = p.money
+  const balance = balanceOf(m.config)
+  const profile = botProfile(p.bot, balance?.bots)
+  if (!profile.budget) return []
+  let budget = Math.floor(money * profile.budget / 100)
   const list: (WeaponId | ItemId | UpgradeId)[] = []
   const levels = { ...p.upgrades }
   const banned: readonly string[] = rulesOf(m.config).banned
   const buy = (id: WeaponId | ItemId | UpgradeId) => {
     // the shop would not sell it, and the money is for something it will
-    if (banned.includes(id)) return false
-    const up = id in UPGRADES ? UPGRADES[id as UpgradeId] : null
+    if (banned.includes(id) || (!profile.buyShells && Object.hasOwn(WEAPONS, id))) return false
+    const up = id in UPGRADES ? upgradeDef(id as UpgradeId, balance) : null
     if (up && (levels[up.id] ?? 0) >= up.prices.length) return false
-    const price = priced(m.config, up ? up.prices[levels[up.id] ?? 0] : id in WEAPONS ? WEAPONS[id as WeaponId].price : ITEMS[id as ItemId].price)
-    if (up && price <= money) levels[up.id] = (levels[up.id] ?? 0) + 1
-    if (price > money) return false
+    const price = priced(m.config, up ? up.prices[levels[up.id] ?? 0] : id in WEAPONS ? weaponDef(id as WeaponId, balance).price : gearDef(id as ItemId, balance).price)
+    if (price > money || price > budget) return false
+    if (up) levels[up.id] = (levels[up.id] ?? 0) + 1
     money -= price
+    budget -= price
     list.push(id)
     return true
   }
-  if (p.bot >= 2 && p.items.shield === 0) buy('shield')
+  if (profile.buyShields && p.items.shield === 0) buy('shield')
   if (p.items.chute === 0) buy('chute')
-  if (p.bot >= 2 && p.items.repair === 0 && money > 1400) buy('repair')
+  if (profile.repairCash >= 0 && p.items.repair === 0 && money > profile.repairCash) buy('repair')
   // a little gear, chosen by which bot it is, so they do not all carry the same things
   const quirk = (m.round * 3 + botId.charCodeAt(botId.length - 1)) % 4
   // one upgrade a round when there is money to spare: each bot favours a different one
-  if (p.bot >= 2 && money > 1800) {
+  if (profile.upgradeCash >= 0 && money > profile.upgradeCash) {
     // tracks are for the modes with driving in them, and a capacitor for those who carry a shield
     // a mine detector is no use to a bot, which is told nothing of mines it did not lay
     const useful = UPGRADE_IDS.filter(id => id !== 'detector' && (id !== 'loader' || !(m.config.rules?.banned ?? []).includes('heavy')) && (id !== 'tracks' || m.config.mode === 'hill' || m.config.mode === 'flag') && (levels[id] ?? 0) < UPGRADES[id].prices.length)
@@ -409,9 +421,9 @@ export function botShop(m: Match, botId: string): (WeaponId | ItemId | UpgradeId
   }
   // a little fuel now and then, for getting clear of the rising sea
   if (p.bot >= 2 && money > 1200 && (p.items.fuel ?? 0) === 0 && quirk % 2 === 0) buy('fuel')
-  if (p.bot >= 2 && money > 1500) buy((['mine', 'decoy', 'calm', 'teleport'] as const)[quirk])
+  if (profile.gearCash >= 0 && money > profile.gearCash) buy((['mine', 'decoy', 'calm', 'teleport'] as const)[quirk])
   // and one of the newer pieces, turn about: a flare only where crates fall, a discharger only where smoke is allowed
-  if (p.bot >= 2 && money > 1500) {
+  if (profile.gearCash >= 0 && money > profile.gearCash) {
     const extra = (['cell', 'discharger', 'flare'] as const)[(m.round + botId.charCodeAt(botId.length - 1)) % 3]
     const barred = (extra === 'flare' && crateCap(m.config) === 0) || (extra === 'discharger' && rulesOf(m.config).banned.includes('smoke'))
     if (!barred && (p.items[extra] ?? 0) === 0) buy(extra)
@@ -432,7 +444,7 @@ export function botShop(m: Match, botId: string): (WeaponId | ItemId | UpgradeId
   if (p.bot >= 2 && money > 1300) {
     const scoring = m.config.mode === 'hill' || m.config.mode === 'flag'
     const side = (k: Player) => (m.config.teams ? k.team : k.id)
-    const drivers = m.players.some(k => side(k) !== side(p) && (BODIES[k.body] ?? BODIES[0]).fuel > 0)
+    const drivers = m.players.some(k => side(k) !== side(p) && tankDef(k.body, balance).fuel > 0)
     const tricks: WeaponId[] = ['slowfuse', 'shunt', 'sapper', 'patch', ...(scoring ? (['minelayer'] as const) : []), ...(scoring || drivers ? (['mire'] as const) : [])]
     const pick = tricks[(m.round + botId.charCodeAt(botId.length - 1)) % tricks.length]
     if (p.ammo[pick] === 0) buy(pick)
@@ -444,7 +456,7 @@ export function botShop(m: Match, botId: string): (WeaponId | ItemId | UpgradeId
   const offset = (m.round + botId.length + botId.charCodeAt(botId.length - 1)) % wish.length
   for (let i = 0; i < wish.length; i++) {
     const id = wish[(i + offset) % wish.length]
-    if (id === 'sunfall' && money < 3200) continue
+    if (id === 'sunfall' && (profile.sunfallCash < 0 || money < profile.sunfallCash)) continue
     buy(id)
   }
   return list

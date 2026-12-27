@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { SESSION_MS, cleanProgress, MAX_PROGRESS_CHARS } from '../src/shared/account'
 import { AccountBook, type Account } from '../src/server/accountBook'
+import { balanceRows, gearEffect, mapDef, modeRewards, modeSetup, tankDef, weaponDef } from '../src/shared/balance'
+import { botProfile } from '../src/shared/botProfiles'
 
 const MASTER = 'the-deployment-secret-long'
 let kept: Map<string, unknown>
@@ -22,6 +24,79 @@ beforeEach(async () => {
   const first = await book.login('admin', MASTER, now, MASTER)
   if (!first.ok) throw new Error('no admin')
   boss = (await book.admin(first.session, now))!
+})
+
+it('persists bot settings per difficulty and rejects invalid probabilities and switches', () => {
+  const easy = balanceRows().bots.find(bot => bot.id === 'easy')!
+  const values = Object.fromEntries(easy.fields.map(f => [f.key, f.current]))
+  expect(book.setBalance(boss, 'bots', 'easy', { ...values, initialError: 2.5, budget: 40, buyShells: 0 }, now).ok).toBe(true)
+  expect(book.setBalance(boss, 'bots', 'easy', { ...values, budget: 120 }, now).ok).toBe(false)
+  expect(book.setBalance(boss, 'bots', 'easy', { ...values, buyShields: 2 }, now).ok).toBe(false)
+  const saved = reopen().settings().balance?.bots
+  expect(botProfile(1, saved)).toMatchObject({ initialError: 2.5, budget: 40, buyShells: 0 })
+  expect(botProfile(2, saved)).toEqual(botProfile(2))
+  expect(book.setBalance(boss, 'bots', 'easy', null, now).ok).toBe(true)
+  expect(botProfile(1, reopen().settings().balance?.bots)).toEqual(botProfile(1))
+})
+
+it('persists, validates and resets balance without changing earlier room settings', () => {
+  const values = { price: 105, pack: 4, dmg: 65, blast: 15, dig: 7 }
+  expect(book.setBalance(boss, 'weapons', 'heavy', values, now).ok).toBe(true)
+  const firstRoom = reopen().settings().balance
+  expect(weaponDef('heavy', firstRoom)).toMatchObject(values)
+  expect(book.setBalance(boss, 'weapons', 'heavy', { ...values, pack: 0 }, now).ok).toBe(false)
+  expect(weaponDef('heavy', reopen().settings().balance)).toMatchObject(values)
+  expect(book.setBalance(boss, 'weapons', 'heavy', null, now).ok).toBe(true)
+  expect(weaponDef('heavy', reopen().settings().balance)).toEqual(weaponDef('heavy'))
+  expect(weaponDef('heavy', firstRoom)).toMatchObject(values)
+})
+
+it('stores and resets gear settings and shows the configured effect in its description', () => {
+  const values = { price: 175, pack: 3, points: 25, threshold: 30 }
+  expect(book.setBalance(boss, 'gear', 'repair', values, now).ok).toBe(true)
+  const saved = reopen().settings().balance
+  expect(gearEffect('repair', 'threshold', saved)).toBe(30)
+  expect(balanceRows(saved).gear.find(row => row.id === 'repair')?.description).toContain('25 hull')
+  expect(book.setBalance(boss, 'gear', 'repair', { ...values, pack: 0 }, now).ok).toBe(false)
+  expect(book.setBalance(boss, 'gear', 'repair', null, now).ok).toBe(true)
+  expect(gearEffect('repair', 'points', reopen().settings().balance)).toBe(40)
+})
+
+it('validates tank settings and persists them under a stable tank ID', () => {
+  const values = { hp: 140, fuel: 22, shield: 13, chutes: 2, mend: 3 }
+  expect(book.setBalance(boss, 'tanks', 'wedge', values, now).ok).toBe(true)
+  expect(book.setBalance(boss, 'tanks', 'wedge', { ...values, hp: 0 }, now).ok).toBe(false)
+  expect(book.setBalance(boss, 'tanks', 'unknown', values, now).ok).toBe(false)
+  const saved = reopen().settings().balance
+  expect(tankDef(0, saved)).toMatchObject(values)
+  expect(balanceRows(saved).tanks[0].description).toContain('140 hull, 22 fuel')
+  expect(book.setBalance(boss, 'tanks', 'wedge', null, now).ok).toBe(true)
+  expect(tankDef(0, reopen().settings().balance)).toEqual(tankDef(0))
+})
+
+it('validates, saves and resets physics for each built-in map', () => {
+  const values = { gravity: 22.5, windMax: 0, windGust: 2.2 }
+  expect(book.setBalance(boss, 'maps', 'canyon', values, now).ok).toBe(true)
+  expect(book.setBalance(boss, 'maps', 'canyon', { ...values, gravity: 0 }, now).ok).toBe(false)
+  expect(book.setBalance(boss, 'maps', 'custom', values, now).ok).toBe(false)
+  const saved = reopen().settings().balance
+  expect(mapDef('canyon', saved)).toEqual(values)
+  expect(mapDef('hills', saved)).toEqual(mapDef('hills'))
+  expect(book.setBalance(boss, 'maps', 'canyon', null, now).ok).toBe(true)
+  expect(mapDef('canyon', reopen().settings().balance)).toEqual(mapDef('canyon'))
+})
+
+it('treats blank mode setup fields as inherited and saves explicit zero cash', () => {
+  const hill = balanceRows().modes.find(row => row.id === 'hill')!
+  const values = Object.fromEntries(hill.fields.map(f => [f.key, f.current]))
+  expect(book.setBalance(boss, 'modes', 'hill', { ...values, rounds: 5, cash: 0, hillScore: 42 }, now).ok).toBe(true)
+  expect(book.setBalance(boss, 'modes', 'hill', { ...values, turnSecs: 2 }, now).ok).toBe(false)
+  const saved = reopen().settings().balance
+  expect(modeSetup('hill', saved)).toEqual({ rounds: 5, turnSecs: undefined, cash: 0 })
+  expect(modeRewards('hill', saved).hillScore).toBe(42)
+  expect(modeRewards('classic', saved)).toEqual(modeRewards())
+  expect(book.setBalance(boss, 'modes', 'hill', null, now).ok).toBe(true)
+  expect(modeSetup('hill', reopen().settings().balance)).toEqual(modeSetup())
 })
 
 describe('logging in', () => {

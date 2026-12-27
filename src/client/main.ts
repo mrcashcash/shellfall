@@ -6,7 +6,8 @@ import { keysHelp } from './ui/controls'
 import { waitBar, waitOf, type Panel, type Wait } from './ui/waitBar'
 import './ui/waitBar.css'
 import { MEDALS, earned } from '../shared/achievements'
-import { firstStop, type Action } from '../shared/match'
+import { modeSetup } from '../shared/balance'
+import { balanceOf, firstStop, type Action, type Mode } from '../shared/match'
 import { levelActions, stars } from '../shared/campaign'
 import { dailyActions, dayOf, isWeek, weekKey } from '../shared/daily'
 import { editorScreen } from './ui/editor'
@@ -206,16 +207,20 @@ function startPractice(): void {
   practising = false
   const v = store.view
   if (!v || v.phase !== 'lobby' || v.hostId !== store.you || v.players.length !== 1) return
+  const practiceSetup = (mode: Mode) => {
+    const setup = modeSetup(mode, balanceOf(v.config))
+    return { rounds: setup.rounds ?? 3, turnSecs: setup.turnSecs ?? 90 }
+  }
   if (pendingLevel !== null) {
     // -1 is the target range, -2 today's challenge, -3 this week's twist, -4 the guided first match; anything else is a campaign level
-    const acts: Action[] = pendingLevel === -4 ? [{ a: 'addBot', skill: 1 }, { a: 'config', config: { rounds: 3, turnSecs: 90, size: 'compact', bank: false, arm: false } }, { a: 'start' }] : pendingLevel === -3 ? dailyActions(weekKey(Date.now())) : pendingLevel === -2 ? dailyActions(dayOf(Date.now())) : pendingLevel < 0 ? [{ a: 'config', config: { mode: 'range', rounds: 3, turnSecs: 90 } }, { a: 'start' }] : levelActions(pendingLevel)
+    const acts: Action[] = pendingLevel === -4 ? [{ a: 'addBot', skill: 1 }, { a: 'config', config: { rounds: 3, turnSecs: 90, size: 'compact', bank: false, arm: false } }, { a: 'start' }] : pendingLevel === -3 ? dailyActions(weekKey(Date.now())) : pendingLevel === -2 ? dailyActions(dayOf(Date.now())) : pendingLevel < 0 ? [{ a: 'config', config: { mode: 'range', ...practiceSetup('range') } }, { a: 'start' }] : levelActions(pendingLevel)
     for (const act of acts) link?.act(act)
     pendingLevel = null
     return
   }
   link?.act({ a: 'addBot', skill: 1 })
   // not started: the player picks a tank and the settings in the room, and presses Start when ready
-  link?.act({ a: 'config', config: { turnSecs: 90, rounds: 3 } })
+  link?.act({ a: 'config', config: practiceSetup('classic') })
 }
 
 /** A campaign level: a private room set up as the level says. From a finished level it leaves that room first. */

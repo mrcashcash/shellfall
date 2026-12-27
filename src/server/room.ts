@@ -2,7 +2,7 @@ import { roomLevel } from '../shared/quick'
 import { mayJoin, queueOf } from '../shared/queue'
 import { mayConnect, netKey } from '../shared/limit'
 import { DurableObject } from 'cloudflare:workers'
-import { CASH_CHOICES, SYSTEM, apply, createMatch } from '../shared/match'
+import { CASH_CHOICES, SYSTEM, apply, applyModeDefaults, createMatch } from '../shared/match'
 import type { ServerMsg } from '../shared/protocol'
 import { packReplay, randomReplayCode } from '../shared/replay'
 import { warSide, type ClubWar } from '../shared/clubs'
@@ -167,12 +167,14 @@ export class Room extends DurableObject<Env> {
         const set = await this.accounts().economy().catch(() => null)
         if (set && CASH_CHOICES.includes(set.cash)) saved.match.config.cash = set.cash
         if (set && set.prices !== 100) saved.match.config.prices = set.prices
+        if (set?.balance) saved.match.config.balance = set.balance
       }
       // an open game: a table of one kind, that nobody hosts
       const queue = queueOf(url.searchParams.get('queue'))
       if (queue) apply(saved.match, SYSTEM, { a: 'queue', id: queue.id }, now)
       // the match of one club against another: the Worker says which, as the books told it
       if (preset?.clubMatch) apply(saved.match, SYSTEM, { a: 'war', war: preset.clubMatch }, now)
+      if (!queue) applyModeDefaults(saved.match)
       // a quick-match room is on the public list from the start
       if (url.searchParams.get('open') === '1') saved.match.config.open = true
       await this.ctx.storage.put(KEY, saved)

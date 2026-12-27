@@ -1,3 +1,4 @@
+import { modeSetup } from '../../shared/balance'
 import { mapThumb } from './mapThumb'
 import { art } from './art'
 import { keepTab, lobbyTabs, type LobbyTab } from './lobbyTabs'
@@ -8,7 +9,7 @@ import './lobby.css'
 import { copyBox } from './dialog'
 import { clubTag, fillRankSlot } from './rankBadge'
 import { balanceTeams, fairness } from '../../shared/fair'
-import { CASH_CHOICES, DEFAULT_RULES, MODES, MAPS, RULE_CHOICES, armOn, bankOn, funOn, rulesOf } from '../../shared/match'
+import { CASH_CHOICES, DEFAULT_RULES, MODES, MAPS, RULE_CHOICES, armOn, balanceOf, bankOn, funOn, rulesOf } from '../../shared/match'
 import type { Mode, Rules } from '../../shared/match'
 import { queueOf, type Queue } from '../../shared/queue'
 import type { MapId } from '../../shared/types'
@@ -166,7 +167,7 @@ export function lobbyScreen(link: Link, leave: () => void, elsewhere?: (what: Pa
   ]
 
   // ---------- your tank ----------
-  const tank = me ? tankPicker(link, me, v.players) : []
+  const tank = me ? tankPicker(link, me, v.players, balanceOf(v.config)) : []
 
   // ---------- the match, for its host ----------
   /** a few choices side by side, one of them on */
@@ -176,6 +177,9 @@ export function lobbyScreen(link: Link, leave: () => void, elsewhere?: (what: Pa
   const flip = (label: string, on: boolean, set: (on: boolean) => void) =>
     h('label', { class: 'flip' }, h('input', { type: 'checkbox', role: 'switch', checked: on, onchange: (e: Event) => set((e.target as HTMLInputElement).checked) }), h('span', null, label))
   const config = (c: Parameters<typeof link.act>[0] extends infer A ? (A extends { a: 'config'; config: infer C } ? C : never) : never) => link.act({ a: 'config', config: c })
+  const setup = modeSetup(mode, balanceOf(v.config))
+  const numbers = (presets: readonly number[], current: number, preset?: number) =>
+    [...new Set([...presets, current, ...(preset === undefined ? [] : [preset])])].sort((a, b) => a - b)
   const match = host ? [
     seg<Mode>(t('lobby.mode'), mode, MODES.map(id => [id, t(`mode.${id}.name`)] as const), id => config({ mode: id }), 'seg wrap'),
     h('p', { class: 'perk' }, t(`mode.${mode}.desc`)),
@@ -187,9 +191,9 @@ export function lobbyScreen(link: Link, leave: () => void, elsewhere?: (what: Pa
             src && h('img', { src, alt: '', width: 64, height: 64 }), h('span', null, t(`map.${id}`)))
         })),
     seg(t('lobby.size'), v.config.size ?? 'full', (['full', 'compact'] as const).map(id => [id, t(`lobby.size.${id}`)] as const), id => config({ size: id })),
-    seg(t('lobby.rounds'), v.config.rounds, [3, 4, 5, 6, 8, 10].map(n => [n, String(n)] as const), n => config({ rounds: n })),
-    seg(t('lobby.turnTime'), v.config.turnSecs, [15, 25, 40, 60, 90].map(n => [n, t('unit.secs', { n })] as const), n => config({ turnSecs: n })),
-    seg(t('lobby.cash'), v.config.cash ?? 1500, CASH_CHOICES.map(n => [n, `$${n}`] as const), n => config({ cash: n })),
+    seg(t('lobby.rounds'), v.config.rounds, numbers([3, 4, 5, 6, 8, 10], v.config.rounds, setup.rounds).map(n => [n, String(n)] as const), n => config({ rounds: n })),
+    seg(t('lobby.turnTime'), v.config.turnSecs, numbers([15, 25, 40, 60, 90], v.config.turnSecs, setup.turnSecs).map(n => [n, t('unit.secs', { n })] as const), n => config({ turnSecs: n })),
+    seg(t('lobby.cash'), v.config.cash ?? 1500, numbers(CASH_CHOICES, v.config.cash ?? 1500, setup.cash).map(n => [n, `$${n}`] as const), n => config({ cash: n })),
     h('div', { class: 'flips' },
       flip(t('lobby.teams'), v.config.teams, on => config({ teams: on })),
       bankOn({ ...v.config, bank: true }) && flip(t('lobby.bank'), v.config.bank !== false, on => config({ bank: on })),

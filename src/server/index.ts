@@ -228,6 +228,7 @@ async function admin(req: Request, env: Env, url: URL, parts: string[]): Promise
       const res = await store.fetch(`https://replays/settle?code=${code}&verdict=${parts[4]}`, { method: 'POST' })
       return res.ok ? json({ ok: true }) : none()
     }
+    case 'balance': return get ? ask('balance') : post ? ask('setBalance', { value: body }) : none()
     case 'settings': return post ? ask('status', { status: body }) : none()
     case 'audit': return get ? ask('audit') : none()
     case 'export': {

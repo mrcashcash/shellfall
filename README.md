@@ -49,6 +49,7 @@ Accounts are made by an admin only; there is no sign-up. The admin panel is at `
 - **Rooms**: rooms in use: watch one, see who is in it, remove a player, send it a message, close it.
 - **Reports**: what players report from the chat box in a room, with the room's recent chat: ban, mute or dismiss.
 - **Matches**, **Maps**: recent results, shared and reported maps.
+- **Balance** lets admins set shell pack prices and sizes, damage, radii, crater depth, special effect strength, gear prices and effects, upgrade prices and bonuses, each tank’s starting hull, fuel, shield and bonuses, each built-in map’s wind and shell gravity, and each game mode’s starting settings and rewards. Each bot difficulty has settings for aim, spending, and when to use weapons and gear. Changes apply to new rooms. Campaign, challenge and tournament matches use the defaults.
 - **Settings**: a notice for the first screen and when it shows, guests on or off, new rooms on or off, a time for maintenance to begin, the money a new room starts on, the most a bank can hold.
 - **Export**: accounts, players, bank history, bans, mutes, reports, matches and the log as CSV, or everything as one JSON file. Never passwords.
 - **Log**: what each admin did, and when.

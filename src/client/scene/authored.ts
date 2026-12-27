@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { BODIES } from '../../shared/weapons'
 import type { Builder, Mat } from './build'
 
 /**
@@ -16,7 +17,6 @@ export interface Authored {
   shade: THREE.Texture
 }
 
-const NAMES = ['wedge', 'crawler', 'hover', 'walker', 'bulwark', 'rover', 'manta', 'strider'] as const
 const MATS: readonly string[] = ['paint', 'steel', 'bright', 'rubber', 'glass', 'lamp', 'beacon', 'canvas', 'red', 'green', 'duct']
 const loaded = new Map<string, Authored>()
 
@@ -53,7 +53,7 @@ async function one(name: string): Promise<void> {
 
 /** Fetches every vehicle that has a file. Never fails: what cannot be loaded is simply built from code. */
 export async function loadAuthored(): Promise<void> {
-  await Promise.all(NAMES.map(n => one(n).catch(() => {})))
+  await Promise.all(BODIES.map(({ id }) => one(id).catch(() => {})))
 }
 
 export const authored = (name: string): Authored | null => loaded.get(name) ?? null

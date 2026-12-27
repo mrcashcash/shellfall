@@ -1,10 +1,11 @@
+import { gearDescription } from '../../shared/balance'
 import { art, picture } from './art'
 import { confirmBox } from './dialog'
 import { needsShop, type Snap } from '../../shared/tutorial'
 import { coach } from '../coach'
 import { DRIVE_STEP, ELEV_MAX, ELEV_MIN, POWER_MAX, POWER_MIN, RANGE_SHOTS, WIND_MAX } from '../../shared/constants'
 import { FINISHERS } from '../../shared/finish'
-import { GEAR, funOn } from '../../shared/match'
+import { GEAR, balanceOf, funOn } from '../../shared/match'
 import type { WeaponId } from '../../shared/types'
 import { UPGRADE_IDS, WEAPON_IDS } from '../../shared/weapons'
 import type { Armed } from '../armed'
@@ -367,8 +368,7 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
       const held = me ? GEAR.filter(id => (me.items[id] ?? 0) > 0) : []
       gear.hidden = held.length === 0
       gear.replaceChildren(...held.map(id => h('button', {
-        // one Spotting Round a turn: once it has been fired its button is dead until the next
-        type: 'button', class: 'quiet' + (game.picking === id ? ' on' : ''), disabled: !can || (id === 'spotting' && !!v.spotted), title: id === 'spotting' && v.spotted ? t('game.spot.used') : t(`item.${id}.desc`), onclick: () => game.useGear(id),
+        type: 'button', class: 'quiet' + (game.picking === id ? ' on' : ''), disabled: !can || (id === 'spotting' && !!v.spotLimitReached), title: id === 'spotting' && v.spotLimitReached ? t('game.spot.used') : gearDescription(id, balanceOf(v.config)), onclick: () => game.useGear(id),
       }, picture('gear', id, 'thumb'), h('span', null, t(`item.${id}.name`)), h('small', null, ` ${me!.items[id]}`))))
       if (me && tank) {
         const chip = (label: string, value: string, on: boolean) => h('li', { class: on ? '' : 'none' }, h('span', null, label), h('b', null, value))
@@ -394,7 +394,7 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
       fuelText.textContent = stuck ? t('hud.bogged') : f > 0 ? t('hud.fuel', { n: f }) : t('hud.noFuel')
       fuelBar.style.width = `${Math.min(100, f)}%`
       // what one step really costs: less on wide tracks, so the last of the fuel can still be driven on
-      back.disabled = fwd.disabled = !can || !tank || tank.fuel < driveCost(DRIVE_STEP, tank.tracks) || stuck
+      back.disabled = fwd.disabled = !can || !tank || tank.fuel < driveCost(DRIVE_STEP, tank.tracks, balanceOf(v?.config)) || stuck
       fire.disabled = !can
       // a serious room has no finishers, and so no chip
       const fun = funOn(v.config)
@@ -432,7 +432,7 @@ export function createHud(game: Game, leave: () => void, pick: (target: string) 
       lastSecond = s
       const force = Math.hypot(v.wind.x, v.wind.z)
       const rel = Math.atan2(v.wind.z, v.wind.x) - (game.yaw() + Math.PI)
-      arrow.setAttribute('transform', `rotate(${rel * DEG}) scale(${0.45 + 0.55 * (force / WIND_MAX)})`)
+      arrow.setAttribute('transform', `rotate(${rel * DEG}) scale(${0.45 + 0.55 * Math.min(1.6, force / WIND_MAX)})`)
       arrow.setAttribute('opacity', force < 0.3 ? '0.25' : '1')
       windText.textContent = force < 0.3 ? t('wind.calm') : t('wind.now', { n: force.toFixed(1) })
       // what is coming: strength, and which way it swings as you look at it

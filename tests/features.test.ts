@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { CAPTURE_POINTS, RANGE_SHOTS, RANGE_SHOT_BONUS, RANGE_TARGETS, RANGE_TARGET_POINTS, HILL_FUEL, HILL_POINTS, IDLE_TURN_SECS, SEAT_HOLD_MS, GRAVITY, KILL_BONUS, MAX_SPEED, MONEY_PER_DMG, SEA_RISE, START_MONEY, SUDDEN_DEATH_CYCLES, SURVIVE_BONUS, WATER_LEVEL, WIND_MAX } from '../src/shared/constants'
 import { botAim, botBanter, botDrive, botGear } from '../src/shared/bot'
 import { LEVELS, levelActions, stars } from '../src/shared/campaign'
-import { currentPlayerId, MAPS, SYSTEM, apply, createMatch, publicView, settlePicks, type Effect, type Match } from '../src/shared/match'
+import { currentPlayerId, DEFAULT_RULES, MAPS, SYSTEM, apply, applyModeDefaults, createMatch, mapPhysics, publicView, settlePicks, type Effect, type Match } from '../src/shared/match'
 import { makeRng } from '../src/shared/rng'
 import { muzzle, resolveShot, type World } from '../src/shared/sim'
 import { flatTerrain, generateTerrain, heightAt } from '../src/shared/terrain'
@@ -23,6 +23,180 @@ function lobby(...ids: string[]): Match {
   for (const id of ids) apply(m, SYSTEM, { a: 'join', id, name: id.toUpperCase() }, T0)
   return m
 }
+
+it('applies the room balance to shop purchases, refunds, tank upgrades and shots', () => {
+  const m = lobby('a', 'b')
+  const a = m.players[0]
+  a.member = true
+  m.config.prices = 200
+  m.config.balance = {
+    weapons: { heavy: { price: 25, pack: 5, dmg: 90, blast: 10, dig: 0 } },
+    upgrades: { armour: { price1: 75, step: 25 } },
+  }
+  apply(m, 'a', { a: 'start' }, T0)
+  expect(m.phase).toBe('shop')
+  const cash = a.money, ammo = a.ammo.heavy
+  apply(m, 'a', { a: 'buy', item: 'heavy' }, T0)
+  expect(a.money).toBe(cash - 50)
+  expect(a.ammo.heavy).toBe(ammo + 5)
+  apply(m, 'a', { a: 'undo' }, T0)
+  expect(a.money).toBe(cash)
+  expect(a.ammo.heavy).toBe(ammo)
+  apply(m, 'a', { a: 'buy', item: 'armour' }, T0)
+  expect(a.money).toBe(cash - 150)
+  apply(m, SYSTEM, { a: 'timeout' }, T0)
+  expect(m.world!.tanks.find(t => t.id === 'a')!.hp).toBe(BODIES[a.body].hp + 25)
+
+  const shot = aim('heavy', 50)
+  const world = flatWorld(['a', -65, 0])
+  const landing = resolveShot(world, 'a', shot, makeRng(1)).find(e => e.k === 'blast')!
+  const plain = flatWorld(['a', -65, 0], ['b', landing.pos.x, 0])
+  const tuned = { ...flatWorld(['a', -65, 0], ['b', landing.pos.x, 0]), balance: m.world!.balance }
+  const events = resolveShot(tuned, 'a', shot, makeRng(1))
+  resolveShot(plain, 'a', shot, makeRng(1))
+  expect(events.find(e => e.k === 'blast')).toMatchObject({ r: 10 })
+  expect(events.some(e => e.k === 'terrain')).toBe(false)
+  expect(tuned.tanks[1].hp).toBeLessThan(plain.tanks[1].hp)
+})
+
+it('applies configured gear to purchases, refunds, round setup and active turns', () => {
+  const m = lobby('a', 'b'), a = m.players[0]
+  a.member = true
+  a.body = 0
+  m.config.prices = 200
+  m.config.balance = { gear: {
+    shield: { price: 30, points: 27 },
+    fuel: { price: 20, units: 16 },
+    repair: { price: 10, pack: 2, points: 18, threshold: 25 },
+    cell: { price: 35, points: 55 },
+    calm: { percent: 50 },
+  } }
+  apply(m, 'a', { a: 'start' }, T0)
+  const cash = a.money
+  apply(m, 'a', { a: 'buy', item: 'fuel' }, T0)
+  expect(a.money).toBe(cash - 40)
+  expect(a.items.fuel).toBe(16)
+  apply(m, 'a', { a: 'undo' }, T0)
+  expect(a.money).toBe(cash)
+  expect(a.items.fuel).toBe(0)
+  for (const item of ['shield', 'fuel', 'repair', 'cell'] as const) apply(m, 'a', { a: 'buy', item }, T0)
+  expect(a.money).toBe(cash - 190)
+  expect(a.items.repair).toBe(2)
+  apply(m, SYSTEM, { a: 'timeout' }, T0)
+  const tank = m.world!.tanks.find(t => t.id === 'a')!
+  expect(tank).toMatchObject({ fuel: 16, shield: 27 })
+  arena(m, 'b', { a: [-30, 0], b: [30, 0] })
+  tank.hp = tank.max! - 30
+  apply(m, SYSTEM, { a: 'timeout' }, T0 + 1000)
+  expect(tank.hp).toBe(tank.max! - 12)
+  expect(a.items.repair).toBe(1)
+  apply(m, 'a', { a: 'use', item: 'cell' }, T0 + 1000)
+  expect(tank.shield).toBe(55)
+  a.items.calm = 1
+  m.world!.wind = { x: 8, y: 0, z: 4 }
+  apply(m, 'a', { a: 'use', item: 'calm' }, T0 + 1000)
+  expect(m.world!.wind).toEqual({ x: 4, y: 0, z: 2 })
+})
+
+it('enforces the configured spotting limit without ending the turn', () => {
+  const m = lobby('a', 'b'), a = m.players[0]
+  m.config.balance = { gear: { spotting: { limit: 2 } } }
+  apply(m, 'a', { a: 'start' }, T0)
+  arena(m, 'a', { a: [-30, 0], b: [30, 0] })
+  a.items.spotting = 3
+  const spot = () => apply(m, 'a', { a: 'use', item: 'spotting' }, T0)
+  expect(spot().some(e => e.e === 'shot')).toBe(true)
+  apply(m, SYSTEM, { a: 'resolved' }, T0 + 1000)
+  expect(publicView(m, T0 + 1000, false).spotLimitReached).toBe(false)
+  expect(spot().some(e => e.e === 'shot')).toBe(true)
+  apply(m, SYSTEM, { a: 'resolved' }, T0 + 2000)
+  expect(currentPlayerId(m)).toBe('a')
+  expect(publicView(m, T0 + 2000, false).spotLimitReached).toBe(true)
+  expect(spot()).toEqual([{ e: 'reject', to: 'a', why: 'spotting limit reached' }])
+  expect(a.items.spotting).toBe(1)
+})
+
+it('uses configured tank stats each round and keeps campaign defaults', () => {
+  const m = lobby('a', 'b'), a = m.players[0]
+  a.body = 0
+  a.items.shield = 1
+  a.upgrades = { armour: 1, ward: 1 }
+  m.config.balance = { tanks: { wedge: { hp: 125, fuel: 29, shield: 15, chutes: 2, mend: 6 } } }
+  apply(m, 'a', { a: 'start' }, T0)
+  const tank = m.world!.tanks.find(t => t.id === 'a')!
+  expect(tank).toMatchObject({ hp: 137, max: 137, fuel: 29, shield: 95, chutes: 3 })
+  arena(m, 'b', { a: [-30, 0], b: [30, 0] })
+  tank.hp = 100
+  apply(m, SYSTEM, { a: 'timeout' }, T0 + 1000)
+  expect(tank.hp).toBe(106)
+
+  const campaign = lobby('a', 'b')
+  campaign.config.balance = m.config.balance
+  campaign.config.campaign = 0
+  apply(campaign, 'a', { a: 'start' }, T0)
+  expect(campaign.world!.tanks.find(t => t.id === 'a')).toMatchObject({ hp: 100, shield: 0, fuel: 0, chutes: 1 })
+})
+
+it('uses the selected map’s gravity and wind settings with the host presets', () => {
+  const m = lobby('a', 'b')
+  m.config.map = 'canyon'
+  m.config.balance = { maps: { canyon: { gravity: 20, windMax: 2.5, windGust: 0 } } }
+  m.config.rules = { ...DEFAULT_RULES, gravity: 'low', wind: 'wild' }
+  apply(m, 'a', { a: 'start' }, T0)
+  const force = ({ x, z }: { x: number; z: number }) => Math.hypot(x, z)
+  expect(m.world!.gravity).toBe(12)
+  expect(force(m.world!.wind)).toBeGreaterThan(0)
+  expect(force(m.world!.wind)).toBeLessThanOrEqual(4)
+  const initial = force(m.world!.wind)
+  for (let i = 1; i <= 3; i++) {
+    apply(m, SYSTEM, { a: 'timeout' }, T0 + i * 1000)
+    expect(force(m.world!.wind)).toBeCloseTo(initial)
+  }
+  expect(mapPhysics({ ...m.config, map: 'hills' }).gravity).toBe(18)
+  expect(mapPhysics({ ...m.config, custom: true }).gravity).toBe(18)
+  expect(mapPhysics({ ...m.config, campaign: 0 }).gravity).toBe(18)
+  expect(mapPhysics({ ...m.config, rules: { ...DEFAULT_RULES, wind: 'none' } }).windMax).toBe(0)
+})
+
+it('applies mode presets to seated players and restores ordinary settings when leaving the mode', () => {
+  const m = lobby('a', 'b')
+  m.config.cash = 800
+  m.config.balance = { modes: { classic: { rounds: 1, cash: 2300 }, hill: { rounds: 6, turnSecs: 125, cash: 0 } } }
+  applyModeDefaults(m)
+  expect(m.config).toMatchObject({ rounds: 1, turnSecs: 40, cash: 2300 })
+  apply(m, 'a', { a: 'config', config: { mode: 'hill' } }, T0)
+  expect(m.config).toMatchObject({ rounds: 6, turnSecs: 125, cash: 0 })
+  expect(m.players.map(p => p.money)).toEqual([0, 0])
+  apply(m, 'a', { a: 'config', config: { turnSecs: 60 } }, T0)
+  apply(m, 'a', { a: 'config', config: { mode: 'flag' } }, T0)
+  expect(m.config).toMatchObject({ rounds: 5, turnSecs: 60, cash: 800 })
+  expect(m.players.map(p => p.money)).toEqual([800, 800])
+  apply(m, 'a', { a: 'config', config: { mode: 'classic', campaign: 0 } }, T0)
+  expect(m.config).toMatchObject({ rounds: 5, turnSecs: 60, cash: 800 })
+})
+
+it('pays the configured combat and round rewards and ends at the configured round count', () => {
+  const m = lobby('a', 'b')
+  m.config.balance = { modes: { classic: {
+    rounds: 1, turnSecs: 120, cash: 800,
+    damageCash: 2, directCash: 11, knockoutCash: 13, surviveCash: 17,
+    knockoutScore: 23, surviveScore: 54, roundCash: 19, catchUpCash: 7,
+  } } }
+  applyModeDefaults(m)
+  apply(m, 'a', { a: 'start' }, T0)
+  expect(m.turnEndsAt).toBe(T0 + 120_000)
+  arena(m, 'a', { a: [0, 0] })
+  const x = landingX(m, 'a', 50)
+  arena(m, 'a', { a: [0, 0], b: [x, 0] })
+  m.world!.tanks.find(t => t.id === 'b')!.hp = 5
+  apply(m, 'a', { a: 'fire', aim: aim('slug', 50) }, T0)
+  apply(m, SYSTEM, { a: 'resolved' }, T0)
+  const [a, b] = m.players
+  expect(m.phase).toBe('over')
+  expect(a.money).toBe(800 + a.roundDmg! * 2 + 11 + 13 + 17 + 19)
+  expect(a.score).toBe(a.roundDmg! + 23 + 54)
+  expect(b.money).toBe(800 + 19 + 7)
+})
 function started(...ids: string[]): Match {
   const m = lobby(...ids)
   apply(m, ids[0], { a: 'start' }, T0)

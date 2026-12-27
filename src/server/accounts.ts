@@ -1,3 +1,4 @@
+import { balanceRows } from '../shared/balance'
 import { DurableObject } from 'cloudflare:workers'
 import type { Progress, ReportIn, Role, Settings, Status } from '../shared/account'
 import { AccountBook, view, type Admit, type AuditLine, type Ban, type BankLine, type Mute, type Report, type Done, type LoginResult } from './accountBook'
@@ -27,7 +28,7 @@ export class Accounts extends DurableObject<Env> {
 
   status(): Status { return this.book.getStatus(Date.now()) }
   /** what a new room is made with: the money everyone starts on, and what the shop charges in percent */
-  economy(): { cash: number; prices: number } { const s = this.book.settings(); return { cash: s.cash, prices: s.prices } }
+  economy(): Pick<Settings, 'cash' | 'prices' | 'balance'> { const { cash, prices, balance } = this.book.settings(); return { cash, prices, balance } }
   login(username: unknown, password: unknown, net: string): Promise<LoginResult> { return this.book.login(username, password, Date.now(), this.env.ADMIN_PASSWORD, net) }
   logout(session: unknown): Promise<void> { return this.book.logout(session) }
   async me(session: unknown): Promise<AccountView | null> { const a = await this.book.who(session, Date.now()); return a ? view(a) : null }
@@ -67,6 +68,11 @@ export class Accounts extends DurableObject<Env> {
       case 'reports': return { reports: this.book.reportList() }
       case 'settle': return this.book.settle(by, arg.n, arg.why, now)
       case 'ledger': return { ledger: this.book.ledger(arg.id ?? '') }
+      case 'balance': return balanceRows(this.book.settings().balance)
+      case 'setBalance': {
+        const row = arg.value as { group?: unknown; id?: unknown; values?: unknown } | undefined
+        return this.book.setBalance(by, row?.group, row?.id, row?.values, now)
+      }
       case 'status': return { status: this.book.setStatus(by, arg.status, now) }
       case 'audit': return { audit: this.book.audit() }
       case 'daily': return { daily: this.book.daily() }
@@ -92,4 +98,5 @@ export type AdminAnswer =
   | { audit: AuditLine[] }
   | { daily: ReturnType<AccountBook['daily']> }
   | { export: ReturnType<AccountBook['exportAll']> }
+  | ReturnType<typeof balanceRows>
   | { names: Record<string, string> }

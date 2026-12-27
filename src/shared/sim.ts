@@ -1,12 +1,13 @@
+import { gearEffect, upgradeDef, weaponDef, weaponEffect, type Balance } from './balance'
 import {
-  CHUTE_MIN_DMG, DECOY_HP, TANK_HP, FALL_DMG_PER_UNIT, FALL_FREE, FUEL_PER_UNIT, GRAVITY, HALF, MAGNET_PULL, WET_GRIP, MOLE_REACH, MOLE_SPEED, MAX_SIM_TIME, MAX_SLOPE_DRIVE, MAX_SPEED, SIM_DT, TANK_RADIUS,
+  TANK_HP, FALL_DMG_PER_UNIT, FALL_FREE, FUEL_PER_UNIT, GRAVITY, HALF, MAGNET_PULL, WET_GRIP, MOLE_REACH, MOLE_SPEED, MAX_SIM_TIME, MAX_SLOPE_DRIVE, MAX_SPEED, SIM_DT, TANK_RADIUS,
 } from './constants'
 import type { Rng } from './rng'
 import { crater, heightAt, inBounds, mound, normalAt } from './terrain'
 import type { Aim, DropKind, FieldKind, ShellKind, Struct, SimEvent, Tank, Terrain, Vec3 } from './types'
-import { DIRECT_DAMAGE, FIRE_CELLS, FIRE_DAMAGE, FURROW_CUTS, NAPALM_BURN, PATCH_POINTS, SCATTER_PIECES, SCATTER_SIDE, SCATTER_STEP, SHUNT_SLIDE, SOWN_MINES, SOWN_RING, TRIDENT_FAN, UPGRADES, WEAPONS, type WeaponDef } from './weapons'
+import { DIRECT_DAMAGE, FIRE_CELLS, FIRE_DAMAGE, FURROW_CUTS, NAPALM_BURN, PATCH_POINTS, SCATTER_PIECES, SCATTER_SIDE, SCATTER_STEP, SHUNT_SLIDE, SOWN_MINES, SOWN_RING, TRIDENT_FAN, type WeaponDef } from './weapons'
 
-export interface World { /** which side each player is on, in a team match */ sides?: Record<string, number>; /** how much of a blast a team-mate takes: 1 unless the rules say less */ friendly?: number; terrain: Terrain; tanks: Tank[]; wind: Vec3; /** height of the sea, once it has started to rise */ water?: number; /** pull on shells, when the host has changed it */ gravity?: number; /** magnets in the ground, which pull at shells */ magnets?: { x: number; y: number; z: number }[]; /** rain: slopes are harder to climb */ wet?: boolean; structs?: Struct[]; /** bogs on the ground: nothing drives while it stands in one */ bogs?: { x: number; z: number; r: number }[] }
+export interface World { balance?: Balance; /** which side each player is on, in a team match */ sides?: Record<string, number>; /** how much of a blast a team-mate takes: 1 unless the rules say less */ friendly?: number; terrain: Terrain; tanks: Tank[]; wind: Vec3; /** height of the sea, once it has started to rise */ water?: number; /** pull on shells, when the host has changed it */ gravity?: number; /** magnets in the ground, which pull at shells */ magnets?: { x: number; y: number; z: number }[]; /** rain: slopes are harder to climb */ wet?: boolean; structs?: Struct[]; /** bogs on the ground: nothing drives while it stands in one */ bogs?: { x: number; z: number; r: number }[] }
 
 const DEG = Math.PI / 180
 const PATH_EVERY = 3
@@ -59,7 +60,7 @@ function damage(tank: Tank, amount: number, by: string, t: number, out: SimEvent
 }
 
 /** What fire does to this tank, wherever fire hurts: less for each level of heat lining, and never less than nothing. */
-export const fireDamage = (tank: Tank): number => Math.max(0, FIRE_DAMAGE - UPGRADES.lining.step * (tank.lining ?? 0))
+export const fireDamage = (tank: Tank, base = FIRE_DAMAGE, balance?: Balance): number => Math.max(0, base - upgradeDef('lining', balance).step * (tank.lining ?? 0))
 
 /** Damages one tank outside a shot (fire at the start of a turn) and returns the events. */
 export function hurt(tank: Tank, amount: number, by: string, t: number): SimEvent[] {
@@ -81,6 +82,7 @@ function structGap(at: Vec3, b: Struct): number {
 export function blastAt(w: World, at: Vec3, r: number, dmg: number, dig: number, by: string, kind: ShellKind = 'heavy', wrecks = false): SimEvent[] {
   const out: SimEvent[] = [{ k: 'blast', t: 0, pos: { ...at }, r, kind }]
   if (dig > 0) out.push({ k: 'terrain', t: 0, ...crater(w.terrain, at.x, at.z, r, dig) })
+  else if (dig < 0) out.push({ k: 'terrain', t: 0, ...mound(w.terrain, at.x, at.z, r, -dig) })
   for (const tank of w.tanks) {
     if (!tank.alive) continue
     const dist = Math.hypot(tank.pos.x - at.x, tank.pos.y + 1 - at.y, tank.pos.z - at.z)
@@ -153,7 +155,7 @@ export function settleTanks(w: World, t: number, by: string): SimEvent[] {
     tank.pos.y = ground
     const dmg = drop > FALL_FREE ? Math.round((drop - FALL_FREE) * FALL_DMG_PER_UNIT) : 0
     // a parachute is only spent on a fall worth saving it for
-    const chute = dmg >= CHUTE_MIN_DMG && tank.chutes > 0
+    const chute = tank.chutes > 0 && dmg >= gearEffect('chute', 'threshold', w.balance)
     if (chute) tank.chutes--
     out.push({ k: 'fall', t, tank: tank.id, to: { ...tank.pos }, chute })
     if (dmg > 0 && !chute) damage(tank, dmg, by, t, out)
@@ -163,7 +165,7 @@ export function settleTanks(w: World, t: number, by: string): SimEvent[] {
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000
 /** What driving `dist` units costs in fuel, for this level of wide tracks. To three places, so a step of two is never a hair over two. */
-export const driveCost = (dist: number, tracks = 0): number => r3(dist * FUEL_PER_UNIT * (1 - 0.25 * tracks))
+export const driveCost = (dist: number, tracks = 0, balance?: Balance): number => r3(dist * FUEL_PER_UNIT * (1 - upgradeDef('tracks', balance).step * tracks))
 /** The steepest ground a tank can drive onto, as rise over run: less in the wet, more on wide tracks. */
 export const driveSlope = (w: Pick<World, 'wet'>, tracks = 0): number => MAX_SLOPE_DRIVE * (w.wet ? WET_GRIP : 1) + 0.15 * tracks
 
@@ -177,7 +179,7 @@ export function canDrive(w: World, tank: Tank, dx: number, dz: number): boolean 
   // a step too short to see is no step
   if (!tank.alive || !Number.isFinite(dist) || dist < 0.01 || dist > 3) return false
   const tracks = tank.tracks ?? 0
-  if (tank.fuel < driveCost(dist, tracks) || bogged(w, tank)) return false
+  if (tank.fuel < driveCost(dist, tracks, w.balance) || bogged(w, tank)) return false
   const x = tank.pos.x + dx, z = tank.pos.z + dz
   if (Math.abs(x) > HALF - 4 || Math.abs(z) > HALF - 4) return false
   if ((w.structs ?? []).some(b => inStruct(b, { x, y: b.y, z }, 1))) return false
@@ -197,7 +199,7 @@ export function driveTank(w: World, tankId: string, dx: number, dz: number): boo
   const x = tank.pos.x + dx, z = tank.pos.z + dz
   tank.pos = { x, y: heightAt(w.terrain, x, z), z }
   // rounded, so that thirty units of fuel are fifteen steps of two whichever way the tank is pointed
-  tank.fuel = r3(tank.fuel - driveCost(Math.hypot(dx, dz), tank.tracks ?? 0))
+  tank.fuel = r3(tank.fuel - driveCost(Math.hypot(dx, dz), tank.tracks ?? 0, w.balance))
   tank.moved = true
   return true
 }
@@ -294,7 +296,7 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
   shooter.weapon = aim.weapon
 
   const G = w.gravity ?? GRAVITY
-  const def = WEAPONS[aim.weapon]
+  const def = weaponDef(aim.weapon, w.balance)
   const dir = aimDir(aim.heading, aim.elevation)
   const speed = (aim.power / 100) * MAX_SPEED * (shooter.barrel ?? 1) * flightOf(aim.weapon).speed
   let nextId = 0
@@ -383,7 +385,7 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
     if (s.kind !== 'patch') return
     for (const tank of w.tanks) {
       if (!tank.alive || Math.hypot(tank.pos.x - at.x, tank.pos.y + 1 - at.y, tank.pos.z - at.z) >= s.def.blast) continue
-      const gain = Math.min(PATCH_POINTS, (tank.max ?? (tank.decoy ? DECOY_HP : TANK_HP)) - tank.hp)
+      const gain = Math.min(weaponEffect('patch', PATCH_POINTS, w.balance), (tank.max ?? (tank.decoy ? gearEffect('decoy', 'points', w.balance) : TANK_HP)) - tank.hp)
       if (gain <= 0) continue
       tank.hp += gain
       out.push({ k: 'mend', t, tank: tank.id, gain, hp: tank.hp })
@@ -407,7 +409,7 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
       }
     }
     out.push({ k: 'fire', t, cells, dur: 1 })
-    for (const tank of w.tanks) if (tank.alive && seen.has(cellOf(tr, tank.pos.x, tank.pos.z))) damage(tank, fireDamage(tank), shooterId, t, out)
+    for (const tank of w.tanks) if (tank.alive && seen.has(cellOf(tr, tank.pos.x, tank.pos.z))) damage(tank, fireDamage(tank, weaponEffect(aim.weapon, FIRE_DAMAGE, w.balance), w.balance), shooterId, t, out)
   }
 
   /** A line of fire along the way the shell was going, starting just behind where it hit. It climbs any slope, and burns longer than a pool does. */
@@ -419,7 +421,7 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
       if (inBounds(x, z)) seen.add(cellOf(tr, x, z))
     }
     out.push({ k: 'fire', t, cells: [...seen], dur: NAPALM_BURN })
-    for (const tank of w.tanks) if (tank.alive && seen.has(cellOf(tr, tank.pos.x, tank.pos.z))) damage(tank, fireDamage(tank), shooterId, t, out)
+    for (const tank of w.tanks) if (tank.alive && seen.has(cellOf(tr, tank.pos.x, tank.pos.z))) damage(tank, fireDamage(tank, weaponEffect(aim.weapon, FIRE_DAMAGE, w.balance), w.balance), shooterId, t, out)
   }
 
   /**
@@ -445,7 +447,7 @@ export function resolveShot(w: World, shooterId: string, aim: Aim, rng: Rng): Si
     cuts.forEach((c, i) => {
       when = r2Time(t + i * 0.08)
       out.push({ k: 'blast', t: when, pos: { x: r2(c.x), y: r2(c.y), z: r2(c.z) }, r: s.def.blast, kind: s.kind })
-      out.push({ k: 'terrain', t: when, ...crater(w.terrain, c.x, c.z, s.def.blast, s.def.dig) })
+      out.push({ k: 'terrain', t: when, ...(s.def.dig < 0 ? mound(w.terrain, c.x, c.z, s.def.blast, -s.def.dig) : crater(w.terrain, c.x, c.z, s.def.blast, s.def.dig)) })
       for (const k of tanks) if (k.cut === i) damage(k.thing, k.amount, shooterId, when, out, i === 0 && k.thing === struck)
       for (const k of structs) if (k.cut === i) knock(k.thing, k.amount, when)
     })

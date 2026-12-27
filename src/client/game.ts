@@ -3,8 +3,9 @@ import { buzz } from './haptics'
 import { HOLD_RATE, beatFor } from './scene/show/beat'
 import { matchRecord } from './progress'
 import * as THREE from 'three'
-import { GRAVITY_MULT } from '../shared/match'
-import { DECOY_RANGE, DRIVE_STEP, ELEV_MAX, ELEV_MIN, FLARE_RANGE, FOG_SIGHT, GRAVITY, HALF, MAX_SPEED, MINE_TRIGGER, POWER_MAX, POWER_MIN, SIM_DT } from '../shared/constants'
+import { gearEffect, modeRewards, upgradeDef } from '../shared/balance'
+import { balanceOf, mapPhysics } from '../shared/match'
+import { DRIVE_STEP, ELEV_MAX, ELEV_MIN, FOG_SIGHT, HALF, MAX_SPEED, MINE_TRIGGER, POWER_MAX, POWER_MIN, SIM_DT } from '../shared/constants'
 import { placeProblem } from '../shared/placing'
 import { directPaid } from '../shared/hudBits'
 import { PALETTE, PLACED, funOn, type Effect } from '../shared/match'
@@ -13,7 +14,7 @@ import { makeRng } from '../shared/rng'
 import { SHOVE_SECS, aimDir, doused, driveCost, flightOf, fly, muzzle } from '../shared/sim'
 import { applyPatch, flatten, generateTerrain, heightAt, type Patch } from '../shared/terrain'
 import type { Aim, Charge, Field, GearId, Pickup, SimEvent, Tank, Terrain, WeaponId } from '../shared/types'
-import { DIRECT_CASH, WEAPONS, arcShare, driveOf } from '../shared/weapons'
+import { arcShare, driveOf } from '../shared/weapons'
 import { audio } from './audio'
 import { loadArmed, saveArmed, type Armed } from './armed'
 import { finisherView } from './finisher'
@@ -415,10 +416,11 @@ export function createGame(canvas: HTMLCanvasElement): Game {
       obj.position.set(k.x, ground(k.x, k.z) + 0.1, k.z)
       if (k.foe) continue
       // laid over the ground as it is now: a crater beside the mine moves the line with it
-      const lie = [0, 1, 2, 3].map(i => ground(k.x + Math.cos(i * 1.57) * MINE_TRIGGER, k.z + Math.sin(i * 1.57) * MINE_TRIGGER).toFixed(1)).join() + seaShown.toFixed(1)
+      const trigger = k.trigger ?? MINE_TRIGGER
+      const lie = [0, 1, 2, 3].map(i => ground(k.x + Math.cos(i * 1.57) * trigger, k.z + Math.sin(i * 1.57) * trigger).toFixed(1)).join() + seaShown.toFixed(1) + trigger
       if (obj.userData.lie === lie) continue
       dropRing(obj)
-      const ring = new THREE.Mesh(draped(k.x, k.z, MINE_TRIGGER - 0.22, MINE_TRIGGER, 48, 1, 0.3), ownRingMat(store.player(k.by)?.color ?? 0xffffff))
+      const ring = new THREE.Mesh(draped(k.x, k.z, trigger - 0.22, trigger, 48, 1, 0.3), ownRingMat(store.player(k.by)?.color ?? 0xffffff))
       ring.renderOrder = 5
       obj.userData.ring = ring
       obj.userData.lie = lie
@@ -474,8 +476,11 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     // a click that cannot be taken is never met with silence: it says why, and the choosing goes on
     if (!p) return game.toast(say('game.place.edge'))
     const x = Math.round(p.x * 10) / 10, z = Math.round(p.z * 10) / 10, v = store.view
-    const wrong = v && terrain && PLACED.includes(item) ? placeProblem(item as 'teleport' | 'decoy' | 'flare', store.you, x, z, { terrain, water: v.water, structs: v.structs, tanks: v.tanks, crates: v.crates }) : null
-    if (wrong) return game.toast(say(`game.place.${wrong}`, { n: item === 'decoy' ? DECOY_RANGE : FLARE_RANGE }))
+    if (v && terrain && (item === 'teleport' || item === 'decoy' || item === 'flare')) {
+      const balance = balanceOf(v.config)
+      const wrong = placeProblem(item, store.you, x, z, { terrain, water: v.water, structs: v.structs, tanks: v.tanks, crates: v.crates, balance })
+      if (wrong) return game.toast(say(`game.place.${wrong}`, { n: gearEffect(item, 'range', balance) }))
+    }
     if (!link?.act({ a: 'use', item, x, z })) return game.toast(say('game.notConnected'))
     game.picking = null
     pickRing.visible = false
@@ -507,7 +512,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     useGear(item) {
       if (!game.canAct()) return
       if (item === 'spotting') {
-        if (store.view?.spotted) return game.toast(say('game.spot.used'))
+        if (store.view?.spotLimitReached) return game.toast(say('game.spot.used'))
         // it flies on the gun as the server has it, so the server is told where the gun points first; and nothing more
         // is done with the turn until the round is down and the server hands the turn back
         if (!link?.act({ a: 'aim', aim: { ...game.aim } }) || !link.act({ a: 'use', item })) return game.toast(say('game.notConnected'))
@@ -578,7 +583,7 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     drive(dir) {
       // out of fuel: a held key or button should stop quietly, not ask the server again and again
       const mine = store.myTank()
-      if (!game.canAct() || !mine || mine.fuel < driveCost(DRIVE_STEP, mine.tracks)) return
+      if (!game.canAct() || !mine || mine.fuel < driveCost(DRIVE_STEP, mine.tracks, balanceOf(store.view?.config))) return
       if (game.bogged()) {
         // said once, not with every beat of a held key
         if (performance.now() - boggedSaid > 2500) { boggedSaid = performance.now(); game.toast(say('game.bogged')) }
@@ -1061,7 +1066,9 @@ export function createGame(canvas: HTMLCanvasElement): Game {
           const p = u.model.group.position
           fx.number({ x: p.x, y: p.y, z: p.z }, `-${e.dmg}`, e.tank === store.you ? '#ff6b4a' : '#ffc857')
           // the bonus is named only where the rules paid it: not for a shell on the gunner's own tank, their side's, or a dummy
-          if (e.direct && directPaid(t ?? { id: e.tank }, e.by, store.view?.players ?? [], !!store.view?.config.teams)) fx.number({ x: p.x, y: p.y + 3, z: p.z }, say('hud.direct', { cash: DIRECT_CASH }), '#fff3d6')
+          const config = store.view?.config
+          const bonus = e.direct ? modeRewards(config?.mode, balanceOf(config)).directCash : 0
+          if (bonus && directPaid(t ?? { id: e.tank }, e.by, store.view?.players ?? [], !!config?.teams)) fx.number({ x: p.x, y: p.y + 3, z: p.z }, say('hud.direct', { cash: bonus }), '#fff3d6')
           u.model.setShield(e.shield > 0)
           u.model.setDamage(1 - e.hp / (t?.max ?? 100))
           u.model.hit(lastBlast, e.dmg, e.shield > 0 && !e.pierce)
@@ -1431,12 +1438,12 @@ export function createGame(canvas: HTMLCanvasElement): Game {
     const a = game.aim, f = flightOf(a.weapon)
     const start = muzzle({ ...me, heading: a.heading, elevation: a.elevation })
     const d = aimDir(a.heading, a.elevation)
-    const sp = (a.power / 100) * MAX_SPEED * (me.barrel ?? 1) * f.speed, g = GRAVITY * GRAVITY_MULT[store.view?.config.rules?.gravity ?? 'normal']
+    const sp = (a.power / 100) * MAX_SPEED * (me.barrel ?? 1) * f.speed, g = mapPhysics(store.view?.config).gravity
     const wind = store.view?.wind ?? { x: 0, y: 0, z: 0 }
     // only the first stretch of the arc is drawn: enough to read the angle, not enough to aim for you
     // a player who has never finished a match sees more of it on their first few shots
     const fired = store.me()?.stats?.shots ?? 0
-    const span = arcShare(store.me()?.upgrades?.sight, fired < 3 && matchRecord().played === 0 ? fired : undefined) * ((2 * Math.max(4, d.y * sp)) / (g * f.gravity)) + 0.2
+    const span = arcShare(store.me()?.upgrades?.sight, fired < 3 && matchRecord().played === 0 ? fired : undefined, upgradeDef('sight', balanceOf(store.view?.config)).step) * ((2 * Math.max(4, d.y * sp)) / (g * f.gravity)) + 0.2
     const v = { x: d.x * sp, y: d.y * sp, z: d.z * sp }, p = { ...start }
     const steps = Math.max(1, Math.round(span / SIM_DT / guide.count))
     const magnets = liveFields.filter(k => k.kind === 'magnet')

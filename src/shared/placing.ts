@@ -1,4 +1,5 @@
-import { DECOY_RANGE, FLARE_CLEAR, FLARE_RANGE, HALF, TANK_RADIUS, WATER_LEVEL } from './constants'
+import { gearInRange, type Balance } from './balance'
+import { FLARE_CLEAR, HALF, TANK_RADIUS, WATER_LEVEL } from './constants'
 import { inStruct } from './sim'
 import { heightAt } from './terrain'
 import type { Crate, Struct, Tank, Terrain } from './types'
@@ -7,7 +8,7 @@ import type { Crate, Struct, Tank, Terrain } from './types'
 export type PlaceProblem = 'edge' | 'far' | 'wet' | 'building' | 'tank' | 'crate'
 
 /** What a screen knows of the ground it is choosing a spot on. */
-export interface PlaceScene { terrain: Terrain; water?: number; structs?: readonly Struct[]; tanks: readonly Tank[]; crates?: readonly Crate[] }
+export interface PlaceScene { terrain: Terrain; water?: number; structs?: readonly Struct[]; tanks: readonly Tank[]; crates?: readonly Crate[]; balance?: Balance }
 
 /**
  * The first thing wrong with a spot chosen for a piece of gear, or null when the rules will take it. This is the
@@ -21,7 +22,7 @@ export function placeProblem(item: 'teleport' | 'decoy' | 'flare', by: string, x
   if ((s.structs ?? []).some(b => inStruct(b, { x, y: b.y, z }, 1))) return 'building'
   // a jump may land where the jumper stands; a dummy or a crate may not be put on top of them
   if (s.tanks.some(t => t.alive && (item !== 'teleport' || t.id !== by) && Math.hypot(t.pos.x - x, t.pos.z - z) < TANK_RADIUS * 2.5)) return 'tank'
-  if (item !== 'teleport' && me && Math.hypot(x - me.pos.x, z - me.pos.z) > (item === 'decoy' ? DECOY_RANGE : FLARE_RANGE)) return 'far'
+  if (me && !gearInRange(item, me.pos, x, z, s.balance)) return 'far'
   if (item === 'flare' && (s.crates ?? []).some(c => Math.hypot(c.x - x, c.z - z) < FLARE_CLEAR)) return 'crate'
   return null
 }

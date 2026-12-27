@@ -37,7 +37,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   mole: w('mole', 'Mole', 900, 2, 6, 40, 4, 'Digs in where it lands and comes up under the nearest tank.'),
   smoke: w('smoke', 'Smoke', 300, 2, 12, 0, 0, 'A cloud that hides whoever stands in it. Bots aim badly into it.'),
   magnet: w('magnet', 'Magnet', 500, 1, 30, 0, 0, 'Stuck in the ground, it drags passing shells off course. Everyone\'s.'),
-  breaker: w('breaker', 'Breaker', 1400, 1, 20, 65, 10, 'A proper bomb. Half a Sunfall at half the price.'),
+  breaker: w('breaker', 'Breaker', 1400, 1, 20, 65, 10, 'A large shell with a wide blast.'),
   piercer: w('piercer', 'Piercer', 600, 2, 4, 30, 2, 'Goes through a shield as if it were not there.'),
   dropshot: w('dropshot', 'Dropshot', 600, 3, 7, 36, 4, 'Stops at the top of its arc and falls straight down.'),
   furrow: w('furrow', 'Furrow', 450, 2, 5, 20, 9, 'Cuts a trench along the way the shell was flying.'),
@@ -52,14 +52,14 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
 
 /** What each of the eight tank bodies brings to a round, in the order the lobby lists them. */
 export const BODIES = [
-  { name: 'Wedge', hp: 100, fuel: 0, chutes: 0, shield: 0, mend: 0, drive: 0, desc: 'All-rounder. 100 hull.' },
-  { name: 'Crawler', hp: 106, fuel: 0, chutes: 0, shield: 0, mend: 0, drive: 1, desc: 'Heavy armour. 106 hull.' },
-  { name: 'Hover', hp: 95, fuel: 25, chutes: 0, shield: 0, mend: 0, drive: 2, desc: 'Free fuel every round. 95 hull.' },
-  { name: 'Walker', hp: 96, fuel: 0, chutes: 1, shield: 0, mend: 0, drive: 3, desc: 'Sure-footed: one fall each round costs nothing. 96 hull.' },
-  { name: 'Bulwark', hp: 92, fuel: 0, chutes: 0, shield: 25, mend: 0, drive: 0, desc: 'Raises a 25-point shield every round. 92 hull.' },
-  { name: 'Rover', hp: 90, fuel: 15, chutes: 1, shield: 0, mend: 0, drive: 1, desc: 'A little fuel and one free fall every round. 90 hull.' },
-  { name: 'Manta', hp: 88, fuel: 45, chutes: 0, shield: 0, mend: 0, drive: 2, desc: 'The most free fuel of any tank. 88 hull.' },
-  { name: 'Strider', hp: 94, fuel: 0, chutes: 0, shield: 0, mend: 2, drive: 3, desc: 'Mends 2 hull at the start of each of its turns. 94 hull.' },
+  { id: 'wedge', name: 'Wedge', hp: 100, fuel: 0, chutes: 0, shield: 0, mend: 0, drive: 0, desc: 'All-rounder. 100 hull.' },
+  { id: 'crawler', name: 'Crawler', hp: 106, fuel: 0, chutes: 0, shield: 0, mend: 0, drive: 1, desc: 'Heavy armour. 106 hull.' },
+  { id: 'hover', name: 'Hover', hp: 95, fuel: 25, chutes: 0, shield: 0, mend: 0, drive: 2, desc: 'Free fuel every round. 95 hull.' },
+  { id: 'walker', name: 'Walker', hp: 96, fuel: 0, chutes: 1, shield: 0, mend: 0, drive: 3, desc: 'Sure-footed: one fall each round costs nothing. 96 hull.' },
+  { id: 'bulwark', name: 'Bulwark', hp: 92, fuel: 0, chutes: 0, shield: 25, mend: 0, drive: 0, desc: 'Raises a 25-point shield every round. 92 hull.' },
+  { id: 'rover', name: 'Rover', hp: 90, fuel: 15, chutes: 1, shield: 0, mend: 0, drive: 1, desc: 'A little fuel and one free fall every round. 90 hull.' },
+  { id: 'manta', name: 'Manta', hp: 88, fuel: 45, chutes: 0, shield: 0, mend: 0, drive: 2, desc: 'The most free fuel of any tank. 88 hull.' },
+  { id: 'strider', name: 'Strider', hp: 94, fuel: 0, chutes: 0, shield: 0, mend: 2, drive: 3, desc: 'Mends 2 hull at the start of each of its turns. 94 hull.' },
 ] as const
 /** how a body gets about: 0 tracks, 1 wheels, 2 a cushion of air, 3 legs */
 export const driveOf = (body: number): 0 | 1 | 2 | 3 => (BODIES[body] ?? BODIES[0]).drive
@@ -117,15 +117,15 @@ export const PATCH_POINTS = 30
 export interface UpgradeDef { id: UpgradeId; name: string; desc: string; /** price of each level in turn */ prices: number[]; /** what one level adds */ step: number }
 /** Bought in the shop, kept until the match ends. */
 export const UPGRADES: Record<UpgradeId, UpgradeDef> = {
-  armour: { id: 'armour', name: 'Armour plate', desc: '12 more hull each round, per level.', prices: [400, 700, 1100], step: 12 },
-  barrel: { id: 'barrel', name: 'Long barrel', desc: 'Shells leave 7% faster per level, so the same power reaches further.', prices: [350, 600, 950], step: 0.07 },
-  tracks: { id: 'tracks', name: 'Wide tracks', desc: '8 fuel every round per level. Driving burns a quarter less of it and climbs steeper ground.', prices: [250, 450, 700], step: 0.25 },
-  loader: { id: 'loader', name: 'Loader', desc: 'One free Heavy Slug every round, per level.', prices: [350, 600, 900], step: 1 },
-  ward: { id: 'ward', name: 'Shield capacitor', desc: 'The shield you start a round with absorbs 20 more damage, per level: one you bought or one your tank raises itself.', prices: [300, 500, 800], step: 20 },
-  mender: { id: 'mender', name: 'Field repairs', desc: 'Mends 4 hull at the start of each of your turns, per level.', prices: [450, 800, 1200], step: 4 },
-  lining: { id: 'lining', name: 'Heat lining', desc: 'Fire does 5 less to you, per level.', prices: [300, 500, 800], step: 5 },
-  detector: { id: 'detector', name: 'Mine detector', desc: 'Shows enemy mines within 30 units of your tank, per level.', prices: [350, 600], step: 30 },
-  sight: { id: 'sight', name: 'Rangefinder', desc: 'Shows more of the arc your shell will fly, per level.', prices: [300, 550, 850], step: 0.1 },
+  armour: { id: 'armour', name: 'Armour plate', desc: '{n} more hull each round, per level.', prices: [400, 700, 1100], step: 12 },
+  barrel: { id: 'barrel', name: 'Long barrel', desc: 'Shells leave {pct}% faster per level, so the same power reaches further.', prices: [350, 600, 950], step: 0.07 },
+  tracks: { id: 'tracks', name: 'Wide tracks', desc: '{fuel} fuel each round and a {pct}% fuel discount per level. Also climbs steeper ground.', prices: [250, 450, 700], step: 0.25 },
+  loader: { id: 'loader', name: 'Loader', desc: '{n} Heavy Slugs each round, per level.', prices: [350, 600, 900], step: 1 },
+  ward: { id: 'ward', name: 'Shield capacitor', desc: 'The shield you start a round with absorbs {n} more damage, per level: one you bought or one your tank raises itself.', prices: [300, 500, 800], step: 20 },
+  mender: { id: 'mender', name: 'Field repairs', desc: 'Mends {n} hull at the start of each of your turns, per level.', prices: [450, 800, 1200], step: 4 },
+  lining: { id: 'lining', name: 'Heat lining', desc: 'Fire does {n} less to you, per level.', prices: [300, 500, 800], step: 5 },
+  detector: { id: 'detector', name: 'Mine detector', desc: 'Shows enemy mines within {n} units of your tank, per level.', prices: [350, 600], step: 30 },
+  sight: { id: 'sight', name: 'Rangefinder', desc: 'Shows another {pct}% of the shell’s flight per level.', prices: [300, 550, 850], step: 0.1 },
 }
 export const UPGRADE_IDS = Object.keys(UPGRADES) as UpgradeId[]
 /** fuel that each level of wide tracks puts in the tank every round */
@@ -137,8 +137,8 @@ export const AID_FADE = 0.1
  * How much of a shell's flight the aiming arc shows, for this many rangefinder levels. A player in their first match
  * passes how many shots they have fired in it, and sees a longer arc that shortens to the usual one by the fourth shot.
  */
-export function arcShare(sight = 0, firstShots?: number): number {
-  const usual = 0.15 + UPGRADES.sight.step * sight
+export function arcShare(sight = 0, firstShots?: number, step = UPGRADES.sight.step): number {
+  const usual = 0.15 + step * sight
   return firstShots !== undefined && Number.isFinite(firstShots) ? Math.max(usual, AID_ARC - AID_FADE * Math.max(0, firstShots)) : usual
 }
 /** a shell that lands on a tank itself does this much more to it, and pays its gunner this much on top; fragments do not count */

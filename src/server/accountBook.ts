@@ -1,3 +1,4 @@
+import { editBalance } from '../shared/balance'
 import { ADMIN_PASSWORD_MIN, CASH_CHOICES, DEFAULT_SETTINGS, MAX_BANK, PRICE_PCT, PASSWORD_MAX, PASSWORD_MIN, SESSION_MS, USERNAME, cleanProgress, isRole, type AccountView, type Progress, type Refusal, type ReportIn, type Role, type Settings, type Status } from '../shared/account'
 
 /** One account as it is stored. `key` is the username in lower case: what it is looked up by. */
@@ -604,6 +605,15 @@ export class AccountBook {
 
   bans(now = 0): (Ban & { username?: string })[] {
     return [...this.banned.values()].filter(b => !b.until || b.until > now).sort((a, b) => b.at - a.at).map(b => ({ ...b, ...(this.accounts.get(b.id) ? { username: this.accounts.get(b.id)!.username } : {}) }))
+  }
+
+  setBalance(by: Account, group: unknown, id: unknown, raw: unknown, now: number): Done {
+    const balance = editBalance(this.status.balance, group, id, raw)
+    if (typeof balance === 'string') return { ok: false, why: balance }
+    this.status = { ...this.status, balance }
+    this.store.put('settings', this.status)
+    this.note(by.username, `${raw === null ? 'reset' : 'updated'} balance for ${group}/${id}`, now)
+    return { ok: true }
   }
 
   setStatus(by: Account, raw: unknown, now: number): Settings {

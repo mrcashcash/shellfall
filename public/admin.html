@@ -78,6 +78,14 @@
   td.acts > * { margin-inline-start: 6px; }
   td.acts > a { color: var(--amber); }
   td.words { white-space: normal; }
+  .balance-item { display: flex; align-items: center; gap: 12px; min-width: 13rem; }
+  .balance-item img { flex: none; width: 64px; height: 64px; object-fit: contain; background: #151921; border: 1px solid var(--line); border-radius: 8px; }
+  .balance-item img.tank-portrait { width: 96px; }
+  .balance-item img.map-preview { width: 96px; height: 96px; }
+  .balance-item p { margin: 3px 0 0; color: var(--soft); line-height: 1.4; }
+  .balance-item strong { display: block; }
+  .balance-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 16px 0; }
+  .balance-tabs button[aria-selected='true'] { color: var(--amber); border-color: var(--amber); background: var(--panel); }
   code { font: 13px ui-monospace, Consolas, monospace; color: var(--soft); }
   .tag { display: inline-block; font-size: 12px; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--line); color: var(--soft); margin-inline-start: 6px; }
   .tag.bad { border-color: #7a3a2d; color: #f0a08d; }
@@ -101,6 +109,15 @@
   dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 20px; width: min(520px, calc(100vw - 32px)); }
   dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
   dialog form { display: grid; gap: 12px; }
+  .balance-fields { display: grid; min-inline-size: 0; gap: 10px 16px; border: 1px solid var(--line); border-radius: 6px; }
+  .balance-fields legend { padding: 0 5px; font-weight: 600; }
+  @media (min-width: 640px) {
+    dialog:has(.balance-mode) { width: min(700px, calc(100vw - 32px)); }
+    dialog:has(.balance-mode) form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    dialog:has(.balance-mode) form > :is(h2, .balance-mode, .row) { grid-column: 1 / -1; }
+    dialog:has(.balance-bot) { width: min(740px, calc(100vw - 32px)); }
+    .balance-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
   dialog label { display: grid; gap: 4px; font-size: 13px; color: var(--soft); }
   dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
   .charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
@@ -148,6 +165,7 @@ const WHY = { 'bad username': 'A username is 3 to 20 letters, digits, dots, dash
 // The session lives in this tab only, unless the game in this browser is already logged in as an admin.
 /** 'admin' or 'mod' once logged in: a moderator is not shown what only an admin can do */
 let staff = ''
+let balanceGroup = 'weapons'
 let session = sessionStorage.getItem('shellfall.admin') || ''
 if (!session) { try { session = JSON.parse(localStorage.getItem('shellfall.session') || 'null')?.session || '' } catch { session = '' } }
 
@@ -172,17 +190,22 @@ async function act(path, body, done) {
 }
 
 /** A question in a box. Gives the answers by field name, or null if it was closed. */
-function ask(title, fields, ok = 'Save', danger = false) {
+function ask(title, fields, ok = 'Save', danger = false, intro = null) {
   return new Promise(resolve => {
     const inputs = fields.map(f => {
       const input = f.options ? el('select', { name: f.name }, f.options.map(o => el('option', { value: o, textContent: o, selected: o === f.value })))
         : f.long ? el('textarea', { name: f.name, value: f.value ?? '', maxLength: f.max ?? 200 })
-        : el('input', { name: f.name, type: f.type ?? 'text', value: f.value ?? '', required: f.required !== false, autocomplete: 'off', minLength: f.min ?? 0, maxLength: f.max ?? 200 })
+        : el('input', { name: f.name, type: f.type ?? 'text', value: f.value ?? '', required: f.required !== false, autocomplete: 'off',
+          ...(f.type === 'number' ? { min: f.min ?? '', max: f.max ?? '', step: f.step ?? 1 } : { minLength: f.min ?? 0, maxLength: f.max ?? 200 }) })
       return el('label', {}, f.label, input)
     })
+    const sections = fields[0]?.category
+      ? [...new Set(fields.map(f => f.category))].map(category => el('fieldset', { className: 'balance-fields' },
+        el('legend', { textContent: category }), inputs.filter((_, i) => fields[i].category === category)))
+      : inputs
     let answer = null
     const box = el('dialog', {}, el('form', { method: 'dialog', onsubmit: () => { answer = Object.fromEntries(new FormData(box.querySelector('form'))) } },
-      el('h2', { textContent: title }), inputs,
+      el('h2', { textContent: title }), intro, sections,
       el('div', { className: 'row' }, el('button', { type: 'button', textContent: 'Cancel', onclick: () => box.close() }), el('button', { className: danger ? 'stop' : 'go', textContent: ok }))))
     box.onclose = () => { box.remove(); resolve(answer) }
     document.body.append(box)
@@ -398,6 +421,106 @@ const TABS = {
     return [el('p', { className: 'empty', style: 'padding:0 0 10px', textContent: total + ' shared maps in all. Reported ones come first.' }), table(['', 'Name', 'Code', 'Owner', '#Likes', '#Open reports', 'Shared', ''], rows, 'No map has been shared.')]
   },
 
+  Balance: async () => {
+    const catalog = await api('balance')
+    const groups = [
+      { id: 'weapons', label: 'Weapons', art: 'shell' },
+      { id: 'gear', label: 'Gear', art: 'gear' },
+      { id: 'upgrades', label: 'Upgrades', art: 'up' },
+      { id: 'tanks', label: 'Tanks', art: 'tank' },
+      { id: 'maps', label: 'Maps', art: 'map' },
+      { id: 'modes', label: 'Game Modes' },
+      { id: 'bots', label: 'Bots' },
+    ]
+    const entries = ({ id: group, art }) =>
+      table([{ maps: 'Map', tanks: 'Tank', modes: 'Mode', bots: 'Difficulty' }[group] ?? 'Item', 'Current values', 'Actions'], catalog[group].map(row => {
+        const item = (showName = true) => el('div', { className: 'balance-item' + ({ modes: ' balance-mode', bots: ' balance-bot' }[group] ?? '') },
+          art && el('img', { src: '/art/' + art + '/' + row.id + '.webp',
+            className: group === 'maps' ? 'map-preview' : group === 'tanks' ? 'tank-portrait' : '',
+            alt: '', loading: 'lazy', decoding: 'async', width: group === 'tanks' || group === 'maps' ? 96 : 64, height: group === 'maps' ? 96 : 64 }),
+          el('div', {}, showName && el('strong', { textContent: row.name }), el('p', { textContent: row.description })))
+        const onOff = n => n ? 'On' : 'Off'
+        const edit = async () => {
+          const values = await ask('Edit ' + row.name, row.fields.map(f => ({
+            name: f.key, category: f.category,
+            label: f.label + (f.inherit ? ' (blank uses room default)' : ' (default ' + (f.toggle ? onOff(f.value) : f.value) + ')'),
+            ...(f.toggle ? { options: ['On', 'Off'], value: onOff(f.current) } :
+              { type: 'number', value: f.current, min: f.min, max: f.max, step: f.step, required: !f.inherit }),
+          })), 'Save', false, item(false))
+          if (values) {
+            const parsed = Object.entries(values).map(([key, value]) =>
+              [key, value === '' ? null : value === 'On' ? 1 : value === 'Off' ? 0 : Number(value)])
+            act('balance', { group, id: row.id, values: Object.fromEntries(parsed) }, row.name + ' saved.')
+          }
+        }
+        const reset = async () => {
+          if (await sure('Restore the default values for ' + row.name + '?', 'Restore defaults')) {
+            act('balance', { group, id: row.id, values: null }, row.name + ' restored.')
+          }
+        }
+        const value = f => {
+          if (f.toggle) return onOff(f.current)
+          if (f.current === null) return 'Room default'
+          if (group === 'bots' && f.current < 0) return 'Off'
+          if (f.money || f.key.startsWith('price')) return cash(f.current)
+          return f.label.endsWith(' (%)') ? f.current + '%' : f.current
+        }
+        const fact = f => el('div', { textContent: f.label.replace(/ \(.*\)$/, '') + ': ' + value(f) })
+        const details = (label, fields) => el('details', {}, el('summary', { textContent: label }), fields.map(fact))
+        const facts = group === 'modes'
+          ? [...row.fields.filter(f => f.inherit).map(fact), details('Rewards', row.fields.filter(f => !f.inherit))]
+          : group === 'bots'
+            ? [...new Set(row.fields.map(f => f.category))].map(category => details(category, row.fields.filter(f => f.category === category)))
+            : row.fields.map(fact)
+        return el('tr', {},
+          td(item(), 'words'),
+          td(facts, 'words'),
+          td([btn('Edit', edit), row.changed && btn('Restore defaults', reset)], 'acts'))
+      }), 'No entries.')
+    const panels = groups.map(({ id }) => {
+      const panel = el('section', { id: 'balance-panel-' + id, role: 'tabpanel', hidden: true })
+      panel.setAttribute('aria-labelledby', 'balance-tab-' + id)
+      return panel
+    })
+    const select = index => {
+      balanceGroup = groups[index].id
+      tabs.forEach((button, i) => {
+        const active = i === index
+        button.setAttribute('aria-selected', String(active))
+        button.tabIndex = active ? 0 : -1
+        panels[i].hidden = !active
+      })
+      if (!panels[index].firstChild) {
+        if (balanceGroup === 'maps') panels[index].append(el('p', { textContent: 'These previews show sample terrain for the built-in maps. Lower gravity keeps shells in the air longer. Wind strength starts at a random value up to the maximum, then changes by up to the amount set per turn. Room wind and gravity presets scale these base values. Drawn maps keep the standard base settings.' }))
+        if (balanceGroup === 'modes') panels[index].append(el('p', { textContent: 'Mode defaults apply when a room selects that mode. Leave round count, turn time or starting cash blank to use the room’s usual value. Hosts can still pick lobby presets. Score affects the match standings and cash is used for purchases.' }))
+        if (balanceGroup === 'bots') panels[index].append(el('p', { textContent: 'Lower aim spread makes attack shots more accurate. Spending controls apply at the shop, and weapon and gear rules still depend on what the bot holds and can use in its current position.' }))
+        panels[index].append(entries(groups[index]))
+      }
+    }
+    const tabs = groups.map(({ id, label }, i) => {
+      const button = el('button', { type: 'button', id: 'balance-tab-' + id, role: 'tab', textContent: label, onclick: () => select(i),
+        onkeydown: e => {
+          const n = groups.length
+          const next = { ArrowLeft: (i + n - 1) % n, ArrowRight: (i + 1) % n, Home: 0, End: n - 1 }[e.key]
+          if (typeof next !== 'number') return
+          e.preventDefault()
+          select(next)
+          tabs[next].focus()
+        },
+      })
+      button.setAttribute('aria-controls', 'balance-panel-' + id)
+      return button
+    })
+    const tablist = el('div', { className: 'balance-tabs', role: 'tablist' }, tabs)
+    tablist.setAttribute('aria-label', 'Balance categories')
+    select(groups.findIndex(group => group.id === balanceGroup))
+    return [
+      el('p', { textContent: 'Changes apply to newly created rooms. Campaign, challenge and tournament matches use the defaults. The shop price percentage in Settings also applies to these base prices.' }),
+      tablist,
+      ...panels,
+    ]
+  },
+
   Settings: async () => {
     const { status } = await api('overview')
     const notice = el('textarea', { value: status.notice, maxLength: 200 }), guests = el('input', { type: 'checkbox', checked: status.guests }), rooms = el('input', { type: 'checkbox', checked: status.rooms })
@@ -508,9 +631,9 @@ function chart(title, days, key) {
     svg('text', { x: 0, y: H - 2 }, label(days[0])), svg('text', { x: W, y: H - 2, 'text-anchor': 'end' }, label(days[days.length - 1])), svg('text', { x: 0, y: 8 }, 'most in a day: ' + Math.max(0, ...days.map(d => d[key]))))
   return el('div', { className: 'chart' }, el('h4', { textContent: title }), el('b', { textContent: total.toLocaleString('en-US') }), tip, g)
 }
-const ADMIN_TABS = ['Settings', 'Export']
+const ADMIN_TABS = ['Balance', 'Settings', 'Export']
 /** the sections, grouped by what they are about */
-const NAV = [['', ['Overview']], ['People', ['Accounts', 'Players', 'Reports']], ['The game', ['Rooms', 'Matches', 'Maps']], ['Running it', ['Settings', 'Export', 'Crashes', 'Log']]]
+const NAV = [['', ['Overview']], ['People', ['Accounts', 'Players', 'Reports']], ['The game', ['Rooms', 'Matches', 'Maps', 'Balance']], ['Running it', ['Settings', 'Export', 'Crashes', 'Log']]]
 const LASTS = { '1 hour': 1, '1 day': 24, '1 week': 168, '30 days': 720, 'until lifted': 0 }
 /** Asks how long and why, then bans or mutes. Gives true if it was done. */
 async function order(kind, id, name) {

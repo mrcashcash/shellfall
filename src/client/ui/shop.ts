@@ -1,8 +1,9 @@
+import { gearDef, gearDescription, gearEffect, trackFuel, upgradeDef, weaponDef, weaponEffect } from '../../shared/balance'
 import { coach } from '../coach'
 import './shop.css'
 import { picture } from './art'
 import type { ItemId, WeaponId } from '../../shared/types'
-import { FUEL_UNITS, ITEMS, ITEM_IDS, UPGRADES, UPGRADE_IDS, WEAPONS } from '../../shared/weapons'
+import { ITEMS, ITEM_IDS, PATCH_POINTS, UPGRADE_IDS, WEAPONS } from '../../shared/weapons'
 import { audio } from '../audio'
 import { css, h } from '../dom'
 import { nm, t } from '../i18n'
@@ -14,7 +15,7 @@ import { keepShopTab, shopTabs, shortBy, type ShopTab } from './shopTabs'
 
 /** the page of the supply stop in use and how far down it is scrolled: kept across the redraw every purchase brings */
 let tabNow: ShopTab = 'shells', scrolled = 0, roundSeen = -1
-import { firstStop, priced } from '../../shared/match'
+import { balanceOf, firstStop, priced } from '../../shared/match'
 import { tankPicker } from './tankPicker'
 import { moneyText } from '../../shared/hudBits'
 
@@ -25,10 +26,11 @@ export function shopScreen(link: Link): HTMLElement {
   /** the stop before the first round: there is no round to look back on, the tank can still be changed, and only players with an account buy */
   const first = firstStop(v), guest = first && !!me && !me.member
   /** what this room charges: the operator may have set the whole shop dearer or cheaper */
+  const balance = balanceOf(v.config)
   const cost = (base: number) => priced(v.config, base)
   const survivor = v.lastSurvivor && store.player(v.lastSurvivor)
 
-  const buy = (price: number, pack: number, fuel = false) => (fuel ? t('shop.buy.fuel', { n: FUEL_UNITS, price }) : pack === 1 ? t('shop.buy.one', { price }) : t('shop.buy.many', { n: pack, price }))
+  const buy = (price: number, pack: number, fuel = false) => (fuel ? t('shop.buy.fuel', { n: gearEffect('fuel', 'units', balance), price }) : pack === 1 ? t('shop.buy.one', { price }) : t('shop.buy.many', { n: pack, price }))
   const last = me?.bought?.[me.bought.length - 1]
   const nameOf = (id: string) => t(`${id in WEAPONS ? 'weapon' : id in ITEMS ? 'item' : 'upgrade'}.${id}.name` as Parameters<typeof t>[0])
   const card = (id: WeaponId | ItemId, name: string, desc: string, price: number, label: string, owned: number, facts: [string, string][] = []) =>
@@ -73,19 +75,20 @@ export function shopScreen(link: Link): HTMLElement {
       return open.length ? [
         h('h4', null, t(`shop.group.${group}` as Parameters<typeof t>[0])),
         h('ul', { class: 'goods' }, open.map(id => {
-          const w = WEAPONS[id]
-          return card(id, t(`weapon.${id}.name`), t(`weapon.${id}.desc`), cost(w.price), buy(cost(w.price), w.pack), me!.ammo[id], shellFacts(id, cost))
+          const w = weaponDef(id, balance)
+          const desc = id === 'patch' ? t('shop.patch.desc', { n: weaponEffect(id, PATCH_POINTS, balance) }) : t(`weapon.${id}.desc`)
+          return card(id, t(`weapon.${id}.name`), desc, cost(w.price), buy(cost(w.price), w.pack), me!.ammo[id], shellFacts(id, cost, balance))
         })),
       ] : []
     }),
     upgrades: () => [
       h('p', { class: 'note lead' }, t('shop.upgrades'), t('shop.upgrades.note'), '.'),
       h('ul', { class: 'goods' }, UPGRADE_IDS.filter(id => id !== 'loader' || !banned.includes('heavy')).map(id => {
-        const up = UPGRADES[id], level = me!.upgrades?.[id] ?? 0, base = up.prices[level], price = base === undefined ? undefined : cost(base)
+        const up = upgradeDef(id, balance), level = me!.upgrades?.[id] ?? 0, base = up.prices[level], price = base === undefined ? undefined : cost(base)
         return h('li', { class: price !== undefined && me!.money < price ? 'dear' : price === undefined ? 'full' : '' },
           h('div', { class: 'shot' }, picture('up', id)),
           h('div', { class: 'top' }, h('strong', null, t(`upgrade.${id}.name`))),
-          h('p', null, t(`upgrade.${id}.desc`)),
+          h('p', null, t(`upgrade.${id}.desc`, { n: up.step, pct: Math.round(up.step * 1000) / 10, fuel: trackFuel(balance) })),
           // one pip a level, so how far an upgrade has gone shows at a glance
           h('div', { class: 'pips', role: 'img', 'aria-label': t('shop.level', { level, max: up.prices.length }) }, up.prices.map((_, i) => h('i', { class: i < level ? 'on' : '' })), h('small', null, t('shop.level', { level, max: up.prices.length }))),
           h('button', { type: 'button', disabled: ready || guest || price === undefined || me!.money < price, onclick: () => { audio.buy(); link.act({ a: 'buy', item: id }) } },
@@ -94,11 +97,11 @@ export function shopScreen(link: Link): HTMLElement {
       })),
     ],
     gear: () => [h('ul', { class: 'goods' }, ITEM_IDS.filter(id => id !== 'discharger' || !banned.includes('smoke')).map(id => {
-      const it = ITEMS[id]
-      return card(id, t(`item.${id}.name`), t(`item.${id}.desc`), cost(it.price), buy(cost(it.price), it.pack, id === 'fuel'), me!.items[id] ?? 0)
+      const it = gearDef(id, balance)
+      return card(id, t(`item.${id}.name`), gearDescription(id, balance), cost(it.price), buy(cost(it.price), it.pack, id === 'fuel'), me!.items[id] ?? 0)
     }))],
     round: () => recap,
-    tank: () => [h('div', { class: 'lobby tank-pick' }, tankPicker(link, me!, v.players))],
+    tank: () => [h('div', { class: 'lobby tank-pick' }, tankPicker(link, me!, v.players, balance))],
   }
 
   // ---------- the screen: a head and a foot that stay put, and one page between them ----------

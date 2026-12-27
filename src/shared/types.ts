@@ -13,7 +13,7 @@ export type ItemId = 'shield' | 'chute' | 'fuel' | 'repair' | 'teleport' | 'calm
 export type GearId = 'teleport' | 'calm' | 'decoy' | 'mine' | 'flare' | 'discharger' | 'cell' | 'spotting'
 export type MapId = 'hills' | 'islands' | 'canyon' | 'plains' | 'peaks'
 /** A buried mine. Only its owner's side is told where it is. */
-export interface Mine { id: number; x: number; z: number; by: string; /** false for a mine a Minelayer has just sown: it goes off under nobody until its layer's turn is over */ armed?: boolean; /** set on what one viewer is told: the other side's mine, found by that viewer's mine detector */ foe?: true }
+export interface Mine { id: number; x: number; z: number; by: string; /** false for a mine a Minelayer has just sown: it goes off under nobody until its layer's turn is over */ armed?: boolean; /** custom mine damage */ damage?: number; blast?: number; trigger?: number; /** set on what one viewer is told: the other side's mine, found by that viewer's mine detector */ foe?: true }
 /** A Slow Fuse lying where it landed, for all to see. It goes off as its owner's next turn begins. */
 export interface Charge { id: number; x: number; z: number; r: number; by: string }
 /** The shells that come to rest without a blast of their own, and say so with a `drop` event. */

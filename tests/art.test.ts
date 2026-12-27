@@ -1,6 +1,7 @@
+import { MAPS } from '../src/shared/maps'
 import { MEDALS } from '../src/shared/achievements'
 import { describe, expect, it } from 'vitest'
-import { ITEM_IDS, UPGRADE_IDS, WEAPON_IDS } from '../src/shared/weapons'
+import { BODIES, ITEM_IDS, UPGRADE_IDS, WEAPON_IDS } from '../src/shared/weapons'
 import { TILES } from '../src/client/ui/menu'
 import { KEY_ART, art } from '../src/client/ui/art'
 
@@ -12,16 +13,14 @@ describe('the pictures', () => {
     expect(art('shell', 'slug')).toBe('/art/shell/slug.webp')
     expect(art('menu', 'cup')).toBe('/art/menu/cup.webp')
   })
-  it('exist for every shell, every piece of gear, every upgrade and every menu tile', () => {
-    const all = [
+  it('exist for every item that displays artwork', () => {
+    const all = new Set([
       ...WEAPON_IDS.map(id => art('shell', id)), ...ITEM_IDS.map(id => art('gear', id)),
       ...UPGRADE_IDS.map(id => art('up', id)), ...[...TILES.solo, ...TILES.more].map(id => art('menu', id)),
+      ...BODIES.map(({ id }) => art('tank', id)), ...MAPS.map(id => art('map', id)),
       KEY_ART, ...MEDALS.map(k => art('medal', k.id)),
-    ]
-    expect(all.length).toBe(76)
+    ])
     for (const url of all) expect(have.has(url), url).toBe(true)
-  })
-  it('has no picture that nothing shows', () => {
-    expect(have.size).toBe(76)
+    for (const url of have) expect(all.has(url), url).toBe(true)
   })
 })
